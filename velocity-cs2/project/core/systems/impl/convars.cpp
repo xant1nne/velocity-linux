@@ -211,6 +211,23 @@ namespace velocity::game {
 		}
 		return boolean( ) == wanted;
 	}
+	bool convar_ref::set_integer( int wanted ) const
+	{
+		const auto current = integer( );
+		if ( !current )
+		{
+			return false;
+		}
+		if ( *current == wanted )
+		{
+			return true;
+		}
+		if ( !memory::safe_write( record + linux_cvar_data::value_offset, wanted ) )
+		{
+			return false;
+		}
+		return integer( ) == wanted;
+	}
 	bool boolean_override::apply( const convar_ref& ref, std::optional<bool> forced )
 	{
 		if ( !( owner_ == ref ) )
@@ -316,6 +333,48 @@ namespace velocity::game {
 		{
 			if ( !refs[ i ].record ) continue;
 			( void )overrides[ i ].apply( refs[ i ], enabled ? std::optional<bool>( k_list[ i ].target ) : std::nullopt );
+		}
+
+		// Integer engine multithread / low-latency ConVars
+		struct boost_int_cvar {
+			std::string_view name;
+			int target;
+		};
+		static constexpr boost_int_cvar k_int_list[] = {
+			{ "cl_parallel_readpacketentities_threshold", 1 },
+			{ "engine_no_focus_sleep", 0 },
+		};
+		constexpr std::size_t k_int_count = sizeof( k_int_list ) / sizeof( k_int_list[ 0 ] );
+		static std::array<convar_ref, k_int_count> int_refs{ };
+		static std::array<std::optional<int>, k_int_count> int_originals{ };
+		static bool int_resolved = false;
+		if ( !int_resolved )
+		{
+			std::array<std::string_view, k_int_count> int_names{ };
+			for ( std::size_t i = 0; i < k_int_count; ++i ) int_names[ i ] = k_int_list[ i ].name;
+			auto found = find_convars( reg, int_names );
+			if ( found.size( ) == k_int_count )
+			{
+				for ( std::size_t i = 0; i < k_int_count; ++i ) int_refs[ i ] = found[ i ];
+				int_resolved = true;
+			}
+		}
+		if ( int_resolved )
+		{
+			for ( std::size_t i = 0; i < k_int_count; ++i )
+			{
+				if ( !int_refs[ i ].record ) continue;
+				if ( enabled )
+				{
+					if ( !int_originals[ i ] ) int_originals[ i ] = int_refs[ i ].integer( );
+					( void )int_refs[ i ].set_integer( k_int_list[ i ].target );
+				}
+				else if ( int_originals[ i ] )
+				{
+					( void )int_refs[ i ].set_integer( *int_originals[ i ] );
+					int_originals[ i ].reset( );
+				}
+			}
 		}
 	}
 	std::optional<int> convar_ref::integer( ) const

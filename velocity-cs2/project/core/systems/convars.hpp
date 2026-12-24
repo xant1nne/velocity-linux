@@ -20,6 +20,7 @@ namespace velocity::game {
 		[[nodiscard]] std::optional<std::uint64_t> flags( ) const;
 		[[nodiscard]] bool set_flags( std::uint64_t flags ) const;
 		[[nodiscard]] bool set_boolean( bool ) const;
+		[[nodiscard]] bool set_integer( int ) const;
 		[[nodiscard]] std::optional<int> integer( ) const;
 		[[nodiscard]] std::optional<float> real( ) const;
 	};

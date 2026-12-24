@@ -6,6 +6,7 @@
 // ================================================================================
 
 #include <core/features/world/world.hpp>
+#include <core/features/misc/impacts.hpp>
 #include <core/settings.hpp>
 #include <core/systems/particles.hpp>
 #include <core/systems/view.hpp>
@@ -410,11 +411,21 @@ namespace features::world {
 			static std::vector<bolt_segment> bolt_segs{};
 			static float bolt_start{ -10.0f };
 			static float next_bolt{ 0.8f };
+			static float thunder_at{ -1.0f };
+			static float thunder_vol{ 0.6f };
 			static std::uint32_t bolt_rng{ 0x51a7e123u };
 			const auto brf = [&]() {
 				bolt_rng = bolt_rng * 1664525u + 1013904223u;
 				return static_cast<float>( bolt_rng >> 8 ) / static_cast<float>( 1u << 24 );
 			};
+
+			if ( thunder_at > 0.0f && sim_time >= thunder_at )
+			{
+				thunder_at = -1.0f;
+				( void )features::misc::impacts::play_sound(
+					static_cast<int>( settings::misc::impacts::sound_type::custom ),
+					thunder_vol, "thunder.wav" );
+			}
 
 			if ( sim_time >= next_bolt )
 			{
@@ -424,6 +435,8 @@ namespace features::world {
 
 				const float ang = brf( ) * 2.0f * std::numbers::pi_v<float>;
 				const float dist = 550.0f + brf( ) * 1300.0f;
+				thunder_at = sim_time + std::clamp( dist / 1800.0f, 0.15f, 1.1f );
+				thunder_vol = std::clamp( 0.85f - ( dist / 2600.0f ), 0.25f, 0.85f );
 				const math::vector3 ground{
 					cam_origin.x + std::cos( ang ) * dist,
 					cam_origin.y + std::sin( ang ) * dist,

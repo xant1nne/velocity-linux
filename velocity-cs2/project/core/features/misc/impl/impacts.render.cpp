@@ -522,7 +522,6 @@ namespace features::misc {
 							 cfg.bullet_impact_effect_type.value != settings::misc::impacts::bullet_impact_type::sparks;
 		const bool sparks = cfg.bullet_impact_effect.value &&
 							cfg.bullet_impact_effect_type.value != settings::misc::impacts::bullet_impact_type::overlay;
-		const auto color = []( const auto& c ) { return math::vector3{ float( c.r ), float( c.g ), float( c.b ) }; };
 		bullet_impact pending;
 		while ( pop( pending ) )
 		{
