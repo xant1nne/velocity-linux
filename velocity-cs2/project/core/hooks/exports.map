@@ -1,0 +1,6 @@
+{
+ global:
+  SDL_PollEvent; SDL_PeepEvents;
+  SDL_SetWindowRelativeMouseMode;
+ local: *;
+};

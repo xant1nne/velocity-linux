@@ -1,0 +1,12 @@
+#version 450
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0,rgba8) readonly uniform image2D source_image;
+layout(set=0,binding=1,rgba8) writeonly uniform image2D target_image;
+layout(push_constant) uniform Blur { ivec2 step_size; } blur;
+void main(){
+ ivec2 p=ivec2(gl_GlobalInvocationID.xy),size=imageSize(source_image);if(any(greaterThanEqual(p,size)))return;
+ vec4 sum=vec4(0);float total=0;
+
+ for(int i=-12;i<=12;i++){float weight=exp(-float(i*i)/50);ivec2 q=(p+blur.step_size*i+size)%size;vec4 c=imageLoad(source_image,q);sum+=vec4(c.rgb*c.a,c.a)*weight;total+=weight;}
+ sum/=total;if(sum.a>.00001)sum.rgb/=sum.a;imageStore(target_image,p,sum);
+}

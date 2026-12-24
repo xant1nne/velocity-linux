@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Velocity
+Comment=Launch Counter-Strike 2 with the Velocity loader
+Comment[ru]=Запуск Counter-Strike 2 с лоадером Velocity
+Exec=velocity-loader
+Icon=velocity-loader
+Terminal=false
+Categories=Game;
+Keywords=cs2;counter-strike;loader;
+StartupNotify=true
+StartupWMClass=velocity-loader

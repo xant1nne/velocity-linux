@@ -1,0 +1,11 @@
+build/
+bin/
+.cache/
+*.o
+*.so
+*.a
+*.log
+*.zip
+*.patch
+.DS_Store
+compile_commands.json

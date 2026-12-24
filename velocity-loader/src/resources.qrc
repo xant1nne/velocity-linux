@@ -1,0 +1,9 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="velocity-loader.svg">../share/velocity-loader.svg</file>
+        <file alias="velocity-minimal.png">assets/velocity-minimal.png</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/ru.json">i18n/ru.json</file>
+    </qresource>
+</RCC>

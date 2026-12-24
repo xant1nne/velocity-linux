@@ -1,0 +1,25 @@
+#version 450
+
+layout(local_size_x=8,local_size_y=8) in;
+layout(set=0,binding=0) uniform sampler2D source_image;
+layout(set=0,binding=1,rgba8) writeonly uniform image2D target_image;
+layout(push_constant) uniform Parameters { vec2 texel; uint upsample; } params;
+void main() {
+ ivec2 pixel=ivec2(gl_GlobalInvocationID.xy),size=imageSize(target_image);
+ if(any(greaterThanEqual(pixel,size)))return;
+ vec2 uv=(vec2(pixel)+0.5)/vec2(size),d=params.texel*0.5;
+ vec4 diagonals=texture(source_image,uv+vec2(-d.x,-d.y))
+              +texture(source_image,uv+vec2(d.x,-d.y))
+              +texture(source_image,uv+vec2(-d.x,d.y))
+              +texture(source_image,uv+vec2(d.x,d.y));
+ vec4 value;
+ if(params.upsample==0u)value=(texture(source_image,uv)*4.0+diagonals)*0.125;
+ else {
+  vec4 cardinals=texture(source_image,uv+vec2(-params.texel.x,0))
+               +texture(source_image,uv+vec2(params.texel.x,0))
+               +texture(source_image,uv+vec2(0,-params.texel.y))
+               +texture(source_image,uv+vec2(0,params.texel.y));
+  value=(cardinals+diagonals*2.0)/12.0;
+ }
+ imageStore(target_image,pixel,value);
+}
