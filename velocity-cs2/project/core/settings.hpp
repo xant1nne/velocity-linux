@@ -212,7 +212,8 @@ namespace settings {
 			};
 			xui::setting manual_left{ false, { SDL_SCANCODE_Z, xui::bind_mode::toggle }, "force left", "anti aim" };
 			xui::setting manual_right{ false, { SDL_SCANCODE_C, xui::bind_mode::toggle }, "force right", "anti aim" };
-			xui::setting hide_shots{ true, { }, "hide onshot", "anti aim" };
+			xui::setting hide_shots{ true, { }, "hide shots", "anti aim" };
+			config::val<int> hide_shots_mode{ 0, "anti aim", "hide shots mode" };
 			xui::setting avoid_backstab{ true, { }, "avoid backstab", "anti aim" };
 
 			xui::setting direction_indicator{ true, { }, "direction indicator", "anti aim" };

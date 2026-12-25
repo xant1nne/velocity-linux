@@ -2057,11 +2057,33 @@ namespace features::combat {
 		math::helpers::angle_vectors_left( facing_angles, &facing );
 		const auto to_target = tgt.hit.position - shoot_eye;
 		const auto distance = to_target.length( );
-		if ( settings::g_combat.m_antiaim.hide_shots.value && distance > 0.001f && facing.dot( to_target / distance ) < 0.707107f )
+		if ( settings::g_combat.m_antiaim.hide_shots.value && distance > 0.001f )
 		{
-			command_aim.x = 179.9f;
-			command_aim.y = std::remainderf( punched_aim.y + 180.f, 360.f );
-			
+			const int hs_mode = std::clamp( settings::g_combat.m_antiaim.hide_shots_mode.value, 0, 2 );
+			if ( hs_mode == 0 )
+			{
+				// Safe CS2 subtick Hide Shots: input_history carries the real aim while base viewangles
+				// stay locked to the Anti-Aim pose (89/-89 pitch + AA yaw) so the head never pops up.
+				command_aim.x = facing_angles.x;
+				command_aim.y = facing_angles.y;
+				if ( !settings::g_combat.m_antiaim.enabled.value )
+				{
+					command_aim.x = 89.0f;
+					command_aim.y = std::remainderf( punched_aim.y + 180.0f, 360.0f );
+				}
+			}
+			else if ( hs_mode == 1 )
+			{
+				// HvH pitch-flip Hide Shots (unconditional 179.9 pitch + 180 yaw flip)
+				command_aim.x = 179.9f;
+				command_aim.y = std::remainderf( punched_aim.y + 180.0f, 360.0f );
+			}
+			else if ( facing.dot( to_target / distance ) < 0.707107f )
+			{
+				// Adaptive HvH pitch-flip when angled away from target
+				command_aim.x = 179.9f;
+				command_aim.y = std::remainderf( punched_aim.y + 180.0f, 360.0f );
+			}
 		}
 		rotate_movement( cmd, current_viewangles, command_aim );
 

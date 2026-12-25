@@ -143,7 +143,13 @@ namespace rendering {
 			xui::checkbox( "compensate roll", aa.auto_yaw_adjust );
 			xui::checkbox( "force left", aa.manual_left );
 			xui::checkbox( "force right", aa.manual_right );
-			xui::checkbox( "hide onshot", aa.hide_shots );
+			xui::checkbox( "hide shots", aa.hide_shots );
+			if ( xui::begin_popup( "##hideshots_popup", 220.0f ) )
+			{
+				static constexpr const char* hs_modes[]{ "safe (aa pose)", "hvh (pitch flip)", "adaptive" };
+				xui::combo( "mode##hs", aa.hide_shots_mode.value, hs_modes, 3 );
+				xui::end_popup( );
+			}
 			xui::checkbox( "avoid backstab", aa.avoid_backstab );
 			xui::checkbox( "direction indicator", aa.direction_indicator );
 
