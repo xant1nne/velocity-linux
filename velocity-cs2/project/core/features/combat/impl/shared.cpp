@@ -494,14 +494,11 @@ namespace features::combat {
 	{
 		if ( !valid || is_applied || !bone_cache ) return;
 		const auto bindings = velocity::game::current_player_bindings( );
-		if ( !bindings || !bindings->bones.stride ) return;
+		if ( !bindings || bindings->bones.stride != sizeof( velocity::game::bone_data ) ) return;
 		const int count = std::min( bone_count, 128 );
-		for ( int i = 0; i < count; ++i )
-		{
-			const auto at = bone_cache + i * bindings->bones.stride + bindings->bones.position;
-			bones_backup[ i ].position = memory::safe_read<math::vector3>( at ).value_or( math::vector3{ } );
-			( void )memory::safe_write<math::vector3>( at, bones[ i ].position );
-		}
+		if ( count <= 0 ) return;
+		if ( !memory::copy_read( bone_cache, bones_backup, count * sizeof( bones_backup[ 0 ] ) ) ) return;
+		( void )memory::copy_write( bone_cache, bones, count * sizeof( bones[ 0 ] ) );
 		is_applied = true;
 	}
 
@@ -509,12 +506,11 @@ namespace features::combat {
 	{
 		if ( !valid || !is_applied || !bone_cache ) return;
 		const auto bindings = velocity::game::current_player_bindings( );
-		if ( !bindings || !bindings->bones.stride ) return;
+		if ( !bindings || bindings->bones.stride != sizeof( velocity::game::bone_data ) ) return;
 		const int count = std::min( bone_count, 128 );
-		for ( int i = 0; i < count; ++i )
+		if ( count > 0 )
 		{
-			const auto at = bone_cache + i * bindings->bones.stride + bindings->bones.position;
-			( void )memory::safe_write<math::vector3>( at, bones_backup[ i ].position );
+			( void )memory::copy_write( bone_cache, bones_backup, count * sizeof( bones_backup[ 0 ] ) );
 		}
 		is_applied = false;
 	}
@@ -1228,11 +1224,22 @@ namespace features::combat {
 
 		if ( target_ent_index > 0 ) entry->set_target_ent_index( target_ent_index );
 
+		const int dst_tick = target_tick + ( target_frac > 0.0f ? 1 : 0 );
 		if ( auto* interp0 = entry->mutable_sv_interp0( ) )
 		{
 			interp0->set_src_tick( target_tick );
-			interp0->set_dst_tick( target_tick + ( target_frac > 0.0f ? 1 : 0 ) );
+			interp0->set_dst_tick( dst_tick );
 			interp0->set_frac( target_frac );
+		}
+		if ( auto* interp1 = entry->mutable_sv_interp1( ) )
+		{
+			interp1->set_src_tick( target_tick );
+			interp1->set_dst_tick( dst_tick );
+			interp1->set_frac( target_frac );
+		}
+		if ( auto* cl_interp = entry->mutable_cl_interp( ) )
+		{
+			cl_interp->set_frac( 0.0f );
 		}
 
 		if ( auto* abs_pos = entry->mutable_target_abs_pos_check( ) )

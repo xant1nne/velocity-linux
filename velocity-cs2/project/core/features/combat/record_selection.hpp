@@ -72,9 +72,12 @@ namespace features::combat {
 		if (first) append(0);
 		const int last = count-1;
 		if (last > first) {
+			// Include freshest consecutive ticks for jiggle/quick-peekers + oldest backtrack + midpoints
+			append(first + 1);
 			append(last);
 			const int span=last-first;
 			append(first+span/2);
+			append(first + 2);
 			append(first+span/4);
 			append(first+3*span/4);
 		}

@@ -34,10 +34,10 @@ namespace features::combat {
 	{
 		if ( ping < 0 || ping > 10000 ) return 1;
 		// Server lag compensation window is bounded by sv_maxunlag (200 ms).
-		// Higher round-trip ping consumes part of that window, leaving fewer
-		// valid client-side backtrack ticks before the server clamps/rejects them.
+		// Controller ping is round-trip (RTT), so subtract one-way latency + 1-tick margin.
 		constexpr float max_unlag_ms = 200.0f;
-		const float available_ms = std::max( 0.0f, max_unlag_ms - float( ping ) - settings::combat::ragebot::history_tick_ms );
+		const float one_way_ms = float( ping ) * 0.5f;
+		const float available_ms = std::max( 0.0f, max_unlag_ms - one_way_ms - settings::combat::ragebot::history_tick_ms );
 		const auto available_ticks = std::max( 1, int( std::floor( available_ms / settings::combat::ragebot::history_tick_ms ) ) );
 		const auto configured_ms = settings::g_combat.m_ragebot.effective_backtrack_limit_ms( );
 		const auto configured_ticks = std::clamp( int( std::ceil( float( configured_ms ) / settings::combat::ragebot::history_tick_ms ) ),
