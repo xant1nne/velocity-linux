@@ -322,82 +322,108 @@ namespace features::world {
 		const std::size_t active_count = std::clamp<std::size_t>(
 			static_cast<std::size_t>( 220.0f * density ), 40, motes.size( ) );
 
-		if ( want_precip && opts.type == 0 ) // Snow: NL-style lush 3D snowflakes with multi-octave sway & soft bokeh glow
+		if ( want_precip && opts.type == 0 ) // Snow: delicate crystalline 3D flakes with bokeh halo & gentle sparkle
 		{
 			for ( std::size_t i = 0; i < active_count; ++i )
 			{
 				const auto& m = motes[ i ];
-				const float fall = sim_time * 42.0f * m.speed * p_speed;
-				const float sway_x = std::sin( sim_time * 1.4f + m.phase ) * ( 16.0f + opts.turbulence * 9.0f ) +
-									 std::cos( sim_time * 3.1f + m.phase * 1.7f ) * 5.0f;
-				const float sway_y = std::cos( sim_time * 1.2f + m.phase * 1.3f ) * ( 14.0f + opts.turbulence * 7.0f );
+				const float fall = sim_time * 36.0f * m.speed * p_speed;
+				const float sway_x = std::sin( sim_time * 1.15f + m.phase ) * ( 18.0f + opts.turbulence * 9.0f ) +
+									 std::cos( sim_time * 2.6f + m.phase * 1.9f ) * 6.0f;
+				const float sway_y = std::cos( sim_time * 1.05f + m.phase * 1.4f ) * ( 16.0f + opts.turbulence * 7.5f );
 				const math::vector3 pos{
-					cam_origin.x + wrap( m.ox + wx_v * sim_time * 0.4f + sway_x - cam_origin.x, 1150.0f ),
-					cam_origin.y + wrap( m.oy + wy_v * sim_time * 0.4f + sway_y - cam_origin.y, 1150.0f ),
-					cam_origin.z - 120.0f + std::fmod( std::fmod( m.oz - fall, 540.0f ) + 540.0f, 540.0f )
+					cam_origin.x + wrap( m.ox + wx_v * sim_time * 0.35f + sway_x - cam_origin.x, 1200.0f ),
+					cam_origin.y + wrap( m.oy + wy_v * sim_time * 0.35f + sway_y - cam_origin.y, 1200.0f ),
+					cam_origin.z - 120.0f + std::fmod( std::fmod( m.oz - fall, 560.0f ) + 560.0f, 560.0f )
 				};
 				const auto p = velocity::game::visual_camera.project( pos );
 				if ( !velocity::game::camera_frame::projection_valid( p ) ) continue;
 				const float dist = ( pos - cam_origin ).length( );
-				if ( dist < 24.0f || dist > 860.0f ) continue;
-				const float dist_fade = 1.0f - std::clamp( ( dist - 200.0f ) / 660.0f, 0.0f, 1.0f );
-				const float twinkle = 0.75f + 0.25f * std::sin( sim_time * 2.5f + m.phase );
-				const float rad = std::clamp( m.size * p_size * ( 195.0f / dist ), 0.9f, 7.0f );
-				const auto a = static_cast<std::uint8_t>( 225.0f * dist_fade * twinkle );
-				if ( a < 8 ) continue;
-				glow.circle_filled( p.x, p.y, rad * 1.85f, xdraw::color{ r, g, b, static_cast<std::uint8_t>( a * 0.35f ) } );
-				list.circle_filled( p.x, p.y, rad, xdraw::color{ r, g, b, a } );
-				if ( rad > 2.0f )
+				if ( dist < 36.0f || dist > 880.0f ) continue;
+				const float near_fade = std::clamp( ( dist - 36.0f ) / 64.0f, 0.0f, 1.0f );
+				const float far_fade = 1.0f - std::clamp( ( dist - 220.0f ) / 660.0f, 0.0f, 1.0f );
+				const float glint = 0.72f + 0.28f * std::sin( sim_time * 3.2f + m.phase * 2.3f );
+				const float rad = std::clamp( ( 0.65f + m.size * 0.62f ) * p_size * ( 170.0f / dist ), 0.65f, 4.2f );
+				const auto a = static_cast<std::uint8_t>( 215.0f * near_fade * far_fade * glint );
+				if ( a < 10 ) continue;
+				// Soft translucent bokeh halo + icy crystal core
+				glow.circle_filled( p.x, p.y, rad * 2.2f, xdraw::color{ r, g, b, static_cast<std::uint8_t>( a * 0.24f ) } );
+				list.circle_filled( p.x, p.y, rad, xdraw::color{
+					static_cast<std::uint8_t>( std::min( 255, int( r ) + 20 ) ),
+					static_cast<std::uint8_t>( std::min( 255, int( g ) + 24 ) ),
+					static_cast<std::uint8_t>( std::min( 255, int( b ) + 30 ) ),
+					static_cast<std::uint8_t>( a * 0.85f ) } );
+				list.circle_filled( p.x, p.y, rad * 0.48f, xdraw::color{ 255, 255, 255, a } );
+				// Delicate 4-point ice crystal cross on close bright flakes
+				if ( rad > 1.9f )
 				{
-					list.circle_filled( p.x, p.y, rad * 0.45f, xdraw::color{ 255, 255, 255, static_cast<std::uint8_t>( a * 0.7f ) } );
+					const float arm = rad * 1.45f;
+					const auto ca = static_cast<std::uint8_t>( a * 0.55f );
+					list.line( p.x - arm, p.y, p.x + arm, p.y, xdraw::color{ 255, 255, 255, ca }, 0.85f );
+					list.line( p.x, p.y - arm, p.x, p.y + arm, xdraw::color{ 255, 255, 255, ca }, 0.85f );
 				}
 			}
 		}
-		else if ( want_precip && opts.type == 1 ) // Rain: NL-style fast wind-tilted 3D streaks with bright core
-		{
-			for ( std::size_t i = 0; i < active_count; ++i )
-			{
-				const auto& m = motes[ i ];
-				const float fall = sim_time * 460.0f * m.speed * p_speed;
-				const math::vector3 top{
-					cam_origin.x + wrap( m.ox + wx_v * sim_time - cam_origin.x, 960.0f ),
-					cam_origin.y + wrap( m.oy + wy_v * sim_time - cam_origin.y, 960.0f ),
-					cam_origin.z - 120.0f + std::fmod( std::fmod( m.oz - fall, 540.0f ) + 540.0f, 540.0f )
-				};
-				const math::vector3 bot = top + math::vector3{ wx_v * 0.045f, wy_v * 0.045f, -26.0f * m.speed * p_size };
-				const auto p0 = velocity::game::visual_camera.project( top );
-				const auto p1 = velocity::game::visual_camera.project( bot );
-				if ( !velocity::game::camera_frame::projection_valid( p0 ) ||
-					 !velocity::game::camera_frame::projection_valid( p1 ) ) continue;
-				const float dist = ( top - cam_origin ).length( );
-				if ( dist < 24.0f || dist > 780.0f ) continue;
-				const float dist_fade = 1.0f - std::clamp( ( dist - 180.0f ) / 600.0f, 0.0f, 1.0f );
-				const auto a = static_cast<std::uint8_t>( 185.0f * dist_fade );
-				if ( a < 8 ) continue;
-				const float seg[ 4 ]{ p0.x, p0.y, p1.x, p1.y };
-				glow.polyline( { seg, 4 }, xdraw::color{ r, g, b, static_cast<std::uint8_t>( a * 0.35f ) }, false, std::clamp( 2.4f * p_size, 1.4f, 4.5f ) );
-				list.polyline( { seg, 4 }, xdraw::color{ r, g, b, a }, false, std::clamp( 1.05f * p_size, 0.75f, 2.4f ) );
-			}
-		}
-		else if ( want_precip && opts.type == 2 ) // Stars / Cosmic fireflies
+		else if ( want_precip && opts.type == 2 ) // Stars: crisp high-sky 4-point diamond stars + occasional shooting stars
 		{
 			const std::size_t star_count = std::clamp<std::size_t>(
-				static_cast<std::size_t>( 140.0f * density ), 30, motes.size( ) );
+				static_cast<std::size_t>( 160.0f * density ), 40, motes.size( ) );
 			for ( std::size_t i = 0; i < star_count; ++i )
 			{
 				const auto& m = motes[ i ];
-				const float twinkle = 0.45f + 0.55f * std::sin( sim_time * ( 1.8f + m.speed * p_speed ) + m.phase );
+				const float twinkle = 0.35f + 0.65f * std::pow( 0.5f + 0.5f * std::sin( sim_time * ( 1.4f + m.speed * 1.6f * p_speed ) + m.phase ), 2.0f );
 				const math::vector3 pos{
-					cam_origin.x + m.ox * 1.4f,
-					cam_origin.y + m.oy * 1.4f,
-					cam_origin.z + 180.0f + m.oz * 0.9f
+					cam_origin.x + m.ox * 2.8f,
+					cam_origin.y + m.oy * 2.8f,
+					cam_origin.z + 420.0f + m.oz * 1.6f
 				};
 				const auto p = velocity::game::visual_camera.project( pos );
 				if ( !velocity::game::camera_frame::projection_valid( p ) ) continue;
-				const auto a = static_cast<std::uint8_t>( 220.0f * twinkle );
-				const float rad = m.size * 0.85f * p_size;
-				glow.circle_filled( p.x, p.y, rad * 2.3f, xdraw::color{ r, g, b, static_cast<std::uint8_t>( a * 0.45f ) } );
-				list.circle_filled( p.x, p.y, rad, xdraw::color{ 255, 255, 255, a } );
+				const auto a = static_cast<std::uint8_t>( 235.0f * twinkle );
+				if ( a < 14 ) continue;
+				// Subtle celestial color variation blended with user weather color
+				const int tint_sel = static_cast<int>( i % 3 );
+				const std::uint8_t sr = static_cast<std::uint8_t>( std::min( 255, int( r ) * 3 / 4 + ( tint_sel == 0 ? 64 : tint_sel == 1 ? 48 : 60 ) ) );
+				const std::uint8_t sg = static_cast<std::uint8_t>( std::min( 255, int( g ) * 3 / 4 + ( tint_sel == 0 ? 60 : tint_sel == 1 ? 58 : 56 ) ) );
+				const std::uint8_t sb = static_cast<std::uint8_t>( std::min( 255, int( b ) * 3 / 4 + ( tint_sel == 0 ? 52 : tint_sel == 1 ? 64 : 64 ) ) );
+				const float rad = std::clamp( ( 0.6f + m.size * 0.45f ) * p_size, 0.5f, 2.6f );
+				glow.circle_filled( p.x, p.y, rad * 2.8f, xdraw::color{ sr, sg, sb, static_cast<std::uint8_t>( a * 0.32f ) } );
+				list.circle_filled( p.x, p.y, rad * 0.65f, xdraw::color{ 255, 255, 255, a } );
+				if ( rad > 1.15f )
+				{
+					const float spike = rad * ( 2.2f + 0.9f * twinkle );
+					const auto sa = static_cast<std::uint8_t>( a * 0.72f );
+					list.line( p.x - spike, p.y, p.x + spike, p.y, xdraw::color{ sr, sg, sb, sa }, 0.85f );
+					list.line( p.x, p.y - spike, p.x, p.y + spike, xdraw::color{ sr, sg, sb, sa }, 0.85f );
+				}
+			}
+			// Occasional shooting star streaking across high sky
+			const float meteor_cycle = std::fmod( sim_time, 5.5f );
+			if ( meteor_cycle < 0.75f )
+			{
+				const int idx = static_cast<int>( sim_time / 5.5f );
+				const float ang = static_cast<float>( ( idx * 137 ) % 360 ) * ( std::numbers::pi_v<float> / 180.0f );
+				const float mp = meteor_cycle / 0.75f;
+				const float mf = std::sin( mp * std::numbers::pi_v<float> );
+				const math::vector3 dir{ std::cos( ang ), std::sin( ang ), -0.28f };
+				const math::vector3 base_pos{
+					cam_origin.x + std::cos( ang + 1.2f ) * 1100.0f,
+					cam_origin.y + std::sin( ang + 1.2f ) * 1100.0f,
+					cam_origin.z + 780.0f
+				};
+				const math::vector3 head = base_pos + dir * ( mp * 950.0f );
+				const math::vector3 tail = base_pos + dir * ( std::max( 0.0f, mp - 0.16f ) * 950.0f );
+				const auto ph = velocity::game::visual_camera.project( head );
+				const auto pt = velocity::game::visual_camera.project( tail );
+				if ( velocity::game::camera_frame::projection_valid( ph ) &&
+					 velocity::game::camera_frame::projection_valid( pt ) )
+				{
+					const float seg[ 4 ]{ pt.x, pt.y, ph.x, ph.y };
+					const auto ma = static_cast<std::uint8_t>( 230.0f * mf );
+					glow.polyline( { seg, 4 }, xdraw::color{ r, g, b, static_cast<std::uint8_t>( ma * 0.55f ) }, false, 3.4f );
+					list.polyline( { seg, 4 }, xdraw::color{ 255, 255, 255, ma }, false, 1.3f );
+					list.circle_filled( ph.x, ph.y, 2.0f, xdraw::color{ 255, 255, 255, ma } );
+				}
 			}
 		}
 

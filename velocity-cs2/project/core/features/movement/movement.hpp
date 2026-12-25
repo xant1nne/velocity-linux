@@ -96,6 +96,11 @@ namespace features::movement {
 		[[nodiscard]] static bool on_create_move( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, int mode, int passes, bool include_jump, std::uint64_t physical_buttons, contact_trace query, std::uintptr_t context );
 	};
 
+	class pixel_surf {
+	public:
+		[[nodiscard]] static bool on_create_move( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, std::uint64_t physical_buttons, contact_trace query, std::uintptr_t context );
+	};
+
 	class jumpbug {
 	public:
 		[[nodiscard]] static bool prepare_crouch( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, float jump_impulse, std::uint64_t physical_buttons, std::uint64_t previous_buttons, contact_trace query, std::uintptr_t context );

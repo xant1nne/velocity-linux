@@ -1713,6 +1713,15 @@ namespace settings {
 		xui::setting edgebug_include_jump_steps{ false, { }, "edgebug jump steps", "movement" };
 		xui::setting slowwalk{ false, { SDL_SCANCODE_P, xui::bind_mode::hold_on }, "slowwalk", "movement" };
 		config::val<float> slowwalk_speed{ 33.0f, "movement", "slowwalk speed" };
+		xui::setting pixel_surf{ false, { SDL_SCANCODE_C, xui::bind_mode::hold_on }, "pixel surf", "movement" };
+		xui::setting slidewalk{ false, { }, "slidewalk", "movement" };
+
+		struct player_trail {
+			xui::setting enabled{ false, { }, "player trail", "movement" };
+			config::col color{ xdraw::color{ 130, 175, 255, 220 }, "movement", "trail color" };
+			config::val<float> duration{ 1.25f, "movement", "trail duration" };
+			config::val<float> width{ 2.2f, "movement", "trail width" };
+		} m_player_trail{ };
 
 		struct velocity_debug {
 			xui::setting enabled{ false, { }, "velocity debug", "movement" };

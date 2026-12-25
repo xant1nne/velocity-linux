@@ -206,13 +206,19 @@ namespace features::world {
 	void update_surface_settings( )
 	{
 		const auto& cfg = settings::g_world.m_weather;
+		const bool auto_rain_puddles = cfg.enabled.value && static_cast<int>( cfg.type.value ) == 1;
 		options wanted;
-		if ( cfg.surface_effects.value && cfg.surface_mode.value == decltype( cfg.surface_mode.value )::wetness &&
-			 std::isfinite( cfg.wetness_density.value ) && std::isfinite( cfg.wetness_speed.value ) )
+		if ( ( cfg.surface_effects.value && cfg.surface_mode.value == decltype( cfg.surface_mode.value )::wetness ) ||
+			 ( !cfg.surface_effects.value && auto_rain_puddles ) )
 		{
 			wanted.mode = effect::wetness;
-			wanted.density = std::clamp( cfg.wetness_density.value, 0.f, 5.f );
-			wanted.speed = std::clamp( cfg.wetness_speed.value, 0.f, 3.f );
+			wanted.density = std::isfinite( cfg.wetness_density.value ) ? std::clamp( cfg.wetness_density.value, 0.f, 5.f ) : 3.2f;
+			wanted.speed = std::isfinite( cfg.wetness_speed.value ) ? std::clamp( cfg.wetness_speed.value, 0.f, 3.f ) : 1.5f;
+			if ( !cfg.surface_effects.value && auto_rain_puddles )
+			{
+				wanted.density = std::max( wanted.density, 3.2f );
+				wanted.speed = std::max( wanted.speed, 1.5f );
+			}
 		}
 		else if ( cfg.surface_effects.value && cfg.surface_mode.value == decltype( cfg.surface_mode.value )::frost &&
 				  std::isfinite( cfg.frost_coverage.value ) && std::isfinite( cfg.frost_grow_time.value ) )

@@ -365,6 +365,16 @@ namespace rendering {
 					xui::slider_float( "speed", mov.slowwalk_speed, 1.0f, 100.0f, "%.2fs" );
 					xui::end_popup( );
 				}
+				xui::checkbox( "pixel surf", mov.pixel_surf );
+				xui::checkbox( "slidewalk", mov.slidewalk );
+				xui::checkbox( "player trail", mov.m_player_trail.enabled );
+				if ( xui::begin_popup( "##trail_popup", 220.0f ) )
+				{
+					xui::color_picker( "color##trail", mov.m_player_trail.color );
+					xui::slider_float( "duration##trail", mov.m_player_trail.duration, 0.3f, 4.0f, "%.2fs" );
+					xui::slider_float( "width##trail", mov.m_player_trail.width, 0.8f, 6.0f, "%.1fpx" );
+					xui::end_popup( );
+				}
 
 				xui::end_child( );
 			}

@@ -700,7 +700,13 @@ namespace velocity::game {
 			 !settings::g_esp.m_player.m_overlay[ 1 ].enabled.value && !item_esp_enabled( ) &&
 			 !projectile_esp_enabled( ) && !features::misc::g_impacts.active( true ) &&
 			 !settings::g_misc.m_projectile_trajectory.enabled.value &&
-			 !settings::g_combat.m_quickpeek.enabled.value )
+			 !settings::g_combat.m_quickpeek.enabled.value &&
+			 !settings::g_combat.m_penetration_crosshair.enabled.value &&
+			 !settings::g_world.m_weather.enabled.value &&
+			 !settings::g_world.m_weather.storm_flash.value &&
+			 !settings::g_movement.m_player_trail.enabled.value &&
+			 !settings::g_misc.m_post_process.motion_blur.enabled.value &&
+			 !settings::g_misc.m_post_process.m_chromatic_aberration.enabled.value )
 		{
 			return;
 		}
@@ -974,6 +980,61 @@ namespace velocity::game {
 		features::combat::g_rage.on_render( list );
 		draw_antiaim_indicator( list );
 		draw_trajectory( list );
+		// 3D glowing player movement trail
+		{
+			const auto& tcfg = settings::g_movement.m_player_trail;
+			struct trail_node {
+				math::vector3 pos;
+				double time;
+			};
+			static std::vector<trail_node> trail_nodes{};
+			static std::uint32_t trail_pawn{ 0 };
+			const auto lp = latest_local_player( );
+			const auto& origin = visual_camera.local_origin;
+			const bool origin_ok = std::isfinite( origin.x ) && std::isfinite( origin.y ) && std::isfinite( origin.z ) && origin.length_sqr( ) > 1.0f;
+			if ( !tcfg.enabled.value || !lp || !lp->alive( ) || !origin_ok || !visual_camera.valid )
+			{
+				trail_nodes.clear( );
+				trail_pawn = 0;
+			}
+			else
+			{
+				const double now = std::chrono::duration<double>( std::chrono::steady_clock::now( ).time_since_epoch( ) ).count( );
+				const double dur = std::clamp<double>( tcfg.duration.value, 0.2, 5.0 );
+				if ( trail_pawn != lp->pawn_handle ||
+					 ( !trail_nodes.empty( ) && ( origin - trail_nodes.back( ).pos ).length( ) > 220.0f ) )
+				{
+					trail_nodes.clear( );
+					trail_pawn = lp->pawn_handle;
+				}
+				const math::vector3 feet{ origin.x, origin.y, origin.z + 3.0f };
+				if ( trail_nodes.empty( ) || ( feet - trail_nodes.back( ).pos ).length( ) >= 4.0f )
+				{
+					trail_nodes.push_back( { feet, now } );
+					if ( trail_nodes.size( ) > 256 ) trail_nodes.erase( trail_nodes.begin( ) );
+				}
+				std::erase_if( trail_nodes, [ & ]( const trail_node& n ) { return now - n.time > dur; } );
+				if ( trail_nodes.size( ) >= 2 )
+				{
+					auto& glow = xdraw::get_glow( );
+					const auto c = tcfg.color.value;
+					const float width = std::clamp( tcfg.width.value, 0.8f, 6.0f );
+					for ( std::size_t i = 1; i < trail_nodes.size( ); ++i )
+					{
+						const float life = static_cast<float>( 1.0 - std::clamp( ( now - trail_nodes[ i ].time ) / dur, 0.0, 1.0 ) );
+						const auto p0 = visual_camera.project( trail_nodes[ i - 1 ].pos );
+						const auto p1 = visual_camera.project( trail_nodes[ i ].pos );
+						if ( !camera_frame::projection_valid( p0 ) || !camera_frame::projection_valid( p1 ) ) continue;
+						const float seg[ 4 ]{ p0.x, p0.y, p1.x, p1.y };
+						const auto a = static_cast<std::uint8_t>( static_cast<float>( c.a ) * life * life );
+						if ( a < 4 ) continue;
+						glow.polyline( { seg, 4 }, xdraw::color{ c.r, c.g, c.b, static_cast<std::uint8_t>( a * 0.55f ) }, false, width * 2.6f );
+						list.polyline( { seg, 4 }, xdraw::color{ c.r, c.g, c.b, a }, false, width );
+						list.polyline( { seg, 4 }, xdraw::color{ 255, 255, 255, static_cast<std::uint8_t>( a * 0.65f ) }, false, std::max( 0.8f, width * 0.4f ) );
+					}
+				}
+			}
+		}
 		features::world::g_weather.on_render( list );
 		features::misc::g_impacts.on_render( list );
 		features::misc::g_impacts.on_render_notifications( list );

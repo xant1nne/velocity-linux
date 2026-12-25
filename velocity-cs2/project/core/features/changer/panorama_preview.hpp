@@ -21,6 +21,7 @@ namespace features::changer {
 		void set_rotation( float yaw_deg, float pitch_deg );
 		void close( );
 		[[nodiscard]] panorama_preview_frame get_frame( );
+		[[nodiscard]] VkImage active_image( ) const;
 		[[nodiscard]] const char* status_text( ) const;
 		void reset_render_resources( );
 	};

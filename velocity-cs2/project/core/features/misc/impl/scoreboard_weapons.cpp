@@ -346,10 +346,11 @@ for (var panel of board.FindChildrenWithClassTraverse("VelocityScoreboardInvento
 		const menu_binding& b = *binding;
 		const std::uintptr_t engine = memory::safe_read<std::uintptr_t>( b.panorama.engine_storage ).value_or( 0 );
 		if ( !engine || memory::safe_read<std::uintptr_t>( engine ) != b.panorama.engine_table ) return false;
-		const bool in_game = latest_local_player( ).has_value( );
+		const auto lp = latest_local_player( );
+		const bool in_game = lp.has_value( ) && lp->team >= 1;
 		const auto matches_context = [ in_game ]( const std::string& pid ) {
 			if ( in_game ) return pid == "CSGOHud";
-			return pid == "CSGOMainMenu" || pid == "MainMenu";
+			return pid == "CSGOMainMenu";
 		};
 		static std::uintptr_t cached_engine{}, cached_panel{};
 		if ( cached_engine == engine && cached_panel && memory::call<bool>( b.contains_panel, engine, cached_panel ) &&

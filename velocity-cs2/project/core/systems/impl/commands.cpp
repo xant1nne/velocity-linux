@@ -427,7 +427,12 @@ namespace velocity::game {
 
 			const auto functions = native_functions( client );
 			bool applied = false;
-			if ( edge )
+			if ( edge == 0xffffffffu )
+			{
+				applied = features::movement::pixel_surf::on_create_move(
+					command, native_layout( client ), functions, state.path, physical_buttons, trace_player_bbox, pawn.object );
+			}
+			else if ( edge )
 			{
 				auto path = state.path;
 				if ( ( physical_buttons & 4 ) && state.duck > 0 )
@@ -2037,7 +2042,8 @@ namespace velocity::game {
 			const auto strafe_options = requested_strafe.load( std::memory_order_acquire );
 			const auto strafe = (strafe_options & 3) ? strafe_options : 0;
 			if ( ( speed <= 0 && !bunnyhop && !fastladder && !edgejump && !edgestop &&
-				   !jumpbug && !edgebug && !strafe ) ||
+				   !jumpbug && !edgebug && !strafe &&
+				   !settings::g_movement.pixel_surf.value && !settings::g_movement.slidewalk.value ) ||
 				 slot != 0 )
 			{
 				return;
@@ -2128,16 +2134,20 @@ namespace velocity::game {
 			static systems::movement_mode_tracker modes;
 			const bool mode_changed = modes.update( pawn->object, pawn->handle, frame->sequence, *type );
 
-			const bool edgebug_active = edgebug && !mode_changed && expected &&
+			const bool pixelsurf = settings::g_movement.pixel_surf.value;
+			const bool pixelsurf_active = pixelsurf && !mode_changed && expected &&
+										  apply_fall_assist( base, *pawn, *reinterpret_cast<native_command*>( expected ),
+															 *frame, fall_buttons, 0xffffffffu );
+			const bool edgebug_active = edgebug && !pixelsurf_active && !mode_changed && expected &&
 										apply_fall_assist( base, *pawn, *reinterpret_cast<native_command*>( expected ),
 														   *frame, fall_buttons, edgebug );
-			const bool edge_active = ( edgejump || edgestop ) && !edgebug_active && expected &&
+			const bool edge_active = ( edgejump || edgestop ) && !pixelsurf_active && !edgebug_active && expected &&
 				apply_edges( base, *pawn, *reinterpret_cast<native_command*>( expected ), *frame, edgejump, edgestop );
-			const bool jumpbug_active = jumpbug && !edge_active && !edgebug_active && expected &&
+			const bool jumpbug_active = jumpbug && !pixelsurf_active && !edge_active && !edgebug_active && expected &&
 										apply_fall_assist( base, *pawn, *reinterpret_cast<native_command*>( expected ),
 														   *frame, fall_buttons, 0 );
 
-			if ( bunnyhop && expected && !edge_active && !edgebug_active && !jumpbug_active )
+			if ( bunnyhop && expected && !pixelsurf_active && !edge_active && !edgebug_active && !jumpbug_active )
 			{
 				( void )apply_bhop( base, *pawn, *reinterpret_cast<native_command*>( expected ), *frame,
 									physical_buttons );
@@ -2148,10 +2158,31 @@ namespace velocity::game {
 					memory::safe_read<std::uintptr_t>( pawn->object + movement_services ).value_or( 0 );
 				apply_fastladder( movement, expected );
 			}
-			if ( strafe && expected && !edge_active && !edgebug_active && !jumpbug_active )
+			if ( strafe && expected && !pixelsurf_active && !edge_active && !edgebug_active && !jumpbug_active )
 			{
 				apply_strafe( base, *entities, *pawn, *reinterpret_cast<native_command*>( expected ), *frame,
 							  physical_buttons, strafe );
+			}
+			if ( settings::g_movement.slidewalk.value && expected && *type == 2 &&
+				 ( memory::safe_read<std::uint32_t>( pawn->object + flags ).value_or( 0 ) & 1u ) )
+			{
+				auto& cmd = *reinterpret_cast<native_command*>( expected );
+				if ( cmd.message.m_base )
+				{
+					auto& cmd_base = *proto::impl_ptr<proto::base_usercmd_pb>( cmd.message.m_base );
+					if ( auto* btn = command_button_message( cmd_base, native_layout( base ), native_functions( base ) ) )
+					{
+						constexpr std::uint64_t k_move_mask = 8ull | 16ull | 512ull | 1024ull;
+						std::uint64_t v = cmd.buttons.value & ~k_move_mask;
+						if ( cmd_base.m_forwardmove > 0.05f ) v |= 16ull;
+						else if ( cmd_base.m_forwardmove < -0.05f ) v |= 8ull;
+						if ( cmd_base.m_leftmove > 0.05f ) v |= 1024ull;
+						else if ( cmd_base.m_leftmove < -0.05f ) v |= 512ull;
+						cmd.buttons.value = v;
+						btn->set_buttonstate1( v );
+						cmd_base.m_has_bits.bits[ 0 ] |= 2;
+					}
+				}
 			}
 		}
 		constexpr auto throw_movement = cstypes::command_buttons::in_forward | cstypes::command_buttons::in_back |

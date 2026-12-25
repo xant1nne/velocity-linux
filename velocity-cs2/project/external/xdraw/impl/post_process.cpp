@@ -384,6 +384,11 @@ namespace xdraw {
 		return pp.compose_pipeline != VK_NULL_HANDLE && pp.bloom_pipeline != VK_NULL_HANDLE;
 	}
 
+	bool post_process_active( )
+	{
+		return any_effect_active( );
+	}
+
 	void trigger_kill_shockwave( )
 	{
 		if ( !settings::g_misc.m_post_process.kill_shockwave.enabled.value ) return;

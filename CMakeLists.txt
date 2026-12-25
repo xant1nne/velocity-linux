@@ -70,6 +70,7 @@ set(VELOCITY_GAME_SOURCES
     "${PROJECT_ROOT}/core/features/movement/impl/edgestop.cpp"
     "${PROJECT_ROOT}/core/features/movement/impl/edgebug.cpp"
     "${PROJECT_ROOT}/core/features/movement/impl/jumpbug.cpp"
+    "${PROJECT_ROOT}/core/features/movement/impl/pixel_surf.cpp"
     "${PROJECT_ROOT}/core/features/movement/impl/bunnyhop.cpp"
     "${PROJECT_ROOT}/core/features/changer/impl/skinchanger.cpp"
     "${PROJECT_ROOT}/core/features/changer/impl/lobby.cpp"

@@ -38,6 +38,9 @@ namespace features::world {
 		std::atomic<float> pending_gamma{ };
 		std::atomic<float> pending_bloom{ };
 		std::atomic<bool> bloom_enabled{ };
+		std::atomic<bool> world_wetness_enabled{ };
+		std::atomic<float> world_wetness_density{ 3.2f };
+		std::atomic<float> world_wetness_speed{ 1.5f };
 		struct foliage_wind {
 			bool active{};
 			math::vector3 sway{}, direction{};
@@ -785,6 +788,17 @@ namespace features::world {
 					{0x2ae72b37, .5f+t*1.5f}, {0xb692902e, .2f+t*.6f}, {0x1313a424, .1f+t*.4f} }} )
 					( void )set_vector.load( std::memory_order_acquire )( vectors, hash, {v,v,v,v} );
 			}
+			if ( world_wetness_enabled.load( std::memory_order_relaxed ) )
+			{
+				static const auto wet_start = std::chrono::steady_clock::now( );
+				const float elapsed = std::chrono::duration<float>( std::chrono::steady_clock::now( ) - wet_start ).count( );
+				const float d = world_wetness_density.load( std::memory_order_relaxed );
+				const float t_rain = elapsed * world_wetness_speed.load( std::memory_order_relaxed );
+				auto setter = set_vector.load( std::memory_order_acquire );
+				( void )setter( vectors, 0x374C1B3Cu, { 1.0f, 1.0f, 1.0f, 1.0f } );
+				( void )setter( vectors, 0x0F592812u, { d, d, d, d } );
+				( void )setter( vectors, 0x2DBEE393u, { t_rain, t_rain, t_rain, t_rain } );
+			}
 			if ( active )
 			{
 				// Gamma's own call straddles a cache line; both branches finalize it here before drawing.
@@ -810,9 +824,17 @@ namespace features::world {
 		pending_bloom.store(bloom,std::memory_order_relaxed);
 		bloom_enabled.store(use_bloom,std::memory_order_relaxed);
 		pending_gamma.store( gamma, std::memory_order_release );
+		const auto& wcfg = settings::g_world.m_weather;
+		const bool use_wetness = ( wcfg.surface_effects.value && wcfg.surface_mode.value == decltype( wcfg.surface_mode.value )::wetness ) ||
+								 ( wcfg.enabled.value && static_cast<int>( wcfg.type.value ) == 1 );
+		const float wet_d = std::isfinite( wcfg.wetness_density.value ) ? std::clamp( wcfg.wetness_density.value, 0.f, 5.f ) : 3.2f;
+		const float wet_s = std::isfinite( wcfg.wetness_speed.value ) ? std::clamp( wcfg.wetness_speed.value, 0.f, 3.f ) : 1.5f;
+		world_wetness_enabled.store( use_wetness, std::memory_order_relaxed );
+		world_wetness_density.store( use_wetness && !wcfg.surface_effects.value ? std::max( wet_d, 3.2f ) : wet_d, std::memory_order_relaxed );
+		world_wetness_speed.store( use_wetness && !wcfg.surface_effects.value ? std::max( wet_s, 1.5f ) : wet_s, std::memory_order_relaxed );
 		static bool ready = false;
 		if ( ready ) { poll_bloom(); return; }
-		if ( !valid_gamma( gamma ) && !bloom_enabled.load(std::memory_order_relaxed) ) return;
+		if ( !valid_gamma( gamma ) && !bloom_enabled.load(std::memory_order_relaxed) && !use_wetness ) return;
 		static auto retry = std::chrono::steady_clock::time_point{ };
 		const auto now = std::chrono::steady_clock::now( );
 		if ( now < retry ) return;

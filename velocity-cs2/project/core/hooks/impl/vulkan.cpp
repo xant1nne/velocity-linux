@@ -257,7 +257,10 @@ namespace {
 		barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 		barrier.image = image;
 		barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-		vkCmdPipelineBarrier( command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0,
+		const VkPipelineStageFlags stage =
+			VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+			VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+		vkCmdPipelineBarrier( command, stage, stage, 0, 0,
 							  nullptr, 0, nullptr, 1, &barrier );
 	}
 	void copy_composite( VkCommandBuffer command, VkImage source, VkImage target, VkExtent2D size,
@@ -717,7 +720,8 @@ namespace {
 			set_visible( true );
 		}
 		if ( !visible && !( overlay.device && velocity::menu_draw_active( ) ) &&
-			 !velocity::game::hud_active( ) && !velocity::game::visuals_active( ) )
+			 !velocity::game::hud_active( ) && !velocity::game::visuals_active( ) &&
+			 !xdraw::post_process_active( ) )
 		{
 			return next( queue, ci );
 		}
@@ -796,6 +800,19 @@ namespace {
 			{
 				xdraw::record_post_process( f.command, o.composite ? o.composite->image : f.image, frame.size,
 											o.composite ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR );
+			}
+			if ( const auto preview_img = features::changer::g_panorama_preview.active_image( ); preview_img != VK_NULL_HANDLE )
+			{
+				VkImageMemoryBarrier p_barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+				p_barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+				p_barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+				p_barrier.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				p_barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				p_barrier.srcQueueFamilyIndex = p_barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+				p_barrier.image = preview_img;
+				p_barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+				vkCmdPipelineBarrier( f.command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+									  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &p_barrier );
 			}
 			VkRenderPassBeginInfo pass{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
 			pass.renderPass = o.pass;

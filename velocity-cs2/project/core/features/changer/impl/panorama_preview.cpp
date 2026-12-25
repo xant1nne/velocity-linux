@@ -144,9 +144,19 @@ namespace features::changer {
 			const auto render_device = dev_ptr_addr ? memory::safe_read<std::uintptr_t>( dev_ptr_addr ).value_or( 0 ) : 0;
 			if ( !render_device || !get_tex_fn ) return;
 
-			const auto desc_addr = reinterpret_cast<std::uintptr_t ( * )( std::uintptr_t, std::uintptr_t, std::int8_t )>(
-				get_tex_fn )( render_device, binding, static_cast<std::int8_t>( -1 ) );
+			const auto get_tex = reinterpret_cast<std::uintptr_t ( * )( std::uintptr_t, std::uintptr_t, std::int8_t )>( get_tex_fn );
+			const auto desc_addr = get_tex( render_device, binding, static_cast<std::int8_t>( -1 ) );
 			if ( !desc_addr ) return;
+
+			const auto alt_binding = ( binding == *color_binding ) ? *pp_binding : *color_binding;
+			std::uintptr_t alt_img = 0;
+			if ( alt_binding && alt_binding != binding )
+			{
+				if ( const auto alt_desc = get_tex( render_device, alt_binding, static_cast<std::int8_t>( -1 ) ) )
+				{
+					alt_img = memory::safe_read<std::uintptr_t>( alt_desc + build_10955::vk_tex_image_off ).value_or( 0 );
+				}
+			}
 
 			const auto vk_image = memory::safe_read<VkImage>( desc_addr + build_10955::vk_tex_image_off );
 			const auto vk_format = memory::safe_read<VkFormat>( desc_addr + build_10955::vk_tex_format_off );
@@ -168,8 +178,10 @@ namespace features::changer {
 				g_captured = { *vk_image, *vk_format, *width, *height, uv_x, uv_y, expected_gen };
 			}
 			g_status.store( "ready", std::memory_order_release );
-			velocity::debug::log( "[panorama_preview] captured layer=%s img=0x%llx fmt=%d %dx%d uv=%.3f,%.3f",
-				name, static_cast<unsigned long long>( reinterpret_cast<std::uintptr_t>( *vk_image ) ),
+			velocity::debug::log( "[panorama_preview] captured layer=%s flags=0x%x img=0x%llx alt_img=0x%llx fmt=%d %dx%d uv=%.3f,%.3f",
+				name, *rt_flags,
+				static_cast<unsigned long long>( reinterpret_cast<std::uintptr_t>( *vk_image ) ),
+				static_cast<unsigned long long>( alt_img ),
 				static_cast<int>( *vk_format ), *width, *height, uv_x, uv_y );
 		}
 
@@ -302,25 +314,42 @@ namespace features::changer {
 			g_status.store( "loading 3D...", std::memory_order_release );
 		}
 
-		char js[ 2560 ]{};
+		char js[ 4096 ]{};
 		std::snprintf( js, sizeof( js ),
 			"(function(){try{"
 			"var root=$.GetContextPanel();"
 			"if(!root)return;"
-			"var id=InventoryAPI.GetFauxItemIDFromDefAndPaintIndex(%d,%d,%d,%.4f)||InventoryAPI.GetFauxItemIDFromDefAndPaintIndex(%d,%d);"
+			"var id=InventoryAPI.GetFauxItemIDFromDefAndPaintIndex(%d,%d);"
 			"if(!id)return;"
+			"function getWeaponCam(itemId){"
+			"var dn='';try{dn=InventoryAPI.GetItemDefinitionName(itemId);}catch(e){}"
+			"var m={weapon_awp:'7',weapon_aug:'3',weapon_sg556:'4',weapon_ssg08:'6',weapon_ak47:'4',"
+			"weapon_m4a1_silencer:'6',weapon_famas:'4',weapon_g3sg1:'5',weapon_galilar:'3',weapon_m4a1:'4',"
+			"weapon_scar20:'5',weapon_mp5sd:'3',weapon_xm1014:'4',weapon_m249:'6',weapon_ump45:'3',"
+			"weapon_bizon:'3',weapon_mag7:'3',weapon_nova:'5',weapon_sawedoff:'3',weapon_negev:'5',"
+			"weapon_usp_silencer:'2',weapon_elite:'2',weapon_tec9:'2',weapon_revolver:'2',weapon_c4:'3',weapon_taser:'0'};"
+			"if(m[dn]!==undefined)return m[dn];"
+			"if(dn.indexOf('weapon_knife')===0||dn==='weapon_bayonet')return '2';"
+			"var cat='';try{cat=InventoryAPI.GetLoadoutCategory(itemId);}catch(e){}"
+			"if(cat==='secondary')return '0';if(cat==='smg')return '2';return '3';}"
 			"var existing=root.FindChildTraverse('velocity_p3d_panel');"
 			"if(existing&&existing.IsValid()){"
-			"try{existing.SetActiveItem(0);existing.SetItemItemId(id,'');"
-			"if(typeof existing.TransitionToCamera==='function')existing.TransitionToCamera('cam_default',0);"
+			"try{existing.SetReadyForDisplay(false);existing.SetActiveItem(0);existing.SetItemItemId(id,'');"
 			"existing.SetRotation(%.2f,%.2f,0.0);existing.FireEntityInput('item','SetAngles','%.2f %.2f 0');"
-			"existing.SetReadyForDisplay(true);}catch(e){}"
+			"existing.SetReadyForDisplay(true);"
+			"if(typeof existing.TransitionToCamera==='function')existing.TransitionToCamera('cam_'+getWeaponCam(id),0);}catch(e){}"
 			"return;}"
 			"var old=root.FindChildTraverse('velocity_p3d_container');"
 			"if(old&&old.IsValid()){try{old.DeleteAsync(0.0);}catch(e){}}"
+			"var mapName='';"
+			"try{if(typeof GameInterfaceAPI!=='undefined'&&typeof GameInterfaceAPI.GetSettingString==='function'){"
+			"mapName=GameInterfaceAPI.GetSettingString('ui_inspect_bkgnd_map');"
+			"if(!mapName||mapName==='mainmenu')mapName=GameInterfaceAPI.GetSettingString('ui_mainmenu_bkgnd_movie');}}catch(e){}"
+			"if(!mapName||mapName==='mainmenu')mapName='de_mirage';"
+			"if(!mapName.endsWith('_vanity'))mapName=mapName+'_vanity';"
 			"var c=$.CreatePanel('Panel',root,'velocity_p3d_container',{"
 			"hittest:false,"
-			"style:'position: 0px 0px 0px; align: start start; width: 640px; height: 256px; opacity: 0.02; z-index: -99999;'"
+			"style:'position: 0px 0px 0px; align: start start; width: 640px; height: 256px; opacity: 0.01; brightness: 0.0; wash-color: #00000000; z-index: -99999;'"
 			"});"
 			"if(!c)return;"
 			"c.hittest=false;c.hittestchildren=false;"
@@ -329,21 +358,22 @@ namespace features::changer {
 			"'composition-layer-texture-name':'%s',"
 			"'transparent-background':'false',"
 			"'disable-depth-of-field':'true',"
-			"hide_while_waiting_for_composite_materials:'false',"
-			"'pin-fov':'vertical',camera:'cam_default',player:'true',map:'ui/acknowledge_item',initial_entity:'item',"
-			"mouse_rotate:'false',panzoom_enabled:'false',rotation_limit_x:'360',rotation_limit_y:'90',auto_recenter:false,"
+			"hide_while_waiting_for_composite_materials:'true',"
+			"'pin-fov':'vertical',camera:'cam_default',player:'true',map:mapName,initial_entity:'item',"
+			"mouse_rotate:'false',panzoom_enabled:'true',rotation_limit_x:'360',rotation_limit_y:'90',auto_recenter:false,"
 			"style:'width: 100%%; height: 100%%; opacity: 1.0;'"
 			"});"
 			"if(!p)return;"
 			"p.hittest=false;p.hittestchildren=false;"
 			"try{if(typeof p.SetRenderInterval==='function')p.SetRenderInterval(1);}catch(e){}"
-			"var applyItem=function(){try{if(!p||!p.IsValid())return;"
-			"p.SetActiveItem(0);p.SetItemItemId(id,'');"
-			"if(typeof p.TransitionToCamera==='function')p.TransitionToCamera('cam_default',0);"
-			"p.SetRotation(%.2f,%.2f,0.0);p.FireEntityInput('item','SetAngles','%.2f %.2f 0');p.SetReadyForDisplay(true);}catch(e){}};"
-			"applyItem();$.Schedule(0.25,applyItem);$.Schedule(0.75,applyItem);"
+			"try{p.SetHideStaticGeometry(true);p.SetHideParticles(true);p.SetTransparentBackground(true);}catch(e){}"
+			"try{p.SetReadyForDisplay(false);}catch(e){}"
+			"try{p.SetActiveItem(0);p.SetItemItemId(id,'');"
+			"p.SetRotation(%.2f,%.2f,0.0);p.FireEntityInput('item','SetAngles','%.2f %.2f 0');"
+			"p.SetReadyForDisplay(true);}catch(e){$.Msg('[p3d] err: '+e);}"
+			"try{for(var i=0;i<=10;i++){var sf=i===0?'':String(i);if(i!==0){p.FireEntityInput('light_item'+sf,'Disable');p.FireEntityInput('light_item_new'+sf,'Disable');}else{p.FireEntityInput('light_item_new','Disable');}}}catch(e){}"
+			"try{if(typeof p.TransitionToCamera==='function')p.TransitionToCamera('cam_'+getWeaponCam(id),0);}catch(e){}"
 			"}catch(e){}})();",
-			static_cast<int>( def_index ), std::max( 0, paint_kit_id ), seed, std::clamp( wear, 0.0001f, 0.9999f ),
 			static_cast<int>( def_index ), std::max( 0, paint_kit_id ),
 			yaw, pitch, pitch, yaw,
 			tex_name.c_str( ), yaw, pitch, pitch, yaw );
@@ -370,8 +400,8 @@ namespace features::changer {
 		std::snprintf( js, sizeof( js ),
 			"(function(){try{var r=$.GetContextPanel();if(!r)return;"
 			"var p=r.FindChildTraverse('velocity_p3d_panel');"
-			"if(p&&p.IsValid()){try{p.SetRotation(%.2f,%.2f,0.0);}catch(e){}"
-			"try{p.FireEntityInput('item','SetAngles','%.2f %.2f 0');}catch(e){}}}catch(e){}})();",
+			"if(p&&p.IsValid()){try{if(typeof p.SetRotation==='function')p.SetRotation(%.2f,%.2f,0.0);}catch(e){}"
+			"try{if(typeof p.SetSceneAngles==='function')p.SetSceneAngles(%.2f,%.2f,0.0,true);}catch(e){}}}catch(e){}})();",
 			yaw_deg, clamped_pitch, clamped_pitch, yaw_deg );
 		velocity::game::panorama_scripts::enqueue_main_menu( js );
 	}
@@ -425,7 +455,7 @@ namespace features::changer {
 				xdraw::wait_renderer_idle( );
 				g_wrapped_tex.reset( );
 			}
-			g_wrapped_tex = xdraw::wrap_external_image( snap.image, snap.format, snap.width, snap.height, VK_FILTER_LINEAR, true );
+			g_wrapped_tex = xdraw::wrap_external_image( snap.image, snap.format, snap.width, snap.height, VK_FILTER_LINEAR, false );
 			velocity::debug::log( "[panorama_preview] wrap_external_image %s img=0x%llx fmt=%d %dx%d",
 				g_wrapped_tex ? "OK" : "FAILED",
 				static_cast<unsigned long long>( reinterpret_cast<std::uintptr_t>( snap.image ) ),
@@ -439,6 +469,11 @@ namespace features::changer {
 		g_wrapped_uv_y = snap.uv_y;
 		if ( !g_wrapped_tex ) return {};
 		return { g_wrapped_tex, snap.width, snap.height, snap.uv_x, snap.uv_y };
+	}
+
+	VkImage panorama_preview::active_image( ) const
+	{
+		return g_panel_active.load( std::memory_order_acquire ) ? g_wrapped_image : VK_NULL_HANDLE;
 	}
 
 	const char* panorama_preview::status_text( ) const

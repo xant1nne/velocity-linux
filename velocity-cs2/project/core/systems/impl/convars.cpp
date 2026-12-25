@@ -328,13 +328,23 @@ namespace velocity::game {
 		}
 
 		if ( enabled == last_state && !enabled ) return;
+		const bool state_changed = ( enabled != last_state );
 		last_state = enabled;
+		int applied_bool = 0;
 		for ( std::size_t i = 0; i < k_count; ++i )
 		{
 			if ( !refs[ i ].record ) continue;
-			( void )overrides[ i ].apply( refs[ i ], enabled ? std::optional<bool>( k_list[ i ].target ) : std::nullopt );
+			if ( overrides[ i ].apply( refs[ i ], enabled ? std::optional<bool>( k_list[ i ].target ) : std::nullopt ) )
+			{
+				++applied_bool;
+			}
 		}
 
+		if ( state_changed )
+		{
+			std::fprintf( stderr, "[fps_boost] convars %s: %d/%zu bool\n",
+				enabled ? "enabled" : "restored", applied_bool, k_count );
+		}
 		// Integer engine multithread / low-latency ConVars
 		struct boost_int_cvar {
 			std::string_view name;
