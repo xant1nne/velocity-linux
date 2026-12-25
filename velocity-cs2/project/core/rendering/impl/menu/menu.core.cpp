@@ -568,13 +568,13 @@ namespace rendering {
 
 	void menu::draw( )
 	{
+		if ( this->m_theme_preset != std::clamp( settings::g_misc.menu_theme.value, 0, 2 ) )
+			this->apply_theme_preset( settings::g_misc.menu_theme.value );
 		if ( this->draw_intro( ) )
 		{
 			return;
 		}
 		xui::begin( );
-		if ( this->m_theme_preset != std::clamp( settings::g_misc.menu_theme.value, 0, 2 ) )
-			this->apply_theme_preset( settings::g_misc.menu_theme.value );
 		this->sync_theme_style( );
 		{
 			const auto dt = xdraw::delta_time( );
@@ -599,13 +599,23 @@ namespace rendering {
 
 			const auto eased = this->m_open ? xui::ease::out_cubic( this->m_open_anim )
 											: ( this->m_open_anim * this->m_open_anim );
+			// Optional fullscreen blurred backdrop behind open menu
+			if ( settings::g_misc.menu_backdrop_blur.value && eased > 0.03f && vp_w > 100.0f && vp_h > 100.0f )
+			{
+				auto& bg_dl = xdraw::get( xdraw::layer::middle );
+				bg_dl.rect_filled_blurred( 0.0f, 0.0f, vp_w, vp_h, xdraw::corner_radius{ 0.0f } );
+				bg_dl.rect_filled( 0.0f, 0.0f, vp_w, vp_h,
+								   xdraw::color{ 5, 6, 10, static_cast<std::uint8_t>( 95.0f * eased ) } );
+			}
 			const auto slide_y = ( 1.0f - eased ) * 16.0f;
 			float anim_y = this->m_y + slide_y;
+			this->m_anim_y = anim_y;
 			if ( !xui::begin_window( "##menu", this->m_x, anim_y, this->m_w, this->m_h, false, 200.0f, 200.0f, eased ) )
 			{
 				xui::end( );
 				return;
 			}
+			this->m_anim_y = anim_y;
 			if ( this->m_open_anim > 0.98f )
 			{
 				this->m_y = anim_y - slide_y;
@@ -619,7 +629,7 @@ namespace rendering {
 			const auto wh = this->m_h;
 
 			// Theme backdrop effects (clipped to menu bounds):
-			// Theme 0: Obsidian Cyber (tactical dot grid + violet/cyan accents)
+			// Theme 0: Obsidian Cyber (tactical dot grid + violet accents)
 			// Theme 1: Frost Glacier (top ice sheen gradient + falling snow)
 			// Theme 2: Fatality Crimson (diagonal cyber stripes + breathing cyber-fox mascot)
 			{
@@ -640,12 +650,47 @@ namespace rendering {
 						}
 					}
 				}
-				else if ( this->m_theme_preset == 1 )
+				else if ( this->m_theme_preset == 2 )
 				{
-					// Arctic top frost sheen gradient
-					dl.rect_filled_gradient( wx, wy, ww, 96.0f,
-											 xdraw::color{ 115, 220, 255, 24 }, xdraw::color{ 115, 220, 255, 24 },
-											 xdraw::color{ 115, 220, 255, 0 }, xdraw::color{ 115, 220, 255, 0 } );
+					// Bottom-left diagonal crimson cyber stripes
+					for ( int s_i = 0; s_i < 6; ++s_i )
+					{
+						const float sx = wx + 10.0f + s_i * 11.0f;
+						const float sy = wy + wh - 34.0f;
+						dl.line( sx, sy, sx + 12.0f, sy - 16.0f, accent.alpha( 30 ), 2.0f );
+					}
+					// Subtle breathing cyber-fox geometric mascot emblem in bottom-right corner.
+					static float mascot_t{ 0.0f };
+					mascot_t += std::clamp( dt, 0.0f, 0.05f );
+					const float pulse = 0.72f + 0.28f * std::sin( mascot_t * 2.2f );
+					const float mx = wx + ww - 84.0f;
+					const float my = wy + wh - 76.0f;
+					const auto line_col = accent.alpha( static_cast<std::uint8_t>( 78.0f * pulse ) );
+					const auto glow_col = accent.alpha( static_cast<std::uint8_t>( 48.0f * pulse ) );
+					const float head_poly[]{
+						mx - 34.0f, my - 30.0f,
+						mx - 14.0f, my - 10.0f,
+						mx + 14.0f, my - 10.0f,
+						mx + 34.0f, my - 30.0f,
+						mx + 30.0f, my + 8.0f,
+						mx,         my + 34.0f,
+						mx - 30.0f, my + 8.0f
+					};
+					xdraw::get_glow( ).polyline( head_poly, glow_col, true, 3.0f );
+					dl.polyline( head_poly, line_col, true, 1.5f );
+					const auto eye_col = accent.alpha( static_cast<std::uint8_t>( 185.0f * pulse ) );
+					dl.line( mx - 16.0f, my + 2.0f, mx - 6.0f, my + 6.0f, eye_col, 2.0f );
+					dl.line( mx + 16.0f, my + 2.0f, mx + 6.0f, my + 6.0f, eye_col, 2.0f );
+					xdraw::get_glow( ).line( mx - 16.0f, my + 2.0f, mx - 6.0f, my + 6.0f, eye_col, 3.0f );
+					xdraw::get_glow( ).line( mx + 16.0f, my + 2.0f, mx + 6.0f, my + 6.0f, eye_col, 3.0f );
+				}
+
+				// Independent snowfall + frost sheen (Theme 1 OR "menu snow" enabled on any theme)
+				if ( this->m_theme_preset == 1 || settings::g_misc.menu_snow.value )
+				{
+					dl.rect_filled_gradient( wx, wy, ww, 88.0f,
+											 xdraw::color{ 165, 225, 255, 22 }, xdraw::color{ 165, 225, 255, 22 },
+											 xdraw::color{ 165, 225, 255, 0 }, xdraw::color{ 165, 225, 255, 0 } );
 					struct snowflake {
 						float x, y, speed, radius, phase, drift;
 					};
@@ -685,41 +730,25 @@ namespace rendering {
 						dl.circle_filled( px, py, f.radius, xdraw::color{ 215, 244, 255, a } );
 					}
 				}
-				else if ( this->m_theme_preset == 2 )
-				{
-					// Bottom-left diagonal crimson cyber stripes
-					for ( int s_i = 0; s_i < 6; ++s_i )
-					{
-						const float sx = wx + 10.0f + s_i * 11.0f;
-						const float sy = wy + wh - 34.0f;
-						dl.line( sx, sy, sx + 12.0f, sy - 16.0f, accent.alpha( 30 ), 2.0f );
-					}
-					// Subtle breathing cyber-fox geometric mascot emblem in bottom-right corner.
-					static float mascot_t{ 0.0f };
-					mascot_t += std::clamp( dt, 0.0f, 0.05f );
-					const float pulse = 0.72f + 0.28f * std::sin( mascot_t * 2.2f );
-					const float mx = wx + ww - 84.0f;
-					const float my = wy + wh - 76.0f;
-					const auto line_col = accent.alpha( static_cast<std::uint8_t>( 78.0f * pulse ) );
-					const auto glow_col = accent.alpha( static_cast<std::uint8_t>( 48.0f * pulse ) );
-					const float head_poly[]{
-						mx - 34.0f, my - 30.0f,
-						mx - 14.0f, my - 10.0f,
-						mx + 14.0f, my - 10.0f,
-						mx + 34.0f, my - 30.0f,
-						mx + 30.0f, my + 8.0f,
-						mx,         my + 34.0f,
-						mx - 30.0f, my + 8.0f
-					};
-					xdraw::get_glow( ).polyline( head_poly, glow_col, true, 3.0f );
-					dl.polyline( head_poly, line_col, true, 1.5f );
-					const auto eye_col = accent.alpha( static_cast<std::uint8_t>( 185.0f * pulse ) );
-					dl.line( mx - 16.0f, my + 2.0f, mx - 6.0f, my + 6.0f, eye_col, 2.0f );
-					dl.line( mx + 16.0f, my + 2.0f, mx + 6.0f, my + 6.0f, eye_col, 2.0f );
-					xdraw::get_glow( ).line( mx - 16.0f, my + 2.0f, mx - 6.0f, my + 6.0f, eye_col, 3.0f );
-					xdraw::get_glow( ).line( mx + 16.0f, my + 2.0f, mx + 6.0f, my + 6.0f, eye_col, 3.0f );
-				}
 				dl.pop_clip( );
+
+				// Sculpted snowdrift cap sitting visibly along the top edge of the menu (unclipped above wy)
+				if ( this->m_theme_preset == 1 || settings::g_misc.menu_snow.value )
+				{
+					const auto cap_a = static_cast<std::uint8_t>( 225.0f * eased );
+					const auto cap_glow_a = static_cast<std::uint8_t>( 58.0f * eased );
+					if ( cap_a > 4 )
+					{
+						for ( float sx = wx + 10.0f; sx < wx + ww - 8.0f; sx += 16.0f )
+						{
+							const float phase = ( sx - wx ) * 0.048f;
+							const float puff_r = 4.6f + 2.6f * std::sin( phase ) + 1.3f * std::cos( phase * 2.1f );
+							dl.circle_filled( sx, wy + 0.5f, puff_r, xdraw::color{ 238, 248, 255, cap_a } );
+							xdraw::get_glow( ).circle_filled( sx, wy + 0.5f, puff_r * 1.5f,
+															  xdraw::color{ 185, 228, 255, cap_glow_a } );
+						}
+					}
+				}
 			}
 
 			const auto nav_x = wx + tokens::gap;
@@ -806,7 +835,7 @@ namespace rendering {
 		const auto& input = xui::ctx( ).input;
 
 		const auto nav_x = this->m_x + tokens::gap;
-		const auto nav_y = this->m_y + tokens::gap;
+		const auto nav_y = this->m_anim_y + tokens::gap;
 		const auto nav_h = tokens::subtab_bar_h;
 		const auto pad{ 4.0f };
 		const auto item_h = nav_h - pad * 2.0f;
@@ -1048,38 +1077,59 @@ namespace rendering {
 			tokens::col_elevated = xdraw::color{ 24, 14, 19, 238 };
 			break;
 		}
+		this->sync_theme_style( );
 	}
 
 	void menu::sync_theme_style( ) const
 	{
 		auto& style = xui::ctx( ).style;
+		style.rounding = 4.0f;
+		style.button_rounding = 3.0f;
+		style.combo_rounding = 3.0f;
+		style.keybind_rounding = 3.0f;
+		style.popup_rounding = 4.0f;
+		style.combo_popup_rounding = 4.0f;
+		style.picker_popup_rounding = 4.0f;
+		style.text_input_rounding = 3.0f;
+		style.border_thickness = 1.0f;
+
 		style.window_bg = tokens::col_dark.alpha( 244 );
+		style.window_border = tokens::col_accent.alpha( 52 );
 		style.child_bg = tokens::col_card;
+		style.child_border = tokens::col_accent.alpha( 30 );
 		style.checkbox_size = 13.0f;
-		style.checkbox_rounding = 0.0f;
-		style.checkbox_bg = tokens::col_elevated.alpha( 185 );
-		style.checkbox_border = tokens::col_accent.alpha( 110 );
+		style.checkbox_rounding = 2.0f;
+		style.checkbox_bg = tokens::col_elevated.alpha( 195 );
+		style.checkbox_border = tokens::col_accent.alpha( 115 );
 		style.checkbox_mark = tokens::col_accent;
 		style.checkbox_mark_icon = tokens::col_dark;
 		style.slider_h = 3.0f;
-		style.slider_rounding = 0.0f;
+		style.slider_rounding = 1.0f;
 		style.slider_track = xdraw::color{ 255, 255, 255, 28 };
 		style.slider_fill = tokens::col_accent;
 		style.button_bg = tokens::col_card;
-		style.button_hovered = tokens::col_card.alpha( 120 );
+		style.button_border = tokens::col_accent.alpha( 42 );
+		style.button_hovered = tokens::col_elevated.alpha( 220 );
 		style.button_active = tokens::col_accent;
 		style.keybind_bg = tokens::col_card;
+		style.keybind_border = tokens::col_accent.alpha( 42 );
 		style.keybind_waiting = tokens::col_accent;
 		style.combo_bg = tokens::col_card;
+		style.combo_border = tokens::col_accent.alpha( 42 );
 		style.combo_arrow = tokens::col_text_dim;
-		style.combo_hovered = tokens::col_card.alpha( 120 );
-		style.combo_popup_bg = tokens::col_elevated.alpha( 170 );
-		style.combo_popup_item_hovered = tokens::col_card.alpha( 125 );
+		style.combo_hovered = tokens::col_elevated.alpha( 220 );
+		style.combo_popup_bg = tokens::col_elevated.alpha( 244 );
+		style.combo_popup_border = tokens::col_accent.alpha( 85 );
+		style.combo_popup_item_hovered = tokens::col_accent.alpha( 55 );
 		style.combo_popup_item_selected = tokens::col_accent.alpha( 42 );
-		style.popup_bg = tokens::col_elevated.alpha( 170 );
+		style.popup_bg = tokens::col_elevated.alpha( 244 );
+		style.popup_border = tokens::col_accent.alpha( 85 );
 		style.picker_bg = tokens::col_card;
-		style.picker_popup_bg = tokens::col_elevated.alpha( 170 );
+		style.picker_border = tokens::col_accent.alpha( 52 );
+		style.picker_popup_bg = tokens::col_elevated.alpha( 244 );
+		style.picker_popup_border = tokens::col_accent.alpha( 85 );
 		style.text_input_bg = tokens::col_card;
+		style.text_input_border = tokens::col_accent.alpha( 55 );
 		style.separator = tokens::col_accent.alpha( 30 );
 		style.text = tokens::col_text;
 		style.text_dim = tokens::col_text_dim;
@@ -1092,7 +1142,7 @@ namespace rendering {
 		const auto& input = xui::ctx( ).input;
 
 		const auto content_x = this->m_x + tokens::gap;
-		const auto bar_y = this->m_y + tokens::gap + tokens::subtab_bar_h + tokens::gap;
+		const auto bar_y = this->m_anim_y + tokens::gap + tokens::subtab_bar_h + tokens::gap;
 
 		const auto& def = k_subtab_defs[ this->m_tab ];
 		const auto subtab_count = def.count;

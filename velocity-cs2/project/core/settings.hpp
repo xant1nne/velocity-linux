@@ -1303,6 +1303,8 @@ namespace settings {
 
 	struct misc {
 		config::val<int> menu_theme{ 0, "menu", "theme" };
+		xui::setting menu_backdrop_blur{ false, { }, "menu backdrop blur", "misc" };
+		xui::setting menu_snow{ false, { }, "menu snow", "misc" };
 		struct scoreboard_weapons {
 			xui::setting enabled{ false, { }, "scoreboard weapons", "misc" };
 		} m_scoreboard_weapons{ };

@@ -20,13 +20,63 @@ namespace features::combat {
 		this->draw_penetration_crosshair( draw_list );
 		if (settings::g_combat.m_quickpeek.enabled.value) if (const auto state=quickpeek_state::current()) {
 			const auto color=state->returning ? settings::g_combat.m_quickpeek.retrack_color.value : settings::g_combat.m_quickpeek.color.value;
-			constexpr int segments=64; constexpr float radius=20.f;
-			for (int i=0;i<segments;++i) {
-				const float a=float(i)*2.f*std::numbers::pi_v<float>/segments, b=float(i+1)*2.f*std::numbers::pi_v<float>/segments;
-				const auto start=velocity::game::visual_camera.project(state->anchor+math::vector3{std::cos(a)*radius,std::sin(a)*radius,1.f});
-				const auto end=velocity::game::visual_camera.project(state->anchor+math::vector3{std::cos(b)*radius,std::sin(b)*radius,1.f});
-				if (velocity::game::camera_frame::projection_valid(start) && velocity::game::camera_frame::projection_valid(end))
-					draw_list.line(start.x,start.y,end.x,end.y,color,2.f);
+			constexpr int segments=48;
+			constexpr float radius=20.f;
+			const float pulse_t = std::fmod( static_cast<float>(
+				std::chrono::duration<double>( std::chrono::steady_clock::now( ).time_since_epoch( ) ).count( ) ) * 1.15f, 1.0f );
+			const float pulse_r = radius * ( 0.25f + 0.75f * pulse_t );
+			const auto pulse_a = static_cast<std::uint8_t>( static_cast<float>( color.a ) * ( 1.0f - pulse_t ) * 0.75f );
+
+			float poly[ segments * 2 ]{ };
+			int valid_pts = 0;
+			auto& glow = xdraw::get_glow( );
+			for ( int i = 0; i < segments; ++i )
+			{
+				const float a = float( i ) * 2.f * std::numbers::pi_v<float> / segments;
+				const float b = float( i + 1 ) * 2.f * std::numbers::pi_v<float> / segments;
+				const auto p0 = velocity::game::visual_camera.project( state->anchor + math::vector3{ std::cos( a ) * radius, std::sin( a ) * radius, 1.f } );
+				const auto p1 = velocity::game::visual_camera.project( state->anchor + math::vector3{ std::cos( b ) * radius, std::sin( b ) * radius, 1.f } );
+				if ( velocity::game::camera_frame::projection_valid( p0 ) )
+				{
+					poly[ valid_pts * 2 ] = p0.x;
+					poly[ valid_pts * 2 + 1 ] = p0.y;
+					++valid_pts;
+				}
+				if ( velocity::game::camera_frame::projection_valid( p0 ) && velocity::game::camera_frame::projection_valid( p1 ) )
+				{
+					glow.line( p0.x, p0.y, p1.x, p1.y, color.alpha( static_cast<std::uint8_t>( color.a * 0.65f ) ), 4.5f );
+					draw_list.line( p0.x, p0.y, p1.x, p1.y, color, 1.85f );
+				}
+				// Inner pulsing radar ring
+				const auto q0 = velocity::game::visual_camera.project( state->anchor + math::vector3{ std::cos( a ) * pulse_r, std::sin( a ) * pulse_r, 1.2f } );
+				const auto q1 = velocity::game::visual_camera.project( state->anchor + math::vector3{ std::cos( b ) * pulse_r, std::sin( b ) * pulse_r, 1.2f } );
+				if ( pulse_a > 6 && velocity::game::camera_frame::projection_valid( q0 ) && velocity::game::camera_frame::projection_valid( q1 ) )
+				{
+					draw_list.line( q0.x, q0.y, q1.x, q1.y, color.alpha( pulse_a ), 1.2f );
+				}
+			}
+			if ( valid_pts >= 3 )
+			{
+				draw_list.convex_filled( { poly, static_cast<std::size_t>( valid_pts * 2 ) },
+										 color.alpha( static_cast<std::uint8_t>( color.a * 0.16f ) ) );
+			}
+			// Center dot + subtle vertical beacon when returning
+			const auto c_bot = velocity::game::visual_camera.project( state->anchor + math::vector3{ 0.f, 0.f, 1.5f } );
+			if ( velocity::game::camera_frame::projection_valid( c_bot ) )
+			{
+				glow.circle_filled( c_bot.x, c_bot.y, 4.0f, color.alpha( static_cast<std::uint8_t>( color.a * 0.7f ) ) );
+				draw_list.circle_filled( c_bot.x, c_bot.y, 2.0f, xdraw::color{ 255, 255, 255, color.a } );
+				if ( state->returning )
+				{
+					const auto c_top = velocity::game::visual_camera.project( state->anchor + math::vector3{ 0.f, 0.f, 22.f } );
+					if ( velocity::game::camera_frame::projection_valid( c_top ) )
+					{
+						const float bpts[ 4 ]{ c_bot.x, c_bot.y, c_top.x, c_top.y };
+						const xdraw::color bcols[ 2 ]{ color, color.alpha( 0 ) };
+						glow.polyline_gradient( bpts, bcols, false, 3.5f );
+						draw_list.polyline_gradient( bpts, bcols, false, 1.5f );
+					}
+				}
 			}
 		}
 

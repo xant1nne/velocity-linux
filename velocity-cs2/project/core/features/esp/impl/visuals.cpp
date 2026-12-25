@@ -970,6 +970,26 @@ namespace velocity::game {
 			}
 			list.polyline_gradient(points_xy,colors,false,thickness);
 		}
+		// Sleek 3D chevron arrow at the center of the AA direction arc
+		{
+			const float yaw_r = *yaw * 0.017453292519943295f;
+			const float fwd_x = std::cos( yaw_r ), fwd_y = std::sin( yaw_r );
+			const float rgt_x = -fwd_y, rgt_y = fwd_x;
+			const auto tip = visual_camera.project( { origin->x + fwd_x * 38.f, origin->y + fwd_y * 38.f, origin->z - 1.5f } );
+			const auto left_w = visual_camera.project( { origin->x + fwd_x * 29.f - rgt_x * 6.5f, origin->y + fwd_y * 29.f - rgt_y * 6.5f, origin->z - 1.5f } );
+			const auto right_w = visual_camera.project( { origin->x + fwd_x * 29.f + rgt_x * 6.5f, origin->y + fwd_y * 29.f + rgt_y * 6.5f, origin->z - 1.5f } );
+			if ( visual_camera.projection_valid( tip ) && visual_camera.projection_valid( left_w ) && visual_camera.projection_valid( right_w ) )
+			{
+				const float tri[ 6 ]{ tip.x, tip.y, left_w.x, left_w.y, right_w.x, right_w.y };
+				if ( cfg.direction_indicator_glow.value )
+				{
+					const auto ga = static_cast<std::uint8_t>( color.a * std::clamp( cfg.direction_indicator_glow_strength.value, 0.f, 1.f ) * 0.85f );
+					xdraw::get_glow( ).convex_filled( { tri, 6 }, color.alpha( ga ) );
+				}
+				list.convex_filled( { tri, 6 }, color.alpha( static_cast<std::uint8_t>( color.a * 0.88f ) ) );
+				list.polyline( { tri, 6 }, xdraw::color{ 255, 255, 255, static_cast<std::uint8_t>( color.a * 0.75f ) }, true, 1.1f );
+			}
+		}
 	}
 
 	void draw_game_visuals( )

@@ -70,6 +70,7 @@ namespace rendering {
 
 		float m_x{ 100.0f };
 		float m_y{ 100.0f };
+		float m_anim_y{ 100.0f };
 		float m_w{ 860.0f };
 		float m_h{ 640.0f };
 		float m_body_x{ };
@@ -88,7 +89,7 @@ namespace rendering {
 		bool m_intro_base_graphics_ready{ };
 		bool m_intro_finished{ };
 		bool m_search_open{ };
-		int m_theme_preset{ };
+		int m_theme_preset{ -1 };
 		float m_user_avatar_retry_delay{ };
 		std::string m_search_query{ };
 		std::vector<std::size_t> m_search_visible_indices{ };

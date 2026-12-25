@@ -390,6 +390,8 @@ namespace rendering {
 			if ( xui::begin_child( "##misc_other", col_w ) )
 			{
 				xui::checkbox( "reveal radar", m.reveal_radar );
+				xui::checkbox( "menu backdrop blur", m.menu_backdrop_blur );
+				xui::checkbox( "menu snow", m.menu_snow );
 				xui::checkbox( "preserve killfeed", m.preserve_killfeed );
 				if ( xui::begin_popup( "##killfeed_popup", 240.0f ) )
 				{

@@ -556,69 +556,95 @@ namespace velocity::game {
 
 		if ( cfg.type == settings::misc::hud::hat::hat_type::kasa )
 		{
-			constexpr auto base_radius{ 10.0f };
-			constexpr auto rim_points{ 24 };
-			constexpr auto spokes{ 24 };
+			constexpr auto base_radius{ 12.2f };
+			constexpr auto cone_height{ 7.8f };
+			constexpr int rim_points{ 48 };
 
-			const auto peak_world = hat_origin + up_world * 7.0f;
+			const auto peak_world = hat_origin + up_world * cone_height;
 			const auto peak_sp = visual_camera.project( peak_world );
-
 			if ( !camera_frame::projection_valid( peak_sp ) )
 			{
 				return;
 			}
 
 			const math::vector2 peak{ peak_sp.x, peak_sp.y };
-			math::vector2 base[ rim_points ];
+			std::array<math::vector2, rim_points> base{ };
+			std::array<math::vector2, rim_points> mid_ring{ };
+			const auto mid_origin = hat_origin + up_world * ( cone_height * 0.45f );
 
-			for ( auto i = 0; i < rim_points; ++i )
+			for ( int i = 0; i < rim_points; ++i )
 			{
-				const auto angle = ( static_cast< float >( i ) / static_cast< float >( rim_points ) ) * 2.0f * std::numbers::pi_v< float >;
-				const auto world_pt = hat_origin + right_world * ( std::cos( angle ) * base_radius ) + forward_world * ( std::sin( angle ) * base_radius );
+				const float angle = ( static_cast<float>( i ) / static_cast<float>( rim_points ) ) * 2.0f * std::numbers::pi_v<float>;
+				const float ca = std::cos( angle ), sa = std::sin( angle );
+				const auto world_pt = hat_origin + right_world * ( ca * base_radius ) + forward_world * ( sa * base_radius );
+				const auto mid_pt = mid_origin + right_world * ( ca * ( base_radius * 0.55f ) ) + forward_world * ( sa * ( base_radius * 0.55f ) );
 
 				const auto sp = visual_camera.project( world_pt );
-				if ( !camera_frame::projection_valid( sp ) )
+				const auto mp = visual_camera.project( mid_pt );
+				if ( !camera_frame::projection_valid( sp ) || !camera_frame::projection_valid( mp ) )
 				{
 					return;
 				}
-
 				base[ i ] = { sp.x, sp.y };
+				mid_ring[ i ] = { mp.x, mp.y };
 			}
 
-			if ( cfg.glow.value )
-			{
-				auto& glow = xdraw::get_glow( );
-				const auto ga = static_cast< std::uint8_t >( static_cast< float >( primary_col.a ) * std::clamp( cfg.glow_strength.value, 0.f, 1.f ) );
-				const auto glow_col = xdraw::color{ primary_col.r, primary_col.g, primary_col.b, ga };
+			// Smooth rotating color wave between primary and secondary color
+			const float wave_t = static_cast<float>(
+				std::chrono::duration<double>( std::chrono::steady_clock::now( ).time_since_epoch( ) ).count( ) ) * 1.4f;
+			const auto blend_col = [ & ]( float frac, std::uint8_t alpha ) -> xdraw::color {
+				const float s = 0.5f + 0.5f * std::sin( frac * 2.0f * std::numbers::pi_v<float> + wave_t );
+				const auto lerp8 = [ s ]( std::uint8_t a, std::uint8_t b ) {
+					return static_cast<std::uint8_t>( std::clamp( a + ( b - a ) * s, 0.0f, 255.0f ) );
+				};
+				return xdraw::color{ lerp8( primary_col.r, secondary_col.r ),
+									 lerp8( primary_col.g, secondary_col.g ),
+									 lerp8( primary_col.b, secondary_col.b ), alpha };
+			};
 
-				for ( auto i = 0; i < rim_points; ++i )
+			// 1. Translucent 3D filled cone facets
+			const auto fill_a = static_cast<std::uint8_t>( std::clamp( primary_col.a * 0.24f, 18.0f, 88.0f ) );
+			for ( int i = 0; i < rim_points; ++i )
+			{
+				const int next = ( i + 1 ) % rim_points;
+				const float tri[ 6 ]{ peak.x, peak.y, base[ i ].x, base[ i ].y, base[ next ].x, base[ next ].y };
+				const float frac = static_cast<float>( i ) / static_cast<float>( rim_points );
+				draw_list.convex_filled( { tri, 6 }, blend_col( frac, fill_a ) );
+			}
+
+			// 2. Subtle mid contour ring & neon glowing outer rim
+			const bool do_glow = cfg.glow.value;
+			const float g_str = std::clamp( cfg.glow_strength.value, 0.0f, 1.0f );
+			auto& glow = xdraw::get_glow( );
+
+			for ( int i = 0; i < rim_points; ++i )
+			{
+				const int next = ( i + 1 ) % rim_points;
+				const float frac = static_cast<float>( i ) / static_cast<float>( rim_points );
+				const auto rim_c = blend_col( frac, primary_col.a );
+				const auto mid_c = blend_col( frac + 0.25f, static_cast<std::uint8_t>( primary_col.a * 0.32f ) );
+
+				draw_list.line( mid_ring[ i ].x, mid_ring[ i ].y, mid_ring[ next ].x, mid_ring[ next ].y, mid_c, 0.9f );
+				if ( do_glow )
 				{
-					const auto next = ( i + 1 ) % rim_points;
-					glow.line( base[ i ].x, base[ i ].y, base[ next ].x, base[ next ].y, glow_col, 3.0f );
+					const auto ga = static_cast<std::uint8_t>( rim_c.a * g_str * 0.75f );
+					glow.line( base[ i ].x, base[ i ].y, base[ next ].x, base[ next ].y, rim_c.alpha( ga ), 4.2f );
 				}
-
-				const auto spoke_ga = static_cast< std::uint8_t >( static_cast< float >( secondary_col.a ) * std::clamp( cfg.glow_strength.value, 0.f, 1.f ) );
-				const auto spoke_glow_col = xdraw::color{ secondary_col.r, secondary_col.g, secondary_col.b, spoke_ga };
-
-				for ( auto i = 0; i < spokes; ++i )
-				{
-					const auto idx = ( i * rim_points ) / spokes;
-					glow.line( base[ idx ].x, base[ idx ].y, peak.x, peak.y, spoke_glow_col, 2.0f );
-				}
+				draw_list.line( base[ i ].x, base[ i ].y, base[ next ].x, base[ next ].y, rim_c, 1.8f );
 			}
 
-			for ( auto i = 0; i < rim_points; ++i )
+			// 3. Soft radial ribs every 6th segment + glowing apex glint
+			for ( int i = 0; i < rim_points; i += 6 )
 			{
-				const auto next = ( i + 1 ) % rim_points;
-				draw_list.line( base[ i ].x, base[ i ].y, base[ next ].x, base[ next ].y, primary_col, 1.2f );
+				const float frac = static_cast<float>( i ) / static_cast<float>( rim_points );
+				const auto rib_c = blend_col( frac, static_cast<std::uint8_t>( secondary_col.a * 0.42f ) );
+				draw_list.line( base[ i ].x, base[ i ].y, peak.x, peak.y, rib_c, 0.85f );
 			}
-
-			for ( auto i = 0; i < spokes; ++i )
+			if ( do_glow )
 			{
-				const auto idx = ( i * rim_points ) / spokes;
-				draw_list.line( base[ idx ].x, base[ idx ].y, peak.x, peak.y, secondary_col, 0.75f );
+				glow.circle_filled( peak.x, peak.y, 4.5f, primary_col.alpha( static_cast<std::uint8_t>( primary_col.a * g_str * 0.7f ) ) );
 			}
-
+			draw_list.circle_filled( peak.x, peak.y, 1.6f, xdraw::color{ 255, 255, 255, primary_col.a } );
 			return;
 		}
 
