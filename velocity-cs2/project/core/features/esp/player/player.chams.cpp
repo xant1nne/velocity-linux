@@ -176,7 +176,8 @@ namespace features::esp::player {
 					for ( int i = before->count( ); i < after->count( ); ++i )
 					{
 						const auto primitive = after->at( i );
-						( void )detail::replace_primitive( primitive, layer_materials[ pass ], config.layers[ pass ].color );
+						const auto prim_col = 0x00ffffffu | ( config.layers[ pass ].color & 0xff000000u );
+						( void )detail::replace_primitive( primitive, layer_materials[ pass ], prim_col );
 						if ( auto value = memory::safe_read<detail::mesh_primitive>( primitive ) )
 						{
 							if ( kind ) {
@@ -285,7 +286,8 @@ namespace features::esp::player {
 				const auto after = detail::read_primitive_buffer( output );
 				if ( !after || after->count( ) < before->count( ) ) return;
 				const auto& layer = config.layers[ pass ];
-				for ( int i = before->count( ); i < after->count( ); ++i ) ( void )detail::replace_primitive( after->at( i ), layer_materials[ pass ], layer.color, target==int(chams_target::local) );
+				const auto prim_col = 0x00ffffffu | ( layer.color & 0xff000000u );
+				for ( int i = before->count( ); i < after->count( ); ++i ) ( void )detail::replace_primitive( after->at( i ), layer_materials[ pass ], prim_col, target==int(chams_target::local) );
 			}
 		}
 		void sort_primitives( std::uintptr_t layer, std::uintptr_t entries, unsigned count )
@@ -305,7 +307,8 @@ namespace features::esp::player {
 					const int mat_id = int( ( word >> 1 ) & 31 );
 					const auto col = std::uint32_t( word >> 8 );
 					const auto material = systems::materials::find_colored( mat_id, col );
-					if ( ( word & 1 ) && material ) styles[ style_count++ ] = { material, col, is_additive_cham( mat_id ) ? 3 : i == 1 ? 1 : i == 0 ? 2 : 3, t==unsigned(chams_target::local) };
+					const auto prim_col = 0x00ffffffu | ( col & 0xff000000u );
+					if ( ( word & 1 ) && material ) styles[ style_count++ ] = { material, prim_col, is_additive_cham( mat_id ) ? 3 : i == 1 ? 1 : i == 0 ? 2 : 3, t==unsigned(chams_target::local) };
 				}
 			}
 			std::atomic_thread_fence( std::memory_order_acquire );
