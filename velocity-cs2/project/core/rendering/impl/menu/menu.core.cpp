@@ -607,6 +607,57 @@ namespace rendering {
 				bg_dl.rect_filled( 0.0f, 0.0f, vp_w, vp_h,
 								   xdraw::color{ 5, 6, 10, static_cast<std::uint8_t>( 95.0f * eased ) } );
 			}
+			// Fullscreen parallax atmospheric snowfall behind the open menu
+			if ( ( this->m_theme_preset == 1 || settings::g_misc.menu_snow.value ) && eased > 0.03f && vp_w > 100.0f &&
+				 vp_h > 100.0f )
+			{
+				struct bg_flake {
+					float x, y, speed, radius, phase, drift, depth;
+				};
+				static std::array<bg_flake, 76> bg_flakes{ };
+				static bool bg_snow_init{ false };
+				if ( !bg_snow_init )
+				{
+					std::uint32_t rng = 0x71c3a9u;
+					const auto next_f = [&]() {
+						rng = rng * 1664525u + 1013904223u;
+						return static_cast<float>( ( rng >> 8 ) & 0xffffu ) / 65535.0f;
+					};
+					for ( auto& f : bg_flakes )
+					{
+						f.x = next_f( );
+						f.y = next_f( );
+						f.depth = next_f( ); // 0 = far, 1 = near
+						f.speed = 0.025f + f.depth * 0.075f;
+						f.radius = 1.0f + f.depth * 2.6f;
+						f.phase = next_f( ) * 6.283185f;
+						f.drift = 0.006f + f.depth * 0.018f;
+					}
+					bg_snow_init = true;
+				}
+				static float bg_snow_t{ 0.0f };
+				const float sdt = std::clamp( dt, 0.0f, 0.05f );
+				bg_snow_t += sdt;
+
+				auto& bg_dl = xdraw::get( xdraw::layer::middle );
+				auto& bg_glow = xdraw::get_glow( xdraw::layer::middle );
+				for ( auto& f : bg_flakes )
+				{
+					f.y += f.speed * sdt;
+					f.x += 0.005f * ( 0.4f + f.depth ) * sdt;
+					if ( f.y > 1.04f ) f.y = -0.04f;
+					if ( f.x > 1.04f ) f.x = -0.04f;
+					const float px = ( f.x + std::sin( bg_snow_t * ( 0.9f + f.depth * 0.8f ) + f.phase ) * f.drift ) * vp_w;
+					const float py = f.y * vp_h;
+					const auto a = static_cast<std::uint8_t>( ( 65.0f + f.depth * 145.0f ) * eased );
+					if ( f.depth > 0.55f )
+					{
+						bg_glow.circle_filled( px, py, f.radius * 1.8f,
+											   xdraw::color{ 190, 232, 255, static_cast<std::uint8_t>( a * 0.35f ) } );
+					}
+					bg_dl.circle_filled( px, py, f.radius, xdraw::color{ 235, 246, 255, a } );
+				}
+			}
 			const auto slide_y = ( 1.0f - eased ) * 16.0f;
 			float anim_y = this->m_y + slide_y;
 			this->m_anim_y = anim_y;
@@ -701,68 +752,89 @@ namespace rendering {
 					xdraw::get_glow( ).line( mx + 16.0f, my + 2.0f, mx + 6.0f, my + 6.0f, eye_col, 3.0f );
 				}
 
-				// Independent snowfall + frost sheen (Theme 1 OR "menu snow" enabled on any theme)
+				// Subtle frost sheen inside menu when Frost theme or menu snow is enabled
 				if ( this->m_theme_preset == 1 || settings::g_misc.menu_snow.value )
 				{
-					dl.rect_filled_gradient( wx, wy, ww, 88.0f,
-											 xdraw::color{ 165, 225, 255, 22 }, xdraw::color{ 165, 225, 255, 22 },
-											 xdraw::color{ 165, 225, 255, 0 }, xdraw::color{ 165, 225, 255, 0 } );
-					struct snowflake {
-						float x, y, speed, radius, phase, drift;
-					};
-					static std::array<snowflake, 48> flakes{};
-					static bool snow_init{ false };
-					if ( !snow_init )
-					{
-						std::uint32_t rng = 0x51a7f3u;
-						const auto next_f = [&]() {
-							rng = rng * 1664525u + 1013904223u;
-							return static_cast<float>( ( rng >> 8 ) & 0xffffu ) / 65535.0f;
-						};
-						for ( auto& f : flakes )
-						{
-							f.x = next_f( );
-							f.y = next_f( );
-							f.speed = 0.045f + next_f( ) * 0.085f;
-							f.radius = 1.1f + next_f( ) * 1.9f;
-							f.phase = next_f( ) * 6.283185f;
-							f.drift = 0.008f + next_f( ) * 0.016f;
-						}
-						snow_init = true;
-					}
-					static float snow_time{ 0.0f };
-					const float sdt = std::clamp( dt, 0.0f, 0.05f );
-					snow_time += sdt;
-					for ( auto& f : flakes )
-					{
-						f.y += f.speed * sdt;
-						if ( f.y > 1.03f )
-						{
-							f.y = -0.03f;
-						}
-						const float px = wx + ( f.x + std::sin( snow_time * 1.4f + f.phase ) * f.drift ) * ww;
-						const float py = wy + f.y * wh;
-						const auto a = static_cast<std::uint8_t>( 75.0f + f.radius * 38.0f );
-						dl.circle_filled( px, py, f.radius, xdraw::color{ 215, 244, 255, a } );
-					}
+					dl.rect_filled_gradient( wx, wy, ww, 72.0f,
+											 xdraw::color{ 185, 232, 255, 20 }, xdraw::color{ 185, 232, 255, 20 },
+											 xdraw::color{ 185, 232, 255, 0 }, xdraw::color{ 185, 232, 255, 0 } );
 				}
 				dl.pop_clip( );
 
-				// Sculpted snowdrift cap sitting visibly along the top edge of the menu (unclipped above wy)
-				if ( this->m_theme_preset == 1 || settings::g_misc.menu_snow.value )
+				// Smooth continuous sculpted snowdrift resting cleanly on top of the menu edge (drawn on top layer, unclipped)
+				if ( ( this->m_theme_preset == 1 || settings::g_misc.menu_snow.value ) && eased > 0.05f )
 				{
-					const auto cap_a = static_cast<std::uint8_t>( 225.0f * eased );
-					const auto cap_glow_a = static_cast<std::uint8_t>( 58.0f * eased );
-					if ( cap_a > 4 )
+					auto& top_dl = xdraw::get( xdraw::layer::top );
+					auto& top_glow = xdraw::get_glow( xdraw::layer::top );
+					const auto a_crest = static_cast<std::uint8_t>( 242.0f * eased );
+					const auto a_shade = static_cast<std::uint8_t>( 195.0f * eased );
+					const auto a_glow = static_cast<std::uint8_t>( 42.0f * eased );
+
+					const float x_start = wx + 3.0f;
+					const float x_end = wx + ww - 3.0f;
+					const float span = std::max( 1.0f, x_end - x_start );
+					constexpr float step = 3.0f;
+
+					const auto drift_height = []( float u ) -> float {
+						const float edge_taper = std::sin( std::clamp( u, 0.0f, 1.0f ) * 3.14159265f );
+						const float envelope = std::pow( std::max( 0.0f, edge_taper ), 0.45f );
+						const float waves = 0.56f
+											+ 0.24f * std::sin( u * 11.3f + 0.4f )
+											+ 0.13f * std::cos( u * 23.7f - 0.8f )
+											+ 0.07f * std::sin( u * 41.0f );
+						return envelope * ( 3.2f + 7.2f * std::clamp( waves, 0.15f, 1.0f ) );
+					};
+
+					// Continuous organic snowdrift bank (no beads/circles, smooth curve)
+					for ( float x = x_start; x < x_end; x += step )
 					{
-						for ( float sx = wx + 10.0f; sx < wx + ww - 8.0f; sx += 16.0f )
-						{
-							const float phase = ( sx - wx ) * 0.048f;
-							const float puff_r = 4.6f + 2.6f * std::sin( phase ) + 1.3f * std::cos( phase * 2.1f );
-							dl.circle_filled( sx, wy + 0.5f, puff_r, xdraw::color{ 238, 248, 255, cap_a } );
-							xdraw::get_glow( ).circle_filled( sx, wy + 0.5f, puff_r * 1.5f,
-															  xdraw::color{ 185, 228, 255, cap_glow_a } );
-						}
+						const float u0 = ( x - x_start ) / span;
+						const float u1 = std::min( 1.0f, ( x + step - x_start ) / span );
+						const float h0 = drift_height( u0 );
+						const float h1 = drift_height( u1 );
+						const float h_avg = 0.5f * ( h0 + h1 );
+						if ( h_avg < 0.6f ) continue;
+
+						const float x1 = std::min( x + step + 0.5f, x_end );
+						// Soft bottom icy shadow lip hugging the menu border
+						const float base_quad[ 8 ]{
+							x,  wy - h0,
+							x1, wy - h1,
+							x1, wy + 2.2f,
+							x,  wy + 2.2f
+						};
+						top_dl.convex_filled( base_quad, xdraw::color{ 195, 226, 252, a_shade } );
+
+						// Bright snow crest on top
+						const float crest_quad[ 8 ]{
+							x,  wy - h0,
+							x1, wy - h1,
+							x1, wy + 0.6f,
+							x,  wy + 0.6f
+						};
+						top_dl.convex_filled( crest_quad, xdraw::color{ 246, 251, 255, a_crest } );
+					}
+
+					// Soft icy rim glow along the top crest
+					top_glow.line( x_start + 12.0f, wy - 3.5f, x_end - 12.0f, wy - 3.5f,
+								   xdraw::color{ 185, 228, 255, a_glow }, 5.0f );
+
+					// Delicate tapered snow overhangs / mini-icicles at natural drift peaks
+					static constexpr float k_icicles[][ 2 ]{
+						{ 0.09f, 7.0f }, { 0.23f, 5.5f }, { 0.41f, 8.5f },
+						{ 0.58f, 6.0f }, { 0.76f, 9.0f }, { 0.91f, 6.5f }
+					};
+					for ( const auto& ic : k_icicles )
+					{
+						const float ix = x_start + ic[ 0 ] * span;
+						const float ilen = ic[ 1 ];
+						const float iw = 2.6f;
+						const float tri[ 6 ]{
+							ix - iw, wy + 1.5f,
+							ix + iw, wy + 1.5f,
+							ix,      wy + 1.5f + ilen
+						};
+						top_dl.convex_filled( tri, xdraw::color{ 215, 240, 255, static_cast<std::uint8_t>( 175.0f * eased ) } );
 					}
 				}
 			}
