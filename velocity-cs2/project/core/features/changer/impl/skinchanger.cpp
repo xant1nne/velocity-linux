@@ -1529,7 +1529,19 @@ namespace features::changer {
 			if ( !def || def->category != econ_item_system::item_category::agent || ( def->team() != 0 && def->team() != team ) ) return {};
 			return def->model_player;
 		};
-		if ( wants_agent ) {
+		const bool custom_player_override = settings::g_changer.custom_player_model_override.value &&
+											!settings::g_changer.custom_player_model_path.value.empty( );
+		if ( custom_player_override )
+		{
+			agent_snapshot.ct = settings::g_changer.custom_player_model_path.value;
+			agent_snapshot.t = settings::g_changer.custom_player_model_path.value;
+			agent_snapshot.ct_custom = true;
+			agent_snapshot.t_custom = true;
+			agent_snapshot.ct_pending = false;
+			agent_snapshot.t_pending = false;
+			ensure_frame_hook( );
+		}
+		else if ( wants_agent ) {
 			const auto selection = [&]( int team, bool custom, const std::string& path, std::int16_t def,
 				std::string& target, bool& pending ) {
 				if ( !custom ) { target = agent_path( def, team ); return; }
@@ -1545,6 +1557,31 @@ namespace features::changer {
 			if ( !frame_original.load( std::memory_order_acquire ) ) diagnostic_once( "[agentchanger] frame-stage binding unavailable" );
 		}
 		g_lobby.publish( agent_snapshot.ct, agent_snapshot.t );
+
+		// Custom weapon .vmdl override on active local weapon via verified ResourceSystem precache + SetModel.
+		if ( settings::g_changer.custom_weapon_model_enabled.value &&
+			 !settings::g_changer.custom_weapon_model_path.value.empty( ) )
+		{
+			const auto entities = velocity::game::runtime_entities( );
+			const auto local = velocity::game::latest_local_player( );
+			const auto pawn = ( entities && local && local->alive( ) ) ? entities->by_handle( local->pawn_handle ) : std::nullopt;
+			const auto services = pawn ? memory::safe_read<std::uintptr_t>( pawn->object +
+				combat_offset( { "C_BasePlayerPawn", "m_pWeaponServices" } ) ).value_or( 0 ) : 0;
+			const auto active_h = services ? memory::safe_read<std::uint32_t>( services +
+				combat_offset( { "CPlayer_WeaponServices", "m_hActiveWeapon" } ) ) : std::nullopt;
+			const auto active_wpn = ( active_h && entities ) ? entities->by_handle( *active_h ) : std::nullopt;
+			if ( active_wpn )
+			{
+				const auto& native = knife_model( );
+				const auto desired = custom_model_resource( settings::g_changer.custom_weapon_model_path.value );
+				const auto cur = knife_scene_model( active_wpn->object );
+				if ( native.model_set && desired && memory::safe_read<std::uintptr_t>( desired ).value_or( 0 ) &&
+					 ( !cur || cur->second != desired ) )
+				{
+					memory::call<void>( native.model_set, active_wpn->object, desired );
+				}
+			}
+		}
 		if ( settings::g_changer.skins.data.empty( ) )
 		{
 			knife_snapshot.reset();

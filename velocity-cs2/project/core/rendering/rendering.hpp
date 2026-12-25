@@ -163,6 +163,8 @@ namespace rendering {
 		family_t inter_medium{ };
 		family_t inter_bold{ };
 		family_t smallest_pixel7{ };
+		family_t mono{ };
+		family_t mono_bold{ };
 
 	private:
 		void load_family( family_t& family, std::span<const std::byte> data, const std::array<float, static_cast<std::size_t>( size::count )>& sizes );

@@ -11,6 +11,43 @@ namespace rendering {
 
 	namespace detail {
 
+		inline static void draw_skin_card_frame( xdraw::draw_list& dl, const xui::rect& card, xdraw::color bg,
+												 xdraw::color border = xdraw::color{ 0, 0, 0, 0 }, float border_thick = 1.0f )
+		{
+			const auto& s = xui::ctx( ).style;
+			if ( s.chamfer > 0.0f )
+			{
+				const float cut = std::clamp( s.chamfer * 0.55f, 3.5f, std::min( card.w, card.h ) * 0.25f );
+				const auto eff_border = border.a > 0 ? border : s.child_border.alpha( static_cast<std::uint8_t>( s.child_border.a * ( bg.a / 255.0f ) ) );
+				xui::draw::chamfer_box( dl, card.x, card.y, card.w, card.h, cut, bg, eff_border, border_thick );
+			}
+			else if ( s.tui_mode || s.theme_mode == 5 )
+			{
+				dl.rect_filled( card.x, card.y, card.w, card.h, bg, xdraw::corner_radius{ 0.0f } );
+				const auto eff_border = border.a > 0 ? border : ( s.theme_mode == 5 ? xdraw::color{ 10, 10, 10, bg.a } : s.child_border );
+				dl.rect( card.x, card.y, card.w, card.h, eff_border, xdraw::corner_radius{ 0.0f }, border_thick );
+				if ( s.theme_mode == 5 && card.w > 4.0f && card.h > 4.0f )
+				{
+					dl.rect( card.x + 1.0f, card.y + 1.0f, card.w - 2.0f, card.h - 2.0f,
+							 border.a > 0 ? border : xdraw::color{ 48, 48, 48, bg.a }, xdraw::corner_radius{ 0.0f }, 1.0f );
+				}
+			}
+			else
+			{
+				const float r = std::min( s.rounding * 0.8f, 8.0f );
+				dl.rect_filled( card.x, card.y, card.w, card.h, bg, xdraw::corner_radius{ r } );
+				if ( border.a > 0 )
+				{
+					dl.rect( card.x, card.y, card.w, card.h, border, xdraw::corner_radius{ r }, border_thick );
+				}
+				else
+				{
+					dl.rect( card.x, card.y, card.w, card.h, s.child_border.alpha( static_cast<std::uint8_t>( s.child_border.a * ( bg.a / 255.0f ) ) ),
+							 xdraw::corner_radius{ r }, 1.0f );
+				}
+			}
+		}
+
 		inline static auto& skin_map( )
 		{
 			return settings::g_changer.skins.data;
@@ -179,7 +216,6 @@ namespace rendering {
 				const auto et = xui::ease::out_cubic( this->m_open_anim );
 				const auto alpha_mult = et;
 				const auto animated_h = popup.h * et;
-				const auto pr = style.popup_rounding;
 
 				auto& dl = xdraw::get( xdraw::layer::top );
 
@@ -188,13 +224,8 @@ namespace rendering {
 				auto border = xui::lighten( style.popup_border, 1.1f );
 				border.a = static_cast<std::uint8_t>( border.a * alpha_mult );
 
-				if ( !this->m_closing )
-				{
-					dl.rect_filled_blurred( popup.x, popup.y, popup.w, animated_h, xdraw::corner_radius{ pr } );
-				}
-
-				dl.rect_filled( popup.x, popup.y, popup.w, animated_h, bg, xdraw::corner_radius{ pr } );
-				dl.rect( popup.x, popup.y, popup.w, animated_h, border, xdraw::corner_radius{ pr } );
+				xui::draw::themed_panel( dl, popup.x, popup.y, popup.w, animated_h, bg, border, style, 0.65f, !this->m_closing,
+										 static_cast<std::uint8_t>( 210.0f * alpha_mult ) );
 
 				if ( et < 0.2f )
 				{
@@ -294,7 +325,6 @@ namespace rendering {
 				const auto et = xui::ease::out_cubic( this->m_open_anim );
 				const auto alpha_mult = et;
 				const auto animated_h = popup.h * et;
-				const auto pr = style.popup_rounding;
 
 				auto& dl = xdraw::get( xdraw::layer::top );
 
@@ -303,13 +333,8 @@ namespace rendering {
 				auto border = xui::lighten( style.popup_border, 1.1f );
 				border.a = static_cast<std::uint8_t>( border.a * alpha_mult );
 
-				if ( !this->m_closing )
-				{
-					dl.rect_filled_blurred( popup.x, popup.y, popup.w, animated_h, xdraw::corner_radius{ pr } );
-				}
-
-				dl.rect_filled( popup.x, popup.y, popup.w, animated_h, bg, xdraw::corner_radius{ pr } );
-				dl.rect( popup.x, popup.y, popup.w, animated_h, border, xdraw::corner_radius{ pr } );
+				xui::draw::themed_panel( dl, popup.x, popup.y, popup.w, animated_h, bg, border, style, 0.65f, !this->m_closing,
+										 static_cast<std::uint8_t>( 210.0f * alpha_mult ) );
 
 				if ( et < 0.2f )
 				{
@@ -507,13 +532,8 @@ namespace rendering {
 				auto border = xui::lighten( style.popup_border, 1.1f );
 				border.a = static_cast<std::uint8_t>( border.a * alpha_mult );
 
-				if ( !this->m_closing )
-				{
-					dl.rect_filled_blurred( popup.x, popup.y, popup.w, animated_h, xdraw::corner_radius{ pr } );
-				}
-
-				dl.rect_filled( popup.x, popup.y, popup.w, animated_h, bg, xdraw::corner_radius{ pr } );
-				dl.rect( popup.x, popup.y, popup.w, animated_h, border, xdraw::corner_radius{ pr } );
+				xui::draw::themed_panel( dl, popup.x, popup.y, popup.w, animated_h, bg, border, style, 0.65f, !this->m_closing,
+										 static_cast<std::uint8_t>( 210.0f * alpha_mult ) );
 
 				dl.push_clip( popup.x, popup.y, popup.w, animated_h );
 
@@ -687,14 +707,13 @@ namespace rendering {
 			auto card_bg = tokens::col_card;
 			card_bg = xui::lerp( card_bg, xui::lighten( card_bg, 1.4f ), hover_anim * 0.5f );
 			card_bg.a = static_cast<std::uint8_t>( card_bg.a * fade_alpha );
-			dl.rect_filled( card.x, card.y, card.w, card.h, card_bg, xdraw::corner_radius{ tokens::btn_rounding } );
-
+			xdraw::color bcol{ 0, 0, 0, 0 };
 			if ( has_selection )
 			{
-				auto bcol = tokens::col_accent;
+				bcol = tokens::col_accent;
 				bcol.a = static_cast<std::uint8_t>( bcol.a * fade_alpha );
-				dl.rect( card.x, card.y, card.w, card.h, bcol, xdraw::corner_radius{ tokens::btn_rounding }, 1.0f );
 			}
+			draw_skin_card_frame( dl, card, card_bg, bcol, 1.0f );
 
 			const auto img_source = def ? def : default_agent;
 			if ( img_source && !custom_enabled )
@@ -795,23 +814,21 @@ namespace rendering {
 			auto card_bg = tokens::col_card;
 			card_bg = xui::lerp( card_bg, xui::lighten( card_bg, 1.4f ), hover_anim * 0.5f );
 			card_bg.a = static_cast<std::uint8_t>( card_bg.a * fade_alpha );
-			dl.rect_filled( card.x, card.y, card.w, card.h, card_bg, xdraw::corner_radius{ tokens::btn_rounding } );
-
+			xdraw::color bcol{ 0, 0, 0, 0 };
 			if ( is_skinned )
 			{
 				if ( pk )
 				{
-					auto bcol = rarity_col;
+					bcol = rarity_col;
 					bcol.a = static_cast<std::uint8_t>( ( 100.0f + 80.0f * hover_anim ) * fade_alpha );
-					dl.rect( card.x, card.y, card.w, card.h, bcol, xdraw::corner_radius{ tokens::btn_rounding }, 1.0f );
 				}
 				else
 				{
-					auto bcol = tokens::col_accent;
+					bcol = tokens::col_accent;
 					bcol.a = static_cast<std::uint8_t>( bcol.a * fade_alpha );
-					dl.rect( card.x, card.y, card.w, card.h, bcol, xdraw::corner_radius{ tokens::btn_rounding }, 1.0f );
 				}
 			}
+			draw_skin_card_frame( dl, card, card_bg, bcol, 1.0f );
 
 			const auto img = ( is_skinned && pk )
 								 ? econ.get_skin_image( def->def_index, applied_it->second.paint_kit_id )
@@ -990,14 +1007,13 @@ namespace rendering {
 			auto card_bg = tokens::col_card;
 			card_bg = xui::lerp( card_bg, xui::lighten( card_bg, 1.4f ), hover_anim * 0.5f );
 			card_bg.a = static_cast<std::uint8_t>( card_bg.a * fade_alpha );
-			dl.rect_filled( card.x, card.y, card.w, card.h, card_bg, xdraw::corner_radius{ tokens::btn_rounding } );
-
+			xdraw::color bcol{ 0, 0, 0, 0 };
 			if ( is_equipped )
 			{
-				auto bcol = tokens::col_accent;
+				bcol = tokens::col_accent;
 				bcol.a = static_cast<std::uint8_t>( bcol.a * fade_alpha );
-				dl.rect( card.x, card.y, card.w, card.h, bcol, xdraw::corner_radius{ tokens::btn_rounding }, 1.5f );
 			}
+			draw_skin_card_frame( dl, card, card_bg, bcol, 1.5f );
 
 			const auto img = econ.get_skin_image( def->image_inventory );
 			if ( img )
@@ -1200,17 +1216,12 @@ namespace rendering {
 
 			dl.push_clip_absolute( 0.f, 0.f, static_cast<float>( screen_w ), static_cast<float>( screen_h ) );
 			const auto& style = xui::ctx( ).style;
-			const auto rounding = xdraw::corner_radius{ style.rounding };
-			dl.rect_filled_blurred( x, y, w, h, rounding, color( 255, 255, 255, 255 ) );
 			auto background = style.window_bg;
 			background.a = static_cast<uint8_t>( background.a * reveal );
-			dl.rect_filled( x, y, w, h, background, rounding );
-			if ( style.border_thickness > 0.f )
-			{
-				auto border = style.window_border;
-				border.a = static_cast<uint8_t>( border.a * reveal );
-				dl.rect( x, y, w, h, border, rounding, style.border_thickness );
-			}
+			auto border = style.border_thickness > 0.f ? style.window_border : xdraw::color{ 0, 0, 0, 0 };
+			border.a = static_cast<uint8_t>( border.a * reveal );
+			xui::draw::themed_panel( dl, x, y, w, h, background, border, style, 0.85f, true,
+									 static_cast<uint8_t>( 255.0f * reveal ) );
 			const auto cx = x + w * .5f;
 			const auto ground_y = y + h - 83.f;
 
@@ -1270,13 +1281,13 @@ namespace rendering {
 			const auto hover = xui::anim::lerp( xui::fnv1a( model.path ), hovered ? 1.0f : 0.0f, 14.0f );
 			auto bg = xui::lerp( tokens::col_card, xui::lighten( tokens::col_card, 1.4f ), hover * 0.5f );
 			bg.a = static_cast<std::uint8_t>( bg.a * fade_alpha );
-			dl.rect_filled( card.x, card.y, card.w, card.h, bg, xdraw::corner_radius{ tokens::btn_rounding } );
+			xdraw::color bcol{ 0, 0, 0, 0 };
 			if ( equipped )
 			{
-				auto accent = tokens::col_accent;
-				accent.a = static_cast<std::uint8_t>( accent.a * fade_alpha );
-				dl.rect( card.x, card.y, card.w, card.h, accent, xdraw::corner_radius{ tokens::btn_rounding }, 1.0f );
+				bcol = tokens::col_accent;
+				bcol.a = static_cast<std::uint8_t>( bcol.a * fade_alpha );
 			}
+			draw_skin_card_frame( dl, card, bg, bcol, 1.0f );
 			auto text = tokens::col_text;
 			text.a = static_cast<std::uint8_t>( text.a * fade_alpha );
 			auto dim = tokens::col_text_dim;
@@ -1339,14 +1350,13 @@ namespace rendering {
 			auto card_bg = tokens::col_card;
 			card_bg = xui::lerp( card_bg, xui::lighten( card_bg, 1.4f ), hover_anim * 0.5f );
 			card_bg.a = static_cast<std::uint8_t>( card_bg.a * fade_alpha );
-			dl.rect_filled( card.x, card.y, card.w, card.h, card_bg, xdraw::corner_radius{ tokens::btn_rounding } );
-
+			xdraw::color bcol{ 0, 0, 0, 0 };
 			if ( is_equipped )
 			{
-				auto bcol = tokens::col_accent;
+				bcol = tokens::col_accent;
 				bcol.a = static_cast<std::uint8_t>( bcol.a * fade_alpha );
-				dl.rect( card.x, card.y, card.w, card.h, bcol, xdraw::corner_radius{ tokens::btn_rounding }, 1.5f );
 			}
+			draw_skin_card_frame( dl, card, card_bg, bcol, 1.5f );
 
 			const auto img = weapon ? econ.get_skin_image( weapon->def_index, pk->id ) : nullptr;
 			if ( img )
@@ -1546,8 +1556,163 @@ namespace rendering {
 				detail::draw_agent_team_card( t_card, 2, fade_alpha );
 
 				xui::layout::item( inner_w, card_h );
+				xui::layout::item( inner_w, 10.0f );
+
+				xui::checkbox( "custom player model (both teams)", settings::g_changer.custom_player_model_override );
+				{
+					static std::string cpm_search{ };
+					const float avail_w = xui::layout::avail( ).first;
+					xui::text_input( "##cpm_search", cpm_search, 64, "search custom player models..." );
+					const auto models = custom_agents::list( );
+					const auto query = utf8_text::lower( cpm_search );
+					const float list_h = std::max( 120.0f, body_h - card_h - 125.0f );
+					if ( xui::begin_child( "##cpm_list", avail_w, list_h, true ) )
+					{
+						auto& cdl = xui::draw::current( );
+						const auto& inp = xui::ctx( ).input;
+						const float row_w = xui::layout::avail( ).first;
+						int shown = 0;
+						if ( models )
+						{
+							for ( const auto& item : *models )
+							{
+								if ( !query.empty( ) && item.search.find( query ) == std::string::npos ) continue;
+								const auto row = xui::layout::item( row_w, 22.0f );
+								const bool sel = ( settings::g_changer.custom_player_model_path.value == item.path );
+								const bool hov = inp.in_rect( row );
+								if ( hov && inp.mouse_clicked )
+								{
+									settings::g_changer.custom_player_model_path.value = item.path;
+									settings::g_changer.custom_player_model_override.value = true;
+								}
+								if ( s.tui_mode )
+								{
+									if ( sel )
+										cdl.rect_filled( row.x, row.y, row.w, row.h, s.accent.alpha( 235 ), xdraw::corner_radius{ 0.0f } );
+									else if ( hov )
+										cdl.rect_filled( row.x, row.y, row.w, row.h, s.accent.alpha( 34 ), xdraw::corner_radius{ 0.0f } );
+									const auto col = sel ? s.checkbox_mark_icon : ( hov ? s.text : s.text_dim );
+									if ( sel || hov ) cdl.text( row.x + 4.0f, row.y + 4.0f, ">", sel ? col : s.accent );
+									cdl.text( row.x + 14.0f, row.y + 4.0f, xui::truncate( item.name, row.w - 18.0f ), col );
+								}
+								else
+								{
+									const float rr = s.chamfer > 0.0f ? 0.0f : 4.0f;
+									if ( sel )
+										cdl.rect_filled( row.x, row.y, row.w, row.h, s.accent.alpha( 65 ), xdraw::corner_radius{ rr } );
+									else if ( hov )
+										cdl.rect_filled( row.x, row.y, row.w, row.h, s.button_hovered.alpha( 130 ), xdraw::corner_radius{ rr } );
+									cdl.text( row.x + 6.0f, row.y + 4.0f, xui::truncate( item.name, row.w - 12.0f ),
+											  sel ? s.accent : ( hov ? s.text : s.text_dim ) );
+								}
+								++shown;
+							}
+						}
+						if ( shown == 0 )
+						{
+							const auto row = xui::layout::item( row_w, 22.0f );
+							cdl.text( row.x + 6.0f, row.y + 4.0f,
+									  custom_agents::scanning.load( ) ? "scanning..." : "no models found in game/csgo/characters/models", s.text_dim );
+						}
+						xui::end_child( );
+					}
+					if ( xui::button( "refresh##cpm", 90.0f, 22.0f ) )
+					{
+						custom_agents::next_scan.store( 0, std::memory_order_relaxed );
+					}
+				}
+
 				xui::end_child( );
 				return;
+			}
+
+			if ( this->m_subtab == 0 || this->m_subtab == 1 )
+			{
+				xui::checkbox( "custom weapon model", settings::g_changer.custom_weapon_model_enabled );
+				if ( xui::begin_popup( "##custom_weapon_model_popup", 290.0f ) )
+				{
+					static std::string cwm_search{ };
+					static std::vector<std::pair<std::string, std::string>> weapon_models;
+					static bool weapon_scanned = false;
+					const auto scan_weapons = []( ) {
+						weapon_models.clear( );
+						if ( const auto root = game_path::csgo_directory( ) )
+						{
+							for ( const char* sub : { "weapons", "models/weapons" } )
+							{
+								std::error_code ec;
+								const auto dir = *root / sub;
+								if ( !std::filesystem::exists( dir, ec ) ) continue;
+								for ( std::filesystem::recursive_directory_iterator it( dir, std::filesystem::directory_options::skip_permission_denied, ec ), end;
+									  !ec && it != end; it.increment( ec ) )
+								{
+									if ( !it->is_regular_file( ec ) || ec ) continue;
+									const auto ext = utf8_text::lower( it->path( ).extension( ).string( ) );
+									if ( ext != ".vmdl_c" ) continue;
+									auto rel = custom_agents::utf8( it->path( ).lexically_relative( *root ) );
+									if ( rel.size( ) > 2 ) rel.resize( rel.size( ) - 2 );
+									weapon_models.emplace_back( custom_agents::utf8( it->path( ).stem( ) ), std::move( rel ) );
+								}
+							}
+						}
+						std::sort( weapon_models.begin( ), weapon_models.end( ) );
+						weapon_scanned = true;
+					};
+					if ( !weapon_scanned ) scan_weapons( );
+
+					xui::text_input( "##cwm_search", cwm_search, 64, "search weapon models..." );
+					const auto query = utf8_text::lower( cwm_search );
+					const float list_w = xui::layout::avail( ).first;
+					if ( xui::begin_child( "##cwm_list", list_w, 160.0f, true ) )
+					{
+						auto& cdl = xui::draw::current( );
+						const auto& inp = xui::ctx( ).input;
+						const float row_w = xui::layout::avail( ).first;
+						int shown = 0;
+						for ( const auto& [ name, path ] : weapon_models )
+						{
+							if ( !query.empty( ) && utf8_text::lower( path ).find( query ) == std::string::npos ) continue;
+							const auto row = xui::layout::item( row_w, 22.0f );
+							const bool sel = ( settings::g_changer.custom_weapon_model_path.value == path );
+							const bool hov = inp.in_rect( row );
+							if ( hov && inp.mouse_clicked )
+							{
+								settings::g_changer.custom_weapon_model_path.value = path;
+								settings::g_changer.custom_weapon_model_enabled.value = true;
+							}
+							if ( s.tui_mode )
+							{
+								if ( sel )
+									cdl.rect_filled( row.x, row.y, row.w, row.h, s.accent.alpha( 235 ), xdraw::corner_radius{ 0.0f } );
+								else if ( hov )
+									cdl.rect_filled( row.x, row.y, row.w, row.h, s.accent.alpha( 34 ), xdraw::corner_radius{ 0.0f } );
+								const auto col = sel ? s.checkbox_mark_icon : ( hov ? s.text : s.text_dim );
+								if ( sel || hov ) cdl.text( row.x + 4.0f, row.y + 4.0f, ">", sel ? col : s.accent );
+								cdl.text( row.x + 14.0f, row.y + 4.0f, xui::truncate( name, row.w - 18.0f ), col );
+							}
+							else
+							{
+								const float rr = s.chamfer > 0.0f ? 0.0f : 4.0f;
+								if ( sel )
+									cdl.rect_filled( row.x, row.y, row.w, row.h, s.accent.alpha( 65 ), xdraw::corner_radius{ rr } );
+								else if ( hov )
+									cdl.rect_filled( row.x, row.y, row.w, row.h, s.button_hovered.alpha( 130 ), xdraw::corner_radius{ rr } );
+								cdl.text( row.x + 6.0f, row.y + 4.0f, xui::truncate( name, row.w - 12.0f ),
+										  sel ? s.accent : ( hov ? s.text : s.text_dim ) );
+							}
+							++shown;
+						}
+						if ( shown == 0 )
+						{
+							const auto row = xui::layout::item( row_w, 22.0f );
+							cdl.text( row.x + 6.0f, row.y + 4.0f, "no weapon .vmdl_c in game/csgo/weapons", s.text_dim );
+						}
+						xui::end_child( );
+					}
+					if ( xui::button( "refresh##cwm", list_w, 22.0f ) ) scan_weapons( );
+					xui::end_popup( );
+				}
+				xui::layout::item( inner_w, 4.0f );
 			}
 
 			const auto& weapons = detail::select_weapons( this->m_subtab );
@@ -1580,7 +1745,7 @@ namespace rendering {
 			const auto total_h = rows * card_h + ( rows > 0 ? ( rows - 1 ) * detail::k_card_gap : 0.0f );
 
 			const auto base_x = win->bounds.x + s.window_pad_x + offset_x;
-			const auto base_y = win->bounds.y + s.window_pad_y - win->scroll_y;
+			const auto base_y = win->bounds.y + win->cursor_y - win->scroll_y;
 
 			xui::layout::item( inner_w, total_h );
 
@@ -1642,10 +1807,8 @@ namespace rendering {
 				xui::ctx( ).pending_window_drag = xui::null_id;
 			}
 
-			dl.rect_filled( preview_rect.x, preview_rect.y, preview_rect.w, preview_rect.h, tokens::col_card,
-					xdraw::corner_radius{ tokens::card_rounding } );
-			dl.rect( preview_rect.x, preview_rect.y, preview_rect.w, preview_rect.h, tokens::col_accent.alpha( 36 ),
-				 xdraw::corner_radius{ tokens::card_rounding }, 1.0f );
+			xui::draw::themed_panel( dl, preview_rect.x, preview_rect.y, preview_rect.w, preview_rect.h,
+									 tokens::col_card, s.child_border, s, 0.72f, false, 0 );
 			if ( preview )
 			{
 				const auto applied_preview_it = detail::skin_map( ).find( detail::skins_ui.browsing_def );
@@ -1748,14 +1911,15 @@ namespace rendering {
 				detail::request_page( detail::skins_page::grid );
 			}
 
-			auto back_bg = xui::lerp( s.button_bg, s.button_hovered, back_hover );
-			dl.rect_filled( back_rect.x, back_rect.y, back_rect.w, back_rect.h, back_bg,
-							xdraw::corner_radius{ s.button_rounding } );
+			auto back_bg = s.tui_mode ? xui::lerp( s.button_bg, s.accent, back_hover ) : xui::lerp( s.button_bg, s.button_hovered, back_hover );
+			xui::draw::themed_control( dl, back_rect.x, back_rect.y, back_rect.w, back_rect.h, back_bg,
+									   xui::lerp( s.button_border, s.accent, back_hover ), s, s.button_rounding, back_hover );
 
-			const auto [ bw, bh ] = xdraw::measure_text( "back" );
-			auto back_text = xui::lerp( s.text_dim, s.text, back_hover );
-			dl.text( back_rect.x + ( back_rect.w - bw ) * 0.5f, back_rect.y + ( back_rect.h - bh ) * 0.5f, "back",
-					 back_text );
+			const char* back_lbl = s.tui_mode ? "[back]" : "back";
+			const auto [ bw, bh ] = xdraw::measure_text( back_lbl );
+			auto back_text = s.tui_mode ? xui::lerp( s.text, s.checkbox_mark_icon, back_hover ) : xui::lerp( s.text_dim, s.text, back_hover );
+			dl.text( std::floor( back_rect.x + ( back_rect.w - bw ) * 0.5f ), std::floor( back_rect.y + ( back_rect.h - bh ) * 0.5f ),
+					 back_lbl, back_text );
 
 			auto search_x = back_rect.right( ) + 6.0f;
 			if ( detail::skins_ui.browsing_agent_team != 0 )

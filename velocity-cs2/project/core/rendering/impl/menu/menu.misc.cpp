@@ -116,8 +116,7 @@ namespace rendering {
 				auto background = style.popup_bg;
 				background.a = 245;
 				draw.push_clip_absolute( box.x, box.y, box.w, box.h );
-				draw.rect_filled( box.x, box.y, box.w, box.h, background, xdraw::corner_radius{ style.popup_rounding } );
-				draw.rect( box.x, box.y, box.w, box.h, style.accent, xdraw::corner_radius{ style.popup_rounding }, 1.f );
+				xui::draw::themed_panel( draw, box.x, box.y, box.w, box.h, background, style.accent, style, 0.65f, false, 0 );
 				draw.text( box.x + 10.f, box.y + 8.f, title, style.accent );
 				for ( std::size_t i = 0; i < lines.size( ); ++i )
 				{
@@ -250,7 +249,6 @@ namespace rendering {
 				if ( xui::begin_popup( "##autostrafe_popup", 240.0f ) )
 				{
 					xui::checkbox( "fully directional##strafe", mov.airstrafe_fully_directional );
-					xui::checkbox( "analog on quantize 1##strafe", mov.airstrafe_analog_quantized );
 					xui::slider_float( "smoothness##strafe", mov.airstrafe_smoothness, 0.0f, 100.0f, "%.0f%%" );
 					xui::checkbox( "slide on ramp##strafe", mov.airstrafe_ramp_slide );
 					if ( mov.airstrafe_ramp_slide.value )

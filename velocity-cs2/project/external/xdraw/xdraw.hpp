@@ -157,6 +157,8 @@ namespace xdraw {
 		void rect_filled_blurred( float x, float y, float w, float h, color tint = color{ 255, 255, 255, 255 } );
 		void rect_filled_blurred( float x, float y, float w, float h, corner_radius rounding,
 								  color tint = color{ 255, 255, 255, 255 }, bool aa = true );
+		void convex_filled_blurred( std::span<const float> points, color tint = color{ 255, 255, 255, 255 },
+									bool aa = true );
 		void circle_filled( float cx, float cy, float radius, color col, int segments = 0, bool aa = true );
 		void triangle_filled( float x0, float y0, float x1, float y1, float x2, float y2, color col, bool aa = true );
 		void convex_filled( std::span<const float> points, color col, bool aa = true );

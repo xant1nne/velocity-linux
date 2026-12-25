@@ -327,6 +327,28 @@ namespace features::movement {
 		auto setup_prev = pre.has_setup_impulses ? pre.setup_impulses : validate_prev;
 		auto injected = 0;
 
+		// Lock strafe side once per tick with hysteresis (eliminates 64Hz / intra-tick jitter).
+		static float last_side = 1.0f;
+		static float smooth_wish_yaw = 0.0f;
+		static bool has_smooth_yaw = false;
+		const float init_speed = velocity.length_2d( );
+		if ( !ctx.wants_stop && init_speed > air_cap && init_speed > 0.001f )
+		{
+			const float init_vel_yaw = std::atan2( velocity.y, velocity.x ) / radians;
+			float init_delta = desired_yaw - init_vel_yaw;
+			math::helpers::normalize_angle( init_delta );
+			if ( std::abs( init_delta ) > 6.0f )
+			{
+				last_side = ( init_delta > 0.0f ) ? 1.0f : -1.0f;
+			}
+			else if ( ( this->m_substep_counter % 12 ) == 0 )
+			{
+				last_side = -last_side;
+			}
+		}
+		const float smooth_pct = std::clamp( settings::g_movement.airstrafe_smoothness.value, 0.0f, 100.0f );
+		const float yaw_blend = std::clamp( 1.0f - ( smooth_pct / 100.0f ) * 0.78f, 0.18f, 1.0f );
+
 		for ( auto i = 0; i < k_max_subticks; ++i )
 		{
 			if ( contact && contact->sliding_uphill && !ramp_active &&
@@ -368,13 +390,9 @@ namespace features::movement {
 			else if ( speed > cap && speed > 0.001f )
 			{
 				const auto velocity_yaw = std::atan2( velocity.y, velocity.x ) / radians;
-				auto delta = desired_yaw - velocity_yaw;
-				math::helpers::normalize_angle( delta );
 				const auto theta =
 					std::acos( std::clamp( std::fmax( 0.0f, cap - accel ) / speed, -1.0f, 1.0f ) ) / radians;
-				const auto side = std::abs( delta ) > 2.0f ? ( delta > 0.0f ? 1.0f : -1.0f )
-														   : ( ( this->m_substep_counter & 1 ) ? 1.0f : -1.0f );
-				wish_yaw = velocity_yaw + side * theta;
+				wish_yaw = velocity_yaw + last_side * theta;
 			}
 
 			if ( !ctx.wants_stop && landing && static_cast<float>( i + 1 ) / k_max_subticks >= *landing &&
@@ -386,6 +404,29 @@ namespace features::movement {
 			{
 				wish_yaw = ramp_wish_yaw( velocity, contact->normal, wish_yaw, desired_yaw, dt, pre.surface_friction,
 										  max_speed, air_accel, air_cap );
+			}
+
+			math::helpers::normalize_angle( wish_yaw );
+			if ( !ctx.wants_stop && smooth_pct > 1.0f )
+			{
+				if ( !has_smooth_yaw )
+				{
+					smooth_wish_yaw = wish_yaw;
+					has_smooth_yaw = true;
+				}
+				else
+				{
+					float diff = wish_yaw - smooth_wish_yaw;
+					math::helpers::normalize_angle( diff );
+					smooth_wish_yaw += diff * yaw_blend;
+					math::helpers::normalize_angle( smooth_wish_yaw );
+					wish_yaw = smooth_wish_yaw;
+				}
+			}
+			else
+			{
+				smooth_wish_yaw = wish_yaw;
+				has_smooth_yaw = true;
 			}
 
 			const math::vector3 wish{ std::cos( wish_yaw * radians ), std::sin( wish_yaw * radians ), 0.0f };
@@ -420,26 +461,6 @@ namespace features::movement {
 		{
 			plan.forward = std::clamp( setup_prev.x, -1.0f, 1.0f );
 			plan.left = std::clamp( setup_prev.y, -1.0f, 1.0f );
-			// On sv_quantize_movement_input 1, snap discrete WASD + compensate the <=22.5 deg residual
-			// into silent yaw so the server's quantized wishdir still matches the exact analog strafe vector.
-			if ( ctx.quantized && ( std::abs( plan.forward ) > 0.05f || std::abs( plan.left ) > 0.05f ) )
-			{
-				const float desired_local = std::atan2( plan.left, plan.forward ) * ( 180.0f / std::numbers::pi_v<float> );
-				const float snapped_local = std::round( desired_local / 45.0f ) * 45.0f;
-				float residual = desired_local - snapped_local;
-				math::helpers::normalize_angle( residual );
-				const float rad = snapped_local * ( std::numbers::pi_v<float> / 180.0f );
-				const float qf = std::abs( std::cos( rad ) ) > 0.35f ? ( std::cos( rad ) > 0.0f ? 1.0f : -1.0f ) : 0.0f;
-				const float ql = std::abs( std::sin( rad ) ) > 0.35f ? ( std::sin( rad ) > 0.0f ? 1.0f : -1.0f ) : 0.0f;
-				plan.forward = qf;
-				plan.left = ql;
-				if ( std::isfinite( residual ) && std::abs( residual ) <= 23.0f &&
-					 !( ctx.buttons & cstypes::command_buttons::in_use ) )
-				{
-					plan.angles.y += residual;
-					math::helpers::normalize_angle( plan.angles.y );
-				}
-			}
 			plan.end_velocity = velocity;
 			plan.has_end_velocity = true;
 			plan.end_impulse = setup_prev;
@@ -1032,7 +1053,7 @@ namespace features::movement {
 		plan.left = ctx.left;
 		plan.angles = ctx.command_angles;
 
-		if ( ctx.quantized && !settings::g_movement.airstrafe_analog_quantized.value )
+		if ( ctx.quantized )
 		{
 			const auto attacks =
 				ctx.buttons & ( cstypes::command_buttons::in_attack | cstypes::command_buttons::in_second_attack );

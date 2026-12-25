@@ -1307,6 +1307,11 @@ namespace settings {
 		skin_map_field skins{ };
 		agent_selection_field agents{ };
 
+		xui::setting custom_player_model_override{ false, { }, "custom player model", "changer" };
+		config::str custom_player_model_path{ "", "changer", "custom player model path" };
+		xui::setting custom_weapon_model_enabled{ false, { }, "custom weapon model", "changer" };
+		config::str custom_weapon_model_path{ "", "changer", "custom weapon model path" };
+
 		changer( )
 		{
 			config::detail::register_field( { .key = config::detail::make_key( "changer", "applied skins" ),
@@ -1749,7 +1754,6 @@ namespace settings {
 		xui::setting bhop{ true, { }, "bhop", "movement" };
 		xui::setting airstrafe{ false, { }, "airstrafe", "movement" };
 		xui::setting airstrafe_fully_directional{ false, { }, "fully directional", "movement - airstrafe" };
-		xui::setting airstrafe_analog_quantized{ true, { }, "analog on quantize 1", "movement - airstrafe" };
 		config::val<float> airstrafe_smoothness{ 70.0f, "movement", "airstrafe smoothness" };
 		xui::setting airstrafe_ramp_slide{ true, { }, "slide on ramp", "movement - airstrafe" };
 		config::val<float> airstrafe_ramp_strength{ 85.0f, "movement", "ramp slide strength" };

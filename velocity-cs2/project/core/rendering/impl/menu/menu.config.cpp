@@ -101,21 +101,21 @@ namespace rendering {
 		if ( xui::begin_child( "##cfg_menu_panel", half_w, this->m_body_h, true ) )
 		{
 			auto& misc = settings::g_misc;
-			constexpr const char* theme_names[]{ "Default", "Soft Terminal", "Cold Steel", "Ember Dark", "Neon" };
+			constexpr const char* theme_names[]{ "Default", "Soft Terminal", "Cold Steel", "Ember Dark", "Neon", "Skeet" };
 			const int prev_theme = misc.menu_theme.value;
 			const float prev_opacity = misc.menu_opacity.value;
 			const auto prev_accent = misc.menu_accent.value;
 
-			if ( xui::combo( "theme##menu", misc.menu_theme.value, theme_names, 5 ) &&
+			if ( xui::combo( "theme##menu", misc.menu_theme.value, theme_names, 6 ) &&
 				 misc.menu_theme.value != prev_theme )
 			{
 				this->apply_theme_preset( misc.menu_theme.value );
 			}
 
-			float opacity_pct = std::clamp( misc.menu_opacity.value, 0.45f, 0.92f ) * 100.0f;
-			if ( xui::slider_float( "menu opacity##menu", opacity_pct, 45.0f, 92.0f, "%.0f%%" ) )
+			float opacity_pct = std::clamp( misc.menu_opacity.value, 0.45f, 1.0f ) * 100.0f;
+			if ( xui::slider_float( "menu opacity##menu", opacity_pct, 45.0f, 100.0f, "%.0f%%" ) )
 			{
-				misc.menu_opacity.value = std::clamp( opacity_pct / 100.0f, 0.45f, 0.92f );
+				misc.menu_opacity.value = std::clamp( opacity_pct / 100.0f, 0.45f, 1.0f );
 			}
 
 			xui::color_picker( "accent color##menu", misc.menu_accent );
@@ -187,25 +187,59 @@ namespace rendering {
 				const auto hover_anim = xui::anim::lerp( xui::fnv1a( "cfgrow" ) + i, is_hovered ? 1.0f : 0.0f, 14.0f );
 				const auto sel_anim = xui::anim::lerp( xui::fnv1a( "cfgsel" ) + i, is_selected ? 1.0f : 0.0f, 10.0f );
 
-				if ( sel_anim > 0.01f )
+				if ( s.tui_mode )
 				{
-					dl.rect_filled( row.x, row.y, row.w, row.h,
-									tokens::col_accent.alpha( static_cast<std::uint8_t>( 70.0f * sel_anim ) ),
-									xdraw::corner_radius{ 6.0f } );
+					if ( sel_anim > 0.01f )
+					{
+						dl.rect_filled( row.x, row.y, row.w, row.h,
+										tokens::col_accent.alpha( static_cast<std::uint8_t>( 235.0f * sel_anim ) ),
+										xdraw::corner_radius{ 0.0f } );
+					}
+					else if ( hover_anim > 0.01f )
+					{
+						dl.rect_filled( row.x, row.y, row.w, row.h,
+										tokens::col_accent.alpha( static_cast<std::uint8_t>( 32.0f * hover_anim ) ),
+										xdraw::corner_radius{ 0.0f } );
+					}
+					const auto [ tw, th ] = xdraw::measure_text( name );
+					const auto text_col = is_selected ? xui::lerp( tokens::col_text, s.checkbox_mark_icon, sel_anim )
+													  : xui::lerp( tokens::col_text_dim, tokens::col_text, hover_anim );
+					const float ty = row.y + ( row.h - th ) * 0.5f;
+					if ( is_hovered || is_selected )
+					{
+						dl.text( row.x + 5.0f, ty, ">", is_selected ? text_col : tokens::col_accent );
+					}
+					dl.text( row.x + 15.0f, ty, name, text_col );
 				}
-				else if ( hover_anim > 0.01f )
+				else
 				{
-					dl.rect_filled(
-						row.x, row.y, row.w, row.h,
-						tokens::col_elevated.alpha( static_cast<std::uint8_t>( 255.0f * hover_anim * 0.5f ) ),
-						xdraw::corner_radius{ 6.0f } );
+					if ( sel_anim > 0.01f )
+					{
+						const auto col = s.theme_mode == 5
+											 ? xdraw::color{ 20, 20, 20, static_cast<std::uint8_t>( 220.0f * sel_anim ) }
+											 : tokens::col_accent.alpha( static_cast<std::uint8_t>( 70.0f * sel_anim ) );
+						if ( s.chamfer > 0.0f )
+							xui::draw::chamfer_box( dl, row.x, row.y, row.w, row.h, 3.5f, col, tokens::col_accent.alpha( static_cast<std::uint8_t>( 110.0f * sel_anim ) ), 1.0f );
+						else
+							dl.rect_filled( row.x, row.y, row.w, row.h, col, xdraw::corner_radius{ s.theme_mode == 5 ? 0.0f : 6.0f } );
+					}
+					else if ( hover_anim > 0.01f )
+					{
+						const auto col = s.theme_mode == 5
+											 ? xdraw::color{ 32, 32, 32, static_cast<std::uint8_t>( 190.0f * hover_anim ) }
+											 : tokens::col_elevated.alpha( static_cast<std::uint8_t>( 255.0f * hover_anim * 0.5f ) );
+						if ( s.chamfer > 0.0f )
+							xui::draw::chamfer_box( dl, row.x, row.y, row.w, row.h, 3.5f, col );
+						else
+							dl.rect_filled( row.x, row.y, row.w, row.h, col, xdraw::corner_radius{ s.theme_mode == 5 ? 0.0f : 6.0f } );
+					}
+
+					const auto [ tw, th ] = xdraw::measure_text( name );
+					const auto text_col = is_selected ? xui::lerp( tokens::col_text, tokens::col_accent, sel_anim )
+													  : xui::lerp( tokens::col_text_dim, tokens::col_text, hover_anim );
+
+					dl.text( row.x + 10.0f, row.y + ( row.h - th ) * 0.5f, name, text_col );
 				}
-
-				const auto [ tw, th ] = xdraw::measure_text( name );
-				const auto text_col = is_selected ? xui::lerp( tokens::col_text, tokens::col_accent, sel_anim )
-												  : xui::lerp( tokens::col_text_dim, tokens::col_text, hover_anim );
-
-				dl.text( row.x + 10.0f, row.y + ( row.h - th ) * 0.5f, name, text_col );
 
 				visible_rows++;
 			}
@@ -352,7 +386,7 @@ namespace rendering {
 
 		xui::layout::same_line( );
 
-		if ( xui::button( "export", btn_w, btn_h ) )
+		if ( xui::button( "export", btn_w2, btn_h ) )
 		{
 			const auto name = utf8_text::from_wide( detail::selected_name( ) );
 			const auto code = config::export_share_words( name );

@@ -555,6 +555,121 @@ namespace xdraw {
 		detail::g.blur_needed = true;
 	}
 
+	void draw_list::convex_filled_blurred( std::span<const float> points, color tint, bool aa )
+	{
+		auto* blurred = background_blur_texture( );
+		const auto count = static_cast<int>( points.size( ) ) / 2;
+
+		if ( !blurred || detail::g.width <= 0 || detail::g.height <= 0 || count < 3 || !tint.a )
+		{
+			return;
+		}
+
+		const auto inv_vw = 1.0f / static_cast<float>( detail::g.width );
+		const auto inv_vh = 1.0f / static_cast<float>( detail::g.height );
+
+		this->ensure_cmd( blurred );
+
+		if ( !aa )
+		{
+			std::uint32_t first{ };
+			for ( auto i = 0; i < count; ++i )
+			{
+				const auto px = points[ static_cast<std::size_t>( i ) * 2 ];
+				const auto py = points[ static_cast<std::size_t>( i ) * 2 + 1 ];
+				const auto vtx = this->emit_vtx( px, py, px * inv_vw, py * inv_vh, tint );
+				if ( i == 0 )
+				{
+					first = vtx;
+				}
+			}
+			for ( auto i = 0; i < count - 2; ++i )
+			{
+				this->emit_idx( first, first + static_cast<std::uint32_t>( i + 1 ),
+								first + static_cast<std::uint32_t>( i + 2 ) );
+			}
+			detail::g.blur_needed = true;
+			return;
+		}
+
+		constexpr auto aa_half{ 0.5f };
+		const auto transparent = tint.alpha( 0 );
+
+		auto cx{ 0.0f }, cy{ 0.0f };
+		for ( auto i = 0; i < count; ++i )
+		{
+			cx += points[ static_cast<std::size_t>( i ) * 2 ];
+			cy += points[ static_cast<std::size_t>( i ) * 2 + 1 ];
+		}
+		cx /= static_cast<float>( count );
+		cy /= static_cast<float>( count );
+
+		std::vector<float> normals( count * 2 );
+		for ( auto i = 0; i < count; ++i )
+		{
+			const auto j = ( i + 1 ) % count;
+			const auto dx = points[ static_cast<std::size_t>( j ) * 2 ] - points[ static_cast<std::size_t>( i ) * 2 ];
+			const auto dy = points[ static_cast<std::size_t>( j ) * 2 + 1 ] - points[ static_cast<std::size_t>( i ) * 2 + 1 ];
+			const auto len = std::sqrt( dx * dx + dy * dy );
+			if ( len > 1e-6f )
+			{
+				auto nx = dy / len;
+				auto ny = -dx / len;
+				const auto mx = ( points[ static_cast<std::size_t>( i ) * 2 ] + points[ static_cast<std::size_t>( j ) * 2 ] ) * 0.5f;
+				const auto my = ( points[ static_cast<std::size_t>( i ) * 2 + 1 ] + points[ static_cast<std::size_t>( j ) * 2 + 1 ] ) * 0.5f;
+				if ( nx * ( mx - cx ) + ny * ( my - cy ) < 0.0f )
+				{
+					nx = -nx;
+					ny = -ny;
+				}
+				normals[ static_cast<std::size_t>( i ) * 2 ] = nx;
+				normals[ static_cast<std::size_t>( i ) * 2 + 1 ] = ny;
+			}
+		}
+
+		std::uint32_t inner_first{ };
+		for ( auto i = 0; i < count; ++i )
+		{
+			const auto prev = ( i + count - 1 ) % count;
+			auto nx = normals[ static_cast<std::size_t>( prev ) * 2 ] + normals[ static_cast<std::size_t>( i ) * 2 ];
+			auto ny = normals[ static_cast<std::size_t>( prev ) * 2 + 1 ] + normals[ static_cast<std::size_t>( i ) * 2 + 1 ];
+			const auto nlen = std::sqrt( nx * nx + ny * ny );
+			if ( nlen > 1e-6f )
+			{
+				nx /= nlen;
+				ny /= nlen;
+			}
+			const auto px = points[ static_cast<std::size_t>( i ) * 2 ];
+			const auto py = points[ static_cast<std::size_t>( i ) * 2 + 1 ];
+			const auto ix = px - nx * aa_half;
+			const auto iy = py - ny * aa_half;
+			const auto ox = px + nx * aa_half;
+			const auto oy = py + ny * aa_half;
+			const auto iv = this->emit_vtx( ix, iy, ix * inv_vw, iy * inv_vh, tint );
+			( void )this->emit_vtx( ox, oy, ox * inv_vw, oy * inv_vh, transparent );
+			if ( i == 0 )
+			{
+				inner_first = iv;
+			}
+		}
+
+		for ( auto i = 0; i < count - 2; ++i )
+		{
+			this->emit_idx( inner_first, inner_first + static_cast<std::uint32_t>( ( i + 1 ) * 2 ),
+							inner_first + static_cast<std::uint32_t>( ( i + 2 ) * 2 ) );
+		}
+		for ( auto i = 0; i < count; ++i )
+		{
+			const auto j = ( i + 1 ) % count;
+			const auto i0 = inner_first + static_cast<std::uint32_t>( i * 2 );
+			const auto o0 = i0 + 1;
+			const auto i1 = inner_first + static_cast<std::uint32_t>( j * 2 );
+			const auto o1 = i1 + 1;
+			this->emit_quad( i0, o0, o1, i1 );
+		}
+		detail::g.blur_needed = true;
+	}
+
 	void draw_list::circle_filled( float cx, float cy, float radius, color col, int segments, bool aa )
 	{
 		if ( radius <= 0.0f || col.a == 0 )

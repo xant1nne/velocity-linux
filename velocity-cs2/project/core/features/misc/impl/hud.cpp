@@ -4,6 +4,7 @@
 #include <utilities/animation.hpp>
 #include <map>
 #include <core/settings.hpp>
+#include <core/rendering/rendering.hpp>
 #include <external/xdraw/xui/xui.hpp>
 #include <core/systems/convars.hpp>
 #include <core/systems/player_discovery.hpp>
@@ -36,6 +37,21 @@ namespace velocity::game {
 			const auto border = scale_a( s.window_border.a > 0 ? s.window_border : s.accent.alpha( 75 ) );
 			const auto accent = scale_a( s.accent );
 
+			if ( s.theme_mode == 5 ) // Skeet: iconic multi-border dark bezel + 2px top rainbow bar
+			{
+				const auto a = bg.a;
+				dl.rect_filled( x, y, w, h, xdraw::color{ 23, 23, 23, a }, xdraw::corner_radius{ 0.0f } );
+				dl.rect( x, y, w, h, xdraw::color{ 10, 10, 10, a }, xdraw::corner_radius{ 0.0f }, 1.0f );
+				if ( w > 6.0f && h > 6.0f )
+				{
+					dl.rect( x + 1.0f, y + 1.0f, w - 2.0f, h - 2.0f, xdraw::color{ 58, 58, 58, a }, xdraw::corner_radius{ 0.0f }, 1.0f );
+					dl.rect( x + 2.0f, y + 2.0f, w - 4.0f, h - 4.0f, xdraw::color{ 36, 36, 36, a }, xdraw::corner_radius{ 0.0f }, 1.0f );
+					dl.rect( x + 3.0f, y + 3.0f, w - 6.0f, h - 6.0f, xdraw::color{ 10, 10, 10, a }, xdraw::corner_radius{ 0.0f }, 1.0f );
+					xui::draw::skeet_rainbow_bar( dl, x + 4.0f, y + 4.0f, w - 8.0f, 2.0f, a );
+				}
+				return;
+			}
+
 			if ( s.chamfer > 0.0f )
 			{
 				const float cut = std::clamp( s.chamfer * 0.65f, 4.0f, std::min( w, h ) * 0.42f );
@@ -62,11 +78,13 @@ namespace velocity::game {
 					dl.rect_filled( x + cut + 1.0f, y + h - 4.5f, 1.5f, 1.5f, rv );
 					dl.rect_filled( x + w - cut - 2.5f, y + h - 4.5f, 1.5f, 1.5f, rv );
 				}
-				else if ( s.theme_mode == 4 ) // Neon: outer glow polyline + hot top beam
+				else if ( s.theme_mode == 4 ) // Neon: outer glow polyline + hot top beam + diagonal corner slashes
 				{
-					xdraw::get_glow( ).polyline( pts, accent.alpha( static_cast<std::uint8_t>( 70.0f * alpha_mult ) ), true, 3.0f );
+					xdraw::get_glow( ).polyline( pts, accent.alpha( static_cast<std::uint8_t>( 78.0f * alpha_mult ) ), true, 3.2f );
 					dl.line( x + cut, y + 1.0f, x + w - cut, y + 1.0f, accent, 1.5f );
-					xdraw::get_glow( ).line( x + cut, y + 1.0f, x + w - cut, y + 1.0f, accent.alpha( static_cast<std::uint8_t>( 140.0f * alpha_mult ) ), 3.0f );
+					xdraw::get_glow( ).line( x + cut, y + 1.0f, x + w - cut, y + 1.0f, accent.alpha( static_cast<std::uint8_t>( 150.0f * alpha_mult ) ), 3.0f );
+					dl.line( x + 0.5f, y + cut, x + cut, y + 0.5f, accent, 1.6f );
+					dl.line( x + w - cut, y + h - 0.5f, x + w - 0.5f, y + h - cut, accent, 1.6f );
 				}
 				else // Default: Obsidian Violet top accent beam
 				{
@@ -78,27 +96,29 @@ namespace velocity::game {
 
 			const float r = s.tui_mode ? 0.0f : std::min( s.rounding, 9.0f );
 			dl.rect_filled( x, y, w, h, bg, xdraw::corner_radius{ r } );
-			if ( s.theme_mode == 3 ) // Ember Dark: warm bottom ember glow + warm top rim
+			if ( s.theme_mode == 3 ) // Ember Dark: warm bottom ember glow cleanly rounded + warm top rim
 			{
 				const float gh = std::min( h * 0.55f, 34.0f );
+				const float cr = std::max( 0.0f, r - 1.0f );
 				dl.rect_filled_gradient( x + 1.0f, y + h - gh, w - 2.0f, gh - 1.0f,
 										 accent.alpha( 0 ), accent.alpha( 0 ),
-										 scale_a( accent.alpha( 20 ) ), scale_a( accent.alpha( 14 ) ) );
-				dl.line( x + r, y + 1.0f, x + w - r, y + 1.0f, scale_a( { 255, 226, 204, 30 } ), 1.0f );
+										 scale_a( accent.alpha( 22 ) ), scale_a( accent.alpha( 15 ) ),
+										 xdraw::corner_radius{ 0.0f, 0.0f, cr, cr } );
+				dl.line( x + r, y + 1.0f, x + w - r, y + 1.0f, scale_a( { 255, 226, 204, 34 } ), 1.0f );
 			}
 			dl.rect( x, y, w, h, border, xdraw::corner_radius{ r }, 1.0f );
-			if ( s.tui_mode ) // Soft Terminal (TUI): bright L-corner brackets
+			if ( s.tui_mode ) // Soft Terminal (TUI): crisp 1px terminal box corner joints
 			{
 				const float cl = std::min( 6.0f, std::min( w, h ) * 0.35f );
-				const auto cc = accent.alpha( static_cast<std::uint8_t>( 210.0f * alpha_mult ) );
-				dl.line( x, y, x + cl, y, cc, 1.25f );
-				dl.line( x, y, x, y + cl, cc, 1.25f );
-				dl.line( x + w - cl, y, x + w, y, cc, 1.25f );
-				dl.line( x + w, y, x + w, y + cl, cc, 1.25f );
-				dl.line( x, y + h - cl, x, y + h, cc, 1.25f );
-				dl.line( x, y + h, x + cl, y + h, cc, 1.25f );
-				dl.line( x + w, y + h - cl, x + w, y + h, cc, 1.25f );
-				dl.line( x + w - cl, y + h, x + w, y + h, cc, 1.25f );
+				const auto cc = accent.alpha( static_cast<std::uint8_t>( 225.0f * alpha_mult ) );
+				dl.line( x, y, x + cl, y, cc, 1.0f );
+				dl.line( x, y, x, y + cl, cc, 1.0f );
+				dl.line( x + w - cl, y, x + w, y, cc, 1.0f );
+				dl.line( x + w, y, x + w, y + cl, cc, 1.0f );
+				dl.line( x, y + h - cl, x, y + h, cc, 1.0f );
+				dl.line( x, y + h, x + cl, y + h, cc, 1.0f );
+				dl.line( x + w, y + h - cl, x + w, y + h, cc, 1.0f );
+				dl.line( x + w - cl, y + h, x + w, y + h, cc, 1.0f );
 			}
 		}
 
@@ -436,7 +456,7 @@ namespace velocity::game {
 		constexpr auto row_h{ 21.0f };
 		constexpr auto header_h{ 24.0f };
 		constexpr auto r{ 8.0f };
-		constexpr auto inner_r{ 6.0f };
+		const auto inner_r = ( s.tui_mode || s.theme_mode == 5 ) ? 0.0f : ( s.chamfer > 0.0f ? 2.0f : 5.0f );
 		constexpr auto inner_pad{ 2.0f };
 		constexpr auto text_pad_x{ 8.0f };
 		constexpr auto text_nudge{ 0.5f };
@@ -771,7 +791,7 @@ namespace velocity::game {
 
 			// Brand badge (adapts to TUI inverted block / chamfered / soft pill)
 			float cx = x + 4.f;
-			const float badge_r = style.tui_mode ? 0.0f : ( style.chamfer > 0.0f ? 2.0f : 6.0f );
+			const float badge_r = ( style.tui_mode || style.theme_mode == 5 ) ? 0.0f : ( style.chamfer > 0.0f ? 2.0f : 6.0f );
 			list.rect_filled( cx, y + 4.f, badge_w, h - 8.f, style.accent, xdraw::corner_radius{ badge_r } );
 			if ( watermark_logo ) list.image( cx + 7.f, y + ( h - float( logo_h ) ) * .5f, float( logo_w ), float( logo_h ), watermark_logo.get( ), style.checkbox_mark_icon );
 			list.text( cx + 13.f + float( logo_w ), y + ( h - name_h ) * .5f + .5f,
@@ -825,7 +845,7 @@ namespace velocity::game {
 			const float eq_x = x + 8.0f;
 			const float eq_y = y + 9.0f;
 			const float eq_size = 32.0f;
-			const float eq_r = style.tui_mode ? 0.0f : ( style.chamfer > 0.0f ? 2.0f : 6.0f );
+			const float eq_r = ( style.tui_mode || style.theme_mode == 5 ) ? 0.0f : ( style.chamfer > 0.0f ? 2.0f : 6.0f );
 			list.rect_filled( eq_x, eq_y, eq_size, eq_size, style.child_bg, xdraw::corner_radius{ eq_r } );
 			list.rect( eq_x, eq_y, eq_size, eq_size, style.accent.alpha( 95 ), xdraw::corner_radius{ eq_r }, 1.0f );
 
@@ -1309,6 +1329,11 @@ namespace velocity::game {
 	{
 		auto& list = xdraw::get( xdraw::layer::bottom );
 		auto local = latest_local_player( );
+		const bool tui_font = xui::ctx( ).style.tui_mode && rendering::g_fonts.mono[ rendering::fonts::size::normal ];
+		if ( tui_font )
+		{
+			xdraw::push_font( rendering::g_fonts.mono[ rendering::fonts::size::normal ] );
+		}
 		draw_keybinds( list );
 		draw_watermark( list, local );
 		draw_spotify_player( list );
@@ -1327,6 +1352,10 @@ namespace velocity::game {
 			}
 		}
 		game_hud.draw( list, local, scope );
+		if ( tui_font )
+		{
+			xdraw::pop_font( );
+		}
 	}
 	void reset_game_hud( )
 	{
@@ -1655,9 +1684,8 @@ namespace velocity::game {
 		const auto accent_fill =
 			xdraw::color{ accent.r, accent.g, accent.b, static_cast<std::uint8_t>( accent.a * 0.18f ) };
 
-		constexpr auto panel_r{ 10.0f };
 		constexpr auto inner_pad{ 4.0f };
-		constexpr auto inner_r{ 7.0f };
+		const auto inner_r = ( s.tui_mode || s.theme_mode == 5 ) ? 0.0f : ( s.chamfer > 0.0f ? 2.0f : 6.0f );
 		constexpr auto text_pad_x{ 8.0f };
 		constexpr auto text_nudge{ -1.0f };
 		constexpr auto section_gap{ 4.0f };
@@ -1685,8 +1713,7 @@ namespace velocity::game {
 		const auto panel_x = std::floor( cx - panel_w * 0.5f );
 		const auto panel_y = std::floor( screen_h - bottom_offset - panel_h );
 
-		draw_list.rect_filled_blurred( panel_x, panel_y, panel_w, panel_h, xdraw::corner_radius{ panel_r } );
-		draw_list.rect_filled( panel_x, panel_y, panel_w, panel_h, s.window_bg, xdraw::corner_radius{ panel_r } );
+		draw_themed_hud_box( draw_list, panel_x, panel_y, panel_w, panel_h, s, 1.0f );
 
 		auto content_y = panel_y;
 

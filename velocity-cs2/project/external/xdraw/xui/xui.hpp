@@ -167,7 +167,8 @@ namespace xui {
 		float text_input_rounding{ 6.0f };
 		float chamfer{ 0.0f };
 		bool tui_mode{ false };
-		int theme_mode{ 0 }; // 0=Default, 1=Soft Terminal (TUI), 2=Cold Steel, 3=Ember Dark, 4=Neon
+		int theme_mode{ 0 }; // 0=Default, 1=Soft Terminal (TUI), 2=Cold Steel, 3=Ember Dark, 4=Neon, 5=Skeet
+		xdraw::font* tui_small_font{ nullptr };
 
 		float window_pad_x{ 10.0f };
 		float window_pad_y{ 10.0f };
@@ -535,6 +536,20 @@ namespace xui {
 
 		void push_layer( xdraw::layer l );
 		void pop_layer( );
+
+		void chamfer_box( xdraw::draw_list& dl, float x, float y, float w, float h, float cut,
+						  xdraw::color fill, xdraw::color border = xdraw::color{ 0, 0, 0, 0 },
+						  float border_thick = 1.0f );
+		void chamfer_blur( xdraw::draw_list& dl, float x, float y, float w, float h, float cut,
+						   xdraw::color tint = xdraw::color{ 255, 255, 255, 255 } );
+		void themed_panel( xdraw::draw_list& dl, float x, float y, float w, float h, xdraw::color fill,
+						   xdraw::color border, const style& s, float cut_scale = 0.72f,
+						   bool with_blur = false, std::uint8_t blur_alpha = 210 );
+		void themed_control( xdraw::draw_list& dl, float x, float y, float w, float h, xdraw::color fill,
+							 xdraw::color border, const style& s, float rounding_fallback = 4.0f,
+							 float hover_t = 0.0f );
+		void skeet_rainbow_bar( xdraw::draw_list& dl, float x, float y, float w, float h = 2.0f,
+								std::uint8_t alpha = 255 );
 
 	} // namespace draw
 
