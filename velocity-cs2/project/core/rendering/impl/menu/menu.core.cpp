@@ -449,7 +449,7 @@ namespace rendering {
 		}
 		const auto dt = std::clamp( xdraw::delta_time( ), 0.0f, 0.05f );
 		this->m_intro_elapsed += dt;
-		constexpr float total_duration = 2.6f;
+		constexpr float total_duration = 2.95f;
 		if ( this->m_intro_elapsed >= total_duration )
 		{
 			this->m_intro_finished = true;
@@ -463,76 +463,134 @@ namespace rendering {
 		}
 
 		const float t = this->m_intro_elapsed;
-		const float fade_in = std::clamp( t / 0.35f, 0.0f, 1.0f );
-		const float fade_out = t > 2.0f ? 1.0f - std::clamp( ( t - 2.0f ) / 0.6f, 0.0f, 1.0f ) : 1.0f;
-		const float alpha_f = xui::ease::out_cubic( fade_in ) * xui::ease::out_cubic( fade_out );
-		const auto bg_a = static_cast<std::uint8_t>( 215.0f * alpha_f );
-		const auto fg_a = static_cast<std::uint8_t>( 255.0f * alpha_f );
+		const float bg_in = xui::ease::out_cubic( std::clamp( t / 0.45f, 0.0f, 1.0f ) );
+		const float bg_out = t > 2.25f ? 1.0f - xui::ease::out_cubic( std::clamp( ( t - 2.25f ) / 0.70f, 0.0f, 1.0f ) ) : 1.0f;
+		const float master_a = bg_in * bg_out;
 
 		auto& dl = xdraw::get( xdraw::layer::top );
 		auto& glow = xdraw::get_glow( xdraw::layer::top );
 
-		dl.rect_filled( 0.0f, 0.0f, sw, sh, xdraw::color{ 5, 5, 7, bg_a } );
+		// Fullscreen Fatality-style cinematic blur + dark tint scrim (no boxy card)
+		if ( master_a > 0.04f )
+		{
+			dl.rect_filled_blurred( 0.0f, 0.0f, sw, sh, xdraw::corner_radius{ 0.0f } );
+			dl.rect_filled( 0.0f, 0.0f, sw, sh,
+							xdraw::color{ 7, 6, 12, static_cast<std::uint8_t>( 148.0f * master_a ) } );
+		}
 
 		const float cx = sw * 0.5f;
 		const float cy = sh * 0.5f;
-		const float card_w = 340.0f;
-		const float card_h = 180.0f;
-		const float scale_in = 0.88f + 0.12f * xui::ease::out_cubic( std::clamp( t / 0.55f, 0.0f, 1.0f ) );
-		const float cw = card_w * scale_in;
-		const float ch = card_h * scale_in;
-		const float rx = cx - cw * 0.5f;
-		const float ry = cy - ch * 0.5f;
-
 		const auto accent = tokens::col_accent;
-		const auto accent_a = xdraw::color{ accent.r, accent.g, accent.b, fg_a };
-		const auto accent_glow = xdraw::color{ accent.r, accent.g, accent.b, static_cast<std::uint8_t>( 160.0f * alpha_f ) };
 
-		// Fatality-style sleek dark card with glowing top accent bar and sweeping scan line.
-		dl.rect_filled( rx, ry, cw, ch, xdraw::color{ 9, 9, 12, static_cast<std::uint8_t>( 242.0f * alpha_f ) },
-						xdraw::corner_radius{ 8.0f } );
-		dl.rect( rx, ry, cw, ch, xdraw::color{ accent.r, accent.g, accent.b, static_cast<std::uint8_t>( 90.0f * alpha_f ) },
-				 xdraw::corner_radius{ 8.0f }, 1.2f );
-		glow.rect( rx, ry, cw, ch, accent_glow, xdraw::corner_radius{ 8.0f }, 2.0f );
-
-		const float progress = xui::ease::out_cubic( std::clamp( ( t - 0.15f ) / 1.65f, 0.0f, 1.0f ) );
-		const float bar_w = ( cw - 48.0f ) * progress;
-		const float bar_x = rx + 24.0f;
-		const float bar_y = ry + ch - 26.0f;
-		dl.rect_filled( bar_x, bar_y, cw - 48.0f, 3.0f,
-						xdraw::color{ 255, 255, 255, static_cast<std::uint8_t>( 24.0f * alpha_f ) },
-						xdraw::corner_radius{ 1.5f } );
-		if ( bar_w > 1.0f )
-		{
-			dl.rect_filled( bar_x, bar_y, bar_w, 3.0f, accent_a, xdraw::corner_radius{ 1.5f } );
-			glow.rect_filled( bar_x, bar_y, bar_w, 3.0f, accent_glow, xdraw::corner_radius{ 1.5f } );
-		}
-
-		if ( this->m_textures.intro_splash.resource && this->m_textures.intro_splash.width > 0 )
-		{
-			const float lw = 76.0f * scale_in;
-			const float lh = lw * ( static_cast<float>( this->m_textures.intro_splash.height ) /
-									static_cast<float>( this->m_textures.intro_splash.width ) );
-			const float lx = cx - lw * 0.5f;
-			const float ly = ry + 26.0f;
-			glow.image( lx, ly, lw, lh, this->m_textures.intro_splash.resource.get( ), accent_glow );
-			dl.image( lx, ly, lw, lh, this->m_textures.intro_splash.resource.get( ), accent_a );
-		}
-
+		// Measure each glyph of "ELOCITY" + inverted Velocity logo as the leading "V"
 		xdraw::push_font( rendering::g_fonts.inter_bold[ rendering::fonts::size::big ] );
-		const auto [ tw, th ] = xdraw::measure_text( "VELOCITY" );
-		const float tx = std::floor( cx - tw * 0.5f );
-		const float ty = std::floor( ry + ch - 68.0f );
-		glow.text( tx, ty, "VELOCITY", accent_glow );
-		dl.text( tx, ty, "VELOCITY", xdraw::color{ 245, 247, 255, fg_a } );
+		const auto [ ref_w, ref_h ] = xdraw::measure_text( "E" );
+		const float glyph_h = std::max( 28.0f, ref_h );
+		const float tracking = 6.0f;
+		const bool has_logo = this->m_textures.intro_splash.resource && this->m_textures.intro_splash.width > 0;
+		const float logo_h = glyph_h * 0.92f;
+		const float logo_w = has_logo
+								 ? logo_h * ( static_cast<float>( this->m_textures.intro_splash.width ) /
+											  static_cast<float>( this->m_textures.intro_splash.height ) )
+								 : ref_w;
+
+		constexpr std::array<const char*, 7> rest_letters{ "E", "L", "O", "C", "I", "T", "Y" };
+		std::array<float, 7> letter_w{ };
+		float total_w = logo_w + tracking;
+		for ( std::size_t i = 0; i < rest_letters.size( ); ++i )
+		{
+			letter_w[ i ] = xdraw::measure_text( rest_letters[ i ] ).first;
+			total_w += letter_w[ i ] + ( i + 1 < rest_letters.size( ) ? tracking : 0.0f );
+		}
+
+		float cursor_x = std::floor( cx - total_w * 0.5f );
+		const float base_y = std::floor( cy - glyph_h * 0.68f );
+
+		// Helper for per-letter smooth Fatality-style purple/accent gradient + staggered slide-up
+		auto letter_color = [ & ]( float frac, std::uint8_t a ) -> xdraw::color {
+			const float r = std::clamp( accent.r * ( 0.88f + 0.25f * frac ) + 18.0f * frac, 0.0f, 255.0f );
+			const float g = std::clamp( accent.g * ( 0.85f + 0.10f * ( 1.0f - frac ) ), 0.0f, 255.0f );
+			const float b = std::clamp( accent.b * ( 1.05f - 0.05f * frac ) + 15.0f, 0.0f, 255.0f );
+			return xdraw::color{ static_cast<std::uint8_t>( r ), static_cast<std::uint8_t>( g ),
+								 static_cast<std::uint8_t>( b ), a };
+		};
+
+		// Leading "V" — upside-down Velocity logo (uv: (0,1) -> (1,0))
+		{
+			const float p = xui::ease::out_cubic( std::clamp( ( t - 0.14f ) / 0.42f, 0.0f, 1.0f ) );
+			const float a_f = p * bg_out;
+			const float y_off = ( 1.0f - p ) * 22.0f;
+			const auto fg_a = static_cast<std::uint8_t>( 255.0f * a_f );
+			const auto gl_a = static_cast<std::uint8_t>( 165.0f * a_f );
+			const float lx = cursor_x;
+			const float ly = base_y + ( glyph_h - logo_h ) * 0.5f + y_off;
+			if ( fg_a > 2 )
+			{
+				if ( has_logo )
+				{
+					glow.image_uv( lx, ly, logo_w, logo_h, this->m_textures.intro_splash.resource.get( ),
+								   0.0f, 1.0f, 1.0f, 0.0f, letter_color( 0.0f, gl_a ) );
+					dl.image_uv( lx, ly, logo_w, logo_h, this->m_textures.intro_splash.resource.get( ),
+								 0.0f, 1.0f, 1.0f, 0.0f, letter_color( 0.0f, fg_a ) );
+				}
+				else
+				{
+					glow.text( lx, base_y + y_off, "V", letter_color( 0.0f, gl_a ) );
+					dl.text( lx, base_y + y_off, "V", letter_color( 0.0f, fg_a ) );
+				}
+			}
+			cursor_x += logo_w + tracking;
+		}
+
+		// Staggered reveal for "E L O C I T Y"
+		for ( std::size_t i = 0; i < rest_letters.size( ); ++i )
+		{
+			const float delay = 0.22f + static_cast<float>( i ) * 0.065f;
+			const float p = xui::ease::out_cubic( std::clamp( ( t - delay ) / 0.38f, 0.0f, 1.0f ) );
+			const float a_f = p * bg_out;
+			const float y_off = ( 1.0f - p ) * 22.0f;
+			const float frac = static_cast<float>( i + 1 ) / 7.0f;
+			const auto fg_a = static_cast<std::uint8_t>( 255.0f * a_f );
+			const auto gl_a = static_cast<std::uint8_t>( 155.0f * a_f );
+			if ( fg_a > 2 )
+			{
+				const float gx = std::floor( cursor_x );
+				const float gy = std::floor( base_y + y_off );
+				glow.text( gx, gy, rest_letters[ i ], letter_color( frac, gl_a ) );
+				dl.text( gx, gy, rest_letters[ i ], letter_color( frac, fg_a ) );
+			}
+			cursor_x += letter_w[ i ] + tracking;
+		}
 		xdraw::pop_font( );
 
-		xdraw::push_font( rendering::g_fonts.inter_bold[ rendering::fonts::size::petite ] );
-		const char* status = progress >= 0.98f ? "READY" : "INJECTING";
-		const auto [ sw_t, sh_t ] = xdraw::measure_text( status );
-		dl.text( std::floor( cx - sw_t * 0.5f ), std::floor( bar_y - sh_t - 6.0f ), status,
-				 xdraw::color{ accent.r, accent.g, accent.b, static_cast<std::uint8_t>( 195.0f * alpha_f ) } );
-		xdraw::pop_font( );
+		// Subtitle "LINUX" centered below like "WIN" under "FATALITY"
+		{
+			const float sp = xui::ease::out_cubic( std::clamp( ( t - 0.82f ) / 0.48f, 0.0f, 1.0f ) );
+			const float sa_f = sp * bg_out;
+			const auto sub_a = static_cast<std::uint8_t>( 235.0f * sa_f );
+			if ( sub_a > 2 )
+			{
+				xdraw::push_font( rendering::g_fonts.inter_bold[ rendering::fonts::size::normal ] );
+				constexpr std::array<const char*, 5> sub_letters{ "L", "I", "N", "U", "X" };
+				const float sub_track = 5.0f + ( 1.0f - sp ) * 9.0f;
+				std::array<float, 5> sw_arr{ };
+				float sub_total = 0.0f;
+				for ( std::size_t i = 0; i < sub_letters.size( ); ++i )
+				{
+					sw_arr[ i ] = xdraw::measure_text( sub_letters[ i ] ).first;
+					sub_total += sw_arr[ i ] + ( i + 1 < sub_letters.size( ) ? sub_track : 0.0f );
+				}
+				float sx = std::floor( cx - sub_total * 0.5f );
+				const float sy = std::floor( base_y + glyph_h + 6.0f + ( 1.0f - sp ) * 8.0f );
+				for ( std::size_t i = 0; i < sub_letters.size( ); ++i )
+				{
+					glow.text( sx, sy, sub_letters[ i ], xdraw::color{ 235, 240, 255, static_cast<std::uint8_t>( 95.0f * sa_f ) } );
+					dl.text( sx, sy, sub_letters[ i ], xdraw::color{ 238, 240, 248, sub_a } );
+					sx += sw_arr[ i ] + sub_track;
+				}
+				xdraw::pop_font( );
+			}
+		}
 
 		return true;
 	}
