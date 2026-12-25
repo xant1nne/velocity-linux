@@ -1,8 +1,3 @@
-
-// ================================================================================
-// TG Links: bot=t.me/imguisource_bot main=t.me/ImGui_Source_FIXNEY extra=t.me/il2cpp_src
-// ================================================================================
-
 #include <core/systems/schemas.hpp>
 #include <core/features/esp/glow.hpp>
 #include <core/features/misc/dlight.hpp>
@@ -504,20 +499,6 @@ namespace velocity::game {
 			const std::array layers{ &source.primary, &source.secondary };
 			for ( unsigned i = 0; i < layers.size( ); ++i ) target.layers[ i ] = pack_chams_layer( *layers[ i ] );
 		}
-		// Animate only the local weapon's render copy. The user's material settings stay intact.
-		const auto& impacts_cfg = settings::g_misc.m_impacts;
-		const auto owner = chams_local && chams_local->alive( ) && !chams_local->in_cinematic &&
-						   !settings::g_misc.m_camera.thirdperson.value ? chams_local->pawn_handle : 0u;
-		const float charge = features::misc::g_impacts.weapon_lightning_strength( owner );
-		if ( charge > 0.f )
-		{
-			auto& weapon = chams_options.targets[ int( features::esp::player::chams_target::weapon ) ];
-			if ( !weapon.enabled ) weapon = { };
-			weapon.enabled = true;
-			auto tint = settings::effect_tones::resolve( impacts_cfg.weapon_tone.value, impacts_cfg.weapon_color.value );
-			tint.a = std::uint8_t( tint.a * charge );
-			weapon.layers[ 2 ] = { true, int( settings::esp::cham_ids::electric ), std::uint32_t( tint ) };
-		}
 		features::esp::player::update_chams( chams_options );
 
 		const auto& weather_cfg = settings::g_world.m_weather;
@@ -561,20 +542,20 @@ namespace velocity::game {
 		{
 			features::misc::impacts::prepare_sound( int( sound_cfg.death_sound_type.value ), sound_cfg.custom_death_sound.value );
 		}
-		if ( sound_cfg.kill_lightning.value && !sound_cfg.mute_thunder.value )
+		if ( sound_cfg.death_effect.value && sound_cfg.death_effect_style.value == 1 && !sound_cfg.mute_thunder.value )
 		{
 			features::misc::impacts::prepare_sound( int( settings::misc::impacts::sound_type::thunder ), { } );
 		}
 		const auto hit_local = latest_local_player( );
 		features::misc::g_impacts.update(
-			sound_cfg.hit_marker.value, sound_cfg.hit_effect.value || sound_cfg.weapon_lightning.value,
+			sound_cfg.hit_marker.value, sound_cfg.hit_effect.value,
 			hit_local ? hit_local->team_mode : true, sound_cfg.hit_sound.value, sound_cfg.death_sound.value,
 			sound_cfg.hit_log.value, sound_cfg.console_log.value, sound_cfg.chat_log.value,
 			sound_cfg.bullet_impact_effect.value &&
 				sound_cfg.bullet_impact_effect_type.value != settings::misc::impacts::bullet_impact_type::sparks,
 			sound_cfg.bullet_impact_effect.value &&
 				sound_cfg.bullet_impact_effect_type.value != settings::misc::impacts::bullet_impact_type::overlay,
-			sound_cfg.bullet_tracers.value, sound_cfg.death_effect.value || sound_cfg.kill_lightning.value );
+			sound_cfg.bullet_tracers.value, sound_cfg.death_effect.value );
 		logging::update_game_logs( settings::g_misc.disable_game_logs.value );
 		const auto& autobuy = settings::g_misc.m_autobuy;
 		features::misc::autobuy_options purchases{

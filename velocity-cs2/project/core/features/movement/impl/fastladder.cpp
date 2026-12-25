@@ -1,12 +1,3 @@
-
-// ================================================================================
-// --------------------------------------------------
-// * Telegram Bot: @imguisource_bot
-// * ImGui Source: t.me/ImGui_Source_FIXNEY
-// * shit src 🧨: t.me/il2cpp_src
-// --------------------------------------------------
-// ================================================================================
-
 #include <core/features/movement/movement.hpp>
 #include <utilities/cstypes.hpp>
 #include <cmath>

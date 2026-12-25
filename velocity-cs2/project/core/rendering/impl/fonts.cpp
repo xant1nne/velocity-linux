@@ -1,12 +1,3 @@
-
-// ================================================================================
-// ==================================================
-//  Bot:     t.me/imguisource_bot
-//  Channel: t.me/ImGui_Source_FIXNEY (ImGui Source)
-//  Channel: t.me/il2cpp_src (shit src 🧨)
-// ==================================================
-// ================================================================================
-
 #include <pch/platform.hpp>
 #include <core/resources/fonts/inter.hpp>
 #include <core/resources/fonts/pixel7.hpp>

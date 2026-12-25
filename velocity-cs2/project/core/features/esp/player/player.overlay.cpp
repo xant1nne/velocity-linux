@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Shared via @imguisource_bot
-// Follow ImGui Source: https://t.me/ImGui_Source_FIXNEY
-// Follow shit src 🧨: https://t.me/il2cpp_src
-// ================================================================================
-
-
 #include <pch/platform.hpp>
 #include <core/features/esp/player/player.overlay.hpp>
 #include <core/rendering/rendering.hpp>

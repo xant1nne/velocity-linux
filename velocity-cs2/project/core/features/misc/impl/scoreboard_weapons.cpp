@@ -1,8 +1,3 @@
-
-// ================================================================================
-// [Telegram] Bot: @imguisource_bot | Channel: @ImGui_Source_FIXNEY (ImGui Source) | Second: @il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/features/misc/scoreboard_weapons.hpp>
 #include <utilities/debug_log.hpp>
 #include <core/systems/combat_bindings.hpp>

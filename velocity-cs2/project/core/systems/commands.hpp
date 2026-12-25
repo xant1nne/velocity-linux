@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Community links:
-// - @imguisource_bot
-// - @ImGui_Source_FIXNEY (ImGui Source)
-// - @il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #pragma once
 #include <utilities/proto/proto.hpp>
 #include <utilities/math/math.hpp>

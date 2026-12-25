@@ -1,5 +1,5 @@
 // ================================================================================
-// Velocity Misc Menu — Neverlose-style clean organization & naming
+// Misc menu tab
 // ================================================================================
 
 #include <pch/platform.hpp>
@@ -156,7 +156,7 @@ namespace rendering {
 
 		xui::layout::set_cursor( content_x - wx, body_y - wy );
 
-		// Subtab 0: Main (General + Menu + Movement) — Neverlose style
+		// Subtab 0: Main (General + Movement)
 		if ( subtab == 0 )
 		{
 			auto& mov = settings::g_movement;
@@ -236,9 +236,6 @@ namespace rendering {
 				}
 
 				xui::checkbox( "disable console spam", m.disable_game_logs );
-				xui::layout::separator( );
-				xui::checkbox( "menu backdrop blur", m.menu_backdrop_blur );
-				xui::checkbox( "menu snow", m.menu_snow );
 
 				xui::end_child( );
 			}
@@ -367,36 +364,6 @@ namespace rendering {
 					xui::end_popup( );
 				}
 
-				xui::checkbox( "weapon lightning", impacts.weapon_lightning );
-				if ( xui::begin_popup( "##weapon_lightning", 225.f ) )
-				{
-					xui::combo( "tone##weapon", impacts.weapon_tone.value, settings::effect_tones::names, settings::effect_tones::count );
-					if ( !impacts.weapon_tone.value ) xui::color_picker( "color##weapon", impacts.weapon_color );
-					xui::slider_float( "duration##weapon", impacts.weapon_duration, .2f, 3.f, "%.2fs" );
-					xui::end_popup( );
-				}
-
-				xui::checkbox( "kill lightning", impacts.kill_lightning );
-				if ( xui::begin_popup( "##lightning_popup", 220.0f ) )
-				{
-					xui::combo( "tone##lightning", impacts.lightning_tone.value, settings::effect_tones::names, settings::effect_tones::count );
-					if ( !impacts.lightning_tone.value ) xui::color_picker( "color##lightning", impacts.lightning_color );
-					xui::checkbox( "hide floor ring", impacts.hide_ring );
-					if ( !impacts.hide_ring.value )
-						xui::slider_float( "ring radius", impacts.ring_radius, 18.f, 110.f, "%.0f" );
-					xui::checkbox( "mute thunder", impacts.mute_thunder );
-					if ( !impacts.mute_thunder.value )
-					{
-						xui::slider_float( "thunder volume", impacts.thunder_volume, 1.f, 100.f, "%.0f%%" );
-						if ( xui::button( "preview thunder", xui::layout::avail( ).first, 22.f ) )
-						{
-							( void )features::misc::impacts::play_sound( int( settings::misc::impacts::sound_type::thunder ),
-								impacts.thunder_volume.value, { } );
-						}
-					}
-					xui::end_popup( );
-				}
-
 				xui::checkbox( "hit marker", impacts.hit_marker );
 				if ( xui::begin_popup( "##hitmarker_popup", 220.0f ) )
 				{
@@ -420,6 +387,22 @@ namespace rendering {
 				{
 					xui::combo( "style##deathfx", impacts.death_effect_style.value, detail::death_fx_styles, 5 );
 					xui::color_picker( "color##deathfx", impacts.death_effect_color );
+					if ( impacts.death_effect_style.value == 1 )
+					{
+						xui::checkbox( "hide floor ring", impacts.hide_ring );
+						if ( !impacts.hide_ring.value )
+							xui::slider_float( "ring radius", impacts.ring_radius, 18.f, 110.f, "%.0f" );
+						xui::checkbox( "mute thunder", impacts.mute_thunder );
+						if ( !impacts.mute_thunder.value )
+						{
+							xui::slider_float( "thunder volume", impacts.thunder_volume, 1.f, 100.f, "%.0f%%" );
+							if ( xui::button( "preview thunder", xui::layout::avail( ).first, 22.f ) )
+							{
+								( void )features::misc::impacts::play_sound( int( settings::misc::impacts::sound_type::thunder ),
+									impacts.thunder_volume.value, { } );
+							}
+						}
+					}
 					xui::end_popup( );
 				}
 

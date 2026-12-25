@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Bot: @imguisource_bot
-// Channel #1: @ImGui_Source_FIXNEY | ImGui Source
-// Channel #2: @il2cpp_src | shit src 🧨
-// ================================================================================
-
 #pragma once
 #include <core/systems/command_mutation.hpp>
 namespace velocity::game {

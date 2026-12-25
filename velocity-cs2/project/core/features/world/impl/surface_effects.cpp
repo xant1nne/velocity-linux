@@ -1,8 +1,3 @@
-
-// ================================================================================
-// Источник: @imguisource_bot | ImGui Source: @ImGui_Source_FIXNEY | shit src 🧨: @il2cpp_src
-// ================================================================================
-
 #include <core/features/world/scene.hpp>
 #include <core/settings.hpp>
 #include <core/systems/entities.hpp>

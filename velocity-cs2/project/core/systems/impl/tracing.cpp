@@ -1,8 +1,3 @@
-
-// ================================================================================
-// Powered by @imguisource_bot | Channels: @ImGui_Source_FIXNEY, @il2cpp_src
-// ================================================================================
-
 #include <core/systems/tracing.hpp>
 #include <core/systems/tracing_protocol.hpp>
 #include <core/systems/trace_discovery.hpp>

@@ -1,12 +1,3 @@
-
-// ================================================================================
-// +------------------------------------------------+
-// | TG Bot: @imguisource_bot                       |
-// | ImGui Source: @ImGui_Source_FIXNEY                        |
-// | shit src 🧨: @il2cpp_src                        |
-// +------------------------------------------------+
-// ================================================================================
-
 /* stb_image - v2.30 - public domain image loader - http://nothings.org/stb
                                   no warranty implied; use at your own risk
 

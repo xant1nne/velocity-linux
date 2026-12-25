@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Наш телеграм бот: t.me/imguisource_bot
-// Наш канал ImGui Source: t.me/ImGui_Source_FIXNEY
-// Второй канал shit src 🧨: t.me/il2cpp_src
-// ================================================================================
-
 #include <utilities/hooking/instruction_byte.hpp>
 #include <atomic>
 #include <cstdio>

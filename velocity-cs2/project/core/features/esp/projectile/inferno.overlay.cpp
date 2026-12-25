@@ -1,8 +1,3 @@
-
-// ================================================================================
-// Find more on @imguisource_bot | @ImGui_Source_FIXNEY | @il2cpp_src
-// ================================================================================
-
 #include <pch/platform.hpp>
 #include <core/features/esp/projectile/inferno.overlay.hpp>
 #include <core/features/esp/visuals.hpp>

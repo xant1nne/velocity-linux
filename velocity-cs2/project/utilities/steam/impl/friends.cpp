@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Uploaded to @imguisource_bot
-// Sub: t.me/ImGui_Source_FIXNEY (ImGui Source)
-// Sub: t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <pch/pch.hpp>
 #include <utilities/memory/memory.hpp>
 

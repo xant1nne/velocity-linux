@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Проверенные сурсы в боте @imguisource_bot
-// Официальный канал: t.me/ImGui_Source_FIXNEY (ImGui Source)
-// Второй канал: t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <utilities/hooking/relative_call.hpp>
 #include <algorithm>
 #include <array>

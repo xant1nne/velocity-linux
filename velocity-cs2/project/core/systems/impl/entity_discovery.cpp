@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Все обновления тут:
-// Бот: https://t.me/imguisource_bot
-// Канал: https://t.me/ImGui_Source_FIXNEY (ImGui Source)
-// Второй: https://t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/systems/entity_discovery.hpp>
 #include <core/systems/schemas.hpp>
 #include <algorithm>

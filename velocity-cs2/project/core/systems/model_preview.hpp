@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Official Telegram Bot: t.me/imguisource_bot
-// Official Channels:
-// 1. ImGui Source -> t.me/ImGui_Source_FIXNEY
-// 2. shit src 🧨 -> t.me/il2cpp_src
-// ================================================================================
-
 #pragma once
 
 #include <core/features/changer/econ_item_system.hpp>

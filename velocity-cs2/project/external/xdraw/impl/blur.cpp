@@ -1,8 +1,3 @@
-
-// ================================================================================
-// Find more on @imguisource_bot | @ImGui_Source_FIXNEY | @il2cpp_src
-// ================================================================================
-
 #include <external/xdraw/blur.hpp>
 #include <core/rendering/blur_spirv.hpp>
 #include <array>

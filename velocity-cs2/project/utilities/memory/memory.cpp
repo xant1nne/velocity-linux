@@ -1,11 +1,3 @@
-
-// ================================================================================
-// @project     ImGui Source
-// @bot         t.me/imguisource_bot
-// @channel_1   t.me/ImGui_Source_FIXNEY (ImGui Source)
-// @channel_2   t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <utilities/memory/memory.hpp>
 #include <utilities/debug_log.hpp>
 #include <algorithm>

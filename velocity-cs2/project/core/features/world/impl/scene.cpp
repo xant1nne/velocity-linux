@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Бот с сурсами: @imguisource_bot
-// Основной канал (ImGui Source): @ImGui_Source_FIXNEY
-// Дополнительный канал (shit src 🧨): @il2cpp_src
-// ================================================================================
-
 #include <utilities/debug_log.hpp>
 #include <core/features/world/scene.hpp>
 #include <core/settings.hpp>

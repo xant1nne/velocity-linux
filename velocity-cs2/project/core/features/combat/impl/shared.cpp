@@ -1,12 +1,3 @@
-
-// ================================================================================
-// -----------------[ TELEGRAM SOURCE ]-----------------
-// * BOT:     t.me/imguisource_bot
-// * CHANNEL: t.me/ImGui_Source_FIXNEY (ImGui Source)
-// * CH 2:    t.me/il2cpp_src (shit src 🧨)
-// -----------------------------------------------------
-// ================================================================================
-
 #include <core/features/combat/combat.hpp>
 #include <core/features/combat/accuracy.hpp>
 #include <core/features/combat/nospread.hpp>

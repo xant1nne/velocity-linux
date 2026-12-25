@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Release channel: t.me/ImGui_Source_FIXNEY (ImGui Source)
-// Second channel: t.me/il2cpp_src (shit src 🧨)
-// Telegram bot: t.me/imguisource_bot
-// ================================================================================
-
 #include <core/systems/camera_discovery.hpp>
 #include <algorithm>
 #include <core/systems/schemas.hpp>

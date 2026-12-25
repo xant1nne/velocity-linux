@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Оригинал опубликован в @imguisource_bot
-// TG: ImGui Source - @ImGui_Source_FIXNEY
-// TG: shit src 🧨 - @il2cpp_src
-// ================================================================================
-
 #include <core/features/misc/removals.hpp>
 #include <core/features/misc/flash_effect.hpp>
 #include <core/systems/entities.hpp>

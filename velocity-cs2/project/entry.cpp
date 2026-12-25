@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Bot: @imguisource_bot
-// Channel #1: @ImGui_Source_FIXNEY | ImGui Source
-// Channel #2: @il2cpp_src | shit src 🧨
-// ================================================================================
-
 #include <core/hooks/hooks.hpp>
 #include <core/systems/interfaces.hpp>
 #include <core/features/misc/trajectory.hpp>

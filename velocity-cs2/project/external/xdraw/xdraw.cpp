@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Сурс взят из бота @imguisource_bot
-// Подпишись на ImGui Source: t.me/ImGui_Source_FIXNEY
-// Подпишись на shit src 🧨: t.me/il2cpp_src
-// ================================================================================
-
 #include <external/xdraw/xdraw.hpp>
 #include <external/xdraw/blur.hpp>
 #include <external/xdraw/glow.hpp>

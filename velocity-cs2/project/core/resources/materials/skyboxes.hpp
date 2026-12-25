@@ -1,10 +1,3 @@
-
-// ================================================================================
-// TG Bot: t.me/imguisource_bot
-// Main Channel (ImGui Source): t.me/ImGui_Source_FIXNEY
-// Reserve Channel (shit src 🧨): t.me/il2cpp_src
-// ================================================================================
-
 #pragma once
 
 namespace resources::skyboxes {

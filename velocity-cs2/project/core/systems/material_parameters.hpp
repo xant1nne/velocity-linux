@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Сурс взят из бота @imguisource_bot
-// Подпишись на ImGui Source: t.me/ImGui_Source_FIXNEY
-// Подпишись на shit src 🧨: t.me/il2cpp_src
-// ================================================================================
-
 #pragma once
 #include <utilities/addresses/material_data.hpp>
 #include <utilities/memory/memory.hpp>

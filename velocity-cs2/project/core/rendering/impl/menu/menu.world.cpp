@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Shared via @imguisource_bot
-// Follow ImGui Source: https://t.me/ImGui_Source_FIXNEY
-// Follow shit src 🧨: https://t.me/il2cpp_src
-// ================================================================================
-
 #include <pch/platform.hpp>
 #include <core/settings.hpp>
 #include <core/systems/materials.hpp>

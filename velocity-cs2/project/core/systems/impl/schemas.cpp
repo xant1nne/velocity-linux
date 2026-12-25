@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Сурс взят из бота @imguisource_bot
-// Подпишись на ImGui Source: t.me/ImGui_Source_FIXNEY
-// Подпишись на shit src 🧨: t.me/il2cpp_src
-// ================================================================================
-
 #include <core/systems/schemas.hpp>
 #include <algorithm>
 #include <cstring>

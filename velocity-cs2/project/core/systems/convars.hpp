@@ -1,8 +1,3 @@
-
-// ================================================================================
-// Источник: @imguisource_bot | ImGui Source: @ImGui_Source_FIXNEY | shit src 🧨: @il2cpp_src
-// ================================================================================
-
 #pragma once
 #include <cstdint>
 #include <optional>

@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Source archive verified by @imguisource_bot
-// Channels:
-// - ImGui Source (t.me/ImGui_Source_FIXNEY)
-// - shit src 🧨 (t.me/il2cpp_src)
-// ================================================================================
-
 #include <core/features/combat/antiaim_state.hpp>
 #include <core/features/combat/combat.hpp>
 #include <core/features/combat/shot_target.hpp>
@@ -1373,7 +1365,7 @@ namespace features::combat {
 				if ( can_kill )
 				{
 					score += 100000.0f + hc * 15000.0f;
-					// NL-style lethal body preference: guaranteed high-HC lethal body kills beat risky head shots
+					// Prefer guaranteed high-hitchance lethal body shots over risky head shots.
 					if ( h.hitbox_index >= 2 && h.hitbox_index <= 6 && passes_hitchance &&
 						 ( hc >= needed_hc + 0.06f || h.is_center ) )
 					{

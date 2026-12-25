@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Оригинал опубликован в @imguisource_bot
-// TG: ImGui Source - @ImGui_Source_FIXNEY
-// TG: shit src 🧨 - @il2cpp_src
-// ================================================================================
-
 #include <core/systems/hitboxes.hpp>
 #include <core/systems/hitbox_schema.hpp>
 #include <core/systems/schemas.hpp>

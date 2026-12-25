@@ -1,8 +1,3 @@
-
-// ================================================================================
-// Find more on @imguisource_bot | @ImGui_Source_FIXNEY | @il2cpp_src
-// ================================================================================
-
 #include <utilities/debug_log.hpp>
 #include <core/features/misc/viewmodel.hpp>
 #include <core/features/misc/camera.hpp>

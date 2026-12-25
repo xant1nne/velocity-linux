@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Get latest sources from @imguisource_bot
-// Join ImGui Source: t.me/ImGui_Source_FIXNEY
-// Join shit src 🧨: t.me/il2cpp_src
-// ================================================================================
-
 #pragma once
 #include <cstdint>
 #include <optional>

@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Скачано через бота @imguisource_bot
-// Каналы проекта:
-// -> ImGui Source: t.me/ImGui_Source_FIXNEY
-// -> shit src 🧨: t.me/il2cpp_src
-// ================================================================================
-
 #pragma once
 #include <SDL3/SDL.h>
 #include <utilities/input_keys.hpp>

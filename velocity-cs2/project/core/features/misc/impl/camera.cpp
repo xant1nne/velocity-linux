@@ -1,8 +1,3 @@
-
-// ================================================================================
-// t.me/imguisource_bot | t.me/ImGui_Source_FIXNEY (ImGui Source) | t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/features/combat/legit.hpp>
 #include <core/features/misc/other.hpp>
 #include <core/systems/schemas.hpp>

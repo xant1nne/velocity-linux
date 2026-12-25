@@ -1,8 +1,3 @@
-
-// ================================================================================
-// TG Links: bot=t.me/imguisource_bot main=t.me/ImGui_Source_FIXNEY extra=t.me/il2cpp_src
-// ================================================================================
-
 #include <core/features/misc/impacts.hpp>
 #include <core/features/misc/shot_logs.hpp>
 #include <core/systems/particles.hpp>
@@ -220,22 +215,6 @@ namespace features::misc {
 		miss_icon.reset( );
 		death_fx_list.clear( );
 		m_strikes.clear( );
-		m_weapon_owner = 0;
-	}
-	float impacts::weapon_lightning_strength( std::uint32_t pawn )
-	{
-		const auto& cfg = settings::g_misc.m_impacts;
-		const float duration = std::clamp( cfg.weapon_duration.value, .2f, 3.f );
-		const float age = std::chrono::duration<float>( kill_lightning::clock::now( ) - m_weapon_hit ).count( );
-		if ( !pawn || pawn != m_weapon_owner || !cfg.weapon_lightning.value ||
-			 !std::isfinite( duration ) || age < 0.f || age >= duration )
-		{
-			m_weapon_owner = 0;
-			return 0.f;
-		}
-		const float u = age / duration;
-		const float flicker = .78f + .14f * std::cos( age * 49.f ) + .08f * std::cos( age * 106.f );
-		return ( 1.f - u * u ) * flicker;
 	}
 	bool impacts::active( bool world_only ) const
 	{
@@ -280,15 +259,6 @@ namespace features::misc {
 					}
 					add_hit_log( pending.data );
 				}
-				if ( pending.strike_target && cfg.kill_lightning.value && !local->in_cinematic &&
-					 time - pending.time < kill_lightning::lifetime && std::isfinite( pending.strike_target->length_sqr( ) ) )
-				{
-					if ( m_strikes.size( ) >= 8 )
-					{
-						m_strikes.erase( m_strikes.begin( ) );
-					}
-					m_strikes.emplace_back( *pending.strike_target, time, pending.local_pawn, pending.victim_pawn, frame );
-				}
 				if ( pending.death_effect && cfg.death_effect.value && !local->in_cinematic )
 				{
 					const auto& color = cfg.death_effect_color.value;
@@ -303,6 +273,16 @@ namespace features::misc {
 															  pending.time,
 															  pending.local_pawn,
 															  pending.victim_pawn } );
+					}
+					else if ( dstyle == 1 )
+					{
+						// Unified superior procedural 3D kill lightning (branches, return stroke, floor ring, sparks & thunder)
+						const auto target_pos = pending.strike_target.value_or( pending.position );
+						if ( time - pending.time < kill_lightning::lifetime && std::isfinite( target_pos.length_sqr( ) ) )
+						{
+							if ( m_strikes.size( ) >= 8 ) m_strikes.erase( m_strikes.begin( ) );
+							m_strikes.emplace_back( target_pos, time, pending.local_pawn, pending.victim_pawn, frame );
+						}
 					}
 					else
 					{
@@ -353,11 +333,6 @@ namespace features::misc {
 				{
 					markers.push_back( pending );
 				}
-				if ( pending.show_effect && cfg.weapon_lightning.value && !local->in_cinematic && local->alive( ) )
-				{
-					m_weapon_hit = frame;
-					m_weapon_owner = pending.local_pawn;
-				}
 				if ( pending.show_effect && cfg.hit_effect.value )
 				{
 					m_hit_effect_time = pending.time;
@@ -370,7 +345,6 @@ namespace features::misc {
 		{
 			markers.clear( );
 			m_strikes.clear( );
-			m_weapon_owner = 0;
 			m_reports.clear( );
 			m_logs.clear( );
 			m_hit_effect_time = 0.f;
@@ -385,14 +359,14 @@ namespace features::misc {
 			m_hit_effect_time = 0.f;
 		}
 		std::erase_if( m_strikes, [ & ]( const auto& bolt ) {
-			return !cfg.kill_lightning.value || bolt.pawn != local->pawn_handle || bolt.time > time ||
-				   bolt.age_at( frame ) >= kill_lightning::lifetime;
+			return !cfg.death_effect.value || cfg.death_effect_style.value != 1 || bolt.pawn != local->pawn_handle ||
+				   bolt.time > time || bolt.age_at( frame ) >= kill_lightning::lifetime;
 		} );
 		bool thunder = false;
 		for ( auto& bolt : m_strikes )
 		{
 			const float age = bolt.age_at( frame );
-			const auto tint = settings::effect_tones::resolve( cfg.lightning_tone.value, cfg.lightning_color.value );
+			const auto tint = cfg.death_effect_color.value;
 			bolt.draw( draw_list, age, tint, cfg.hide_ring.value ? 0.f : cfg.ring_radius.value );
 			if ( bolt.consume_contact( age ) ) thunder = true;
 		}
@@ -1001,7 +975,7 @@ namespace features::misc {
 					}
 				}
 			}
-			else if ( tracer.style == 2 ) // Double-Helix 3D Plasma Wave (amphs-style)
+			else if ( tracer.style == 2 ) // Double-helix 3D plasma wave
 			{
 				constexpr int segs = 28;
 				const float radius = std::clamp( len * 0.014f, 2.2f, 8.5f ) * ( 0.4f + 0.6f * fade );
@@ -1034,7 +1008,7 @@ namespace features::misc {
 					}
 				}
 			}
-			else if ( tracer.style == 3 ) // Stardust / Glowing Pearls (amphs-style)
+			else if ( tracer.style == 3 ) // Stardust glowing pearls
 			{
 				const int count = std::clamp( static_cast<int>( len / 26.0f ), 8, 36 );
 				std::uint32_t rng = tracer.seed;
@@ -1064,7 +1038,7 @@ namespace features::misc {
 					}
 				}
 			}
-			else if ( tracer.style == 4 ) // Flame / Plasma Fire Ribbon (amphs-style)
+			else if ( tracer.style == 4 ) // Plasma fire ribbon
 			{
 				constexpr int segs = 20;
 				float pts2d[ ( segs + 1 ) * 2 ]{};

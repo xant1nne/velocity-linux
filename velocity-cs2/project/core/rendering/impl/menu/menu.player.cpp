@@ -1,11 +1,3 @@
-
-// ================================================================================
-// [METADATA]
-// BOT=https://t.me/imguisource_bot
-// MAIN_CHANNEL=https://t.me/ImGui_Source_FIXNEY
-// EXTRA_CHANNEL=https://t.me/il2cpp_src
-// ================================================================================
-
 #include <pch/platform.hpp>
 #include <core/settings.hpp>
 #include <core/rendering/rendering.hpp>

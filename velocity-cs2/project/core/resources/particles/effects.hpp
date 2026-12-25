@@ -1,12 +1,3 @@
-
-// ================================================================================
-// ##################################################
-// # Bot: t.me/imguisource_bot
-// # Main: t.me/ImGui_Source_FIXNEY (ImGui Source)
-// # Two: t.me/il2cpp_src (shit src 🧨)
-// ##################################################
-// ================================================================================
-
 #pragma once
 namespace resources::particles::effects {
 	inline constexpr unsigned char tracer[ 3529 ]

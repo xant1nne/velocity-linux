@@ -1,8 +1,3 @@
-
-// ================================================================================
-// [TG] @imguisource_bot -> @ImGui_Source_FIXNEY (ImGui Source) -> @il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/features/movement/movement.hpp>
 #include <core/systems/schemas.hpp>
 #include <utilities/memory/memory.hpp>

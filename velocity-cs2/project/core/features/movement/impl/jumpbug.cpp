@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Watermark:
-// t.me/imguisource_bot
-// t.me/ImGui_Source_FIXNEY (ImGui Source)
-// t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/features/movement/movement.hpp>
 #include <algorithm>
 #include <array>

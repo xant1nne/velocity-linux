@@ -1,8 +1,3 @@
-
-// ================================================================================
-// Bot: @imguisource_bot | TG: @ImGui_Source_FIXNEY & @il2cpp_src
-// ================================================================================
-
 #include <external/xdraw/glow.hpp>
 #include <core/rendering/blur_spirv.hpp>
 #include <external/imgui/backends/imgui_impl_vulkan.h>

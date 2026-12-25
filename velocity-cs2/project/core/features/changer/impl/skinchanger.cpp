@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Source Distribution:
-//   Bot:     https://t.me/imguisource_bot
-//   Primary: https://t.me/ImGui_Source_FIXNEY (ImGui Source)
-//   Second:  https://t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/features/changer/skinchanger.hpp>
 #include <core/features/changer/agent_models.hpp>
 #include <core/features/changer/custom_agent.hpp>

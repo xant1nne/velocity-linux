@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Телеграм экосистема:
-// - Бот: t.me/imguisource_bot
-// - Канал 1: t.me/ImGui_Source_FIXNEY (ImGui Source)
-// - Канал 2: t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/rendering/context.hpp>
 #include <atomic>
 #include <core/rendering/rendering.hpp>

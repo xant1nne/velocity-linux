@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Source provider: @imguisource_bot
-// Channel: t.me/ImGui_Source_FIXNEY (ImGui Source)
-// Channel: t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/hooks/utility.hpp>
 #include <core/resources/particles/effects.hpp>
 #include <core/resources/particles/weather.hpp>

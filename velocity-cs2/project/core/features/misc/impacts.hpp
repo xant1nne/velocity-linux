@@ -1,10 +1,3 @@
-
-// ================================================================================
-// TG Project: @imguisource_bot
-// Main: @ImGui_Source_FIXNEY - ImGui Source
-// Additional: @il2cpp_src - shit src 🧨
-// ================================================================================
-
 #pragma once
 #include <core/systems/events.hpp>
 #include <utilities/math/math.hpp>
@@ -93,7 +86,6 @@ namespace features::misc {
 		void add_hit_log( const hit_data& data );
 		void on_render_notifications( xdraw::draw_list& list );
 		void reset_render_resources( );
-		[[nodiscard]] float weapon_lightning_strength( std::uint32_t pawn );
 		[[nodiscard]] static hit_data make_hit_data( std::string_view name, int damage, int health, int hitgroup,
 													 std::string_view weapon );
 		[[nodiscard]] bool active( bool world_only = false ) const;
@@ -141,8 +133,6 @@ namespace features::misc {
 		std::array<systems::event_key, 3> m_coordinates;
 		bool m_ready{ };
 		std::vector<hitmarker> m_hitmarkers, m_reports;
-		kill_lightning::clock::time_point m_weapon_hit{ };
-		std::uint32_t m_weapon_owner{ };
 		float m_hit_effect_time{ };
 		std::uint32_t m_effect_pawn{ };
 		void render_hit_effect( xdraw::draw_list& list, float time );

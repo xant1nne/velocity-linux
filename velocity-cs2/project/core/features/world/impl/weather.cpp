@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Бот с сурсами: @imguisource_bot
-// Основной канал (ImGui Source): @ImGui_Source_FIXNEY
-// Дополнительный канал (shit src 🧨): @il2cpp_src
-// ================================================================================
-
 #include <core/features/world/world.hpp>
 #include <core/features/misc/impacts.hpp>
 #include <core/settings.hpp>
@@ -291,7 +284,7 @@ namespace features::world {
 		const auto r = static_cast<std::uint8_t>( std::clamp( opts.color.x, 0.0f, 255.0f ) );
 		const auto g = static_cast<std::uint8_t>( std::clamp( opts.color.y, 0.0f, 255.0f ) );
 		const auto b = static_cast<std::uint8_t>( std::clamp( opts.color.z, 0.0f, 255.0f ) );
-		// NL-style 3-octave wind gusts with turbulence
+		// 3-octave wind gusts with turbulence
 		const float wind_dir = opts.direction * ( std::numbers::pi_v<float> / 180.0f );
 		float wind_x = 0.0f, wind_y = 0.0f;
 		if ( opts.wind )

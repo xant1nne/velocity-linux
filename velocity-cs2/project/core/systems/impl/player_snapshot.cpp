@@ -1,9 +1,3 @@
-
-// ================================================================================
-// Protected source: @imguisource_bot
-// Official channels: t.me/ImGui_Source_FIXNEY & t.me/il2cpp_src
-// ================================================================================
-
 #include <core/systems/player_discovery.hpp>
 #include <algorithm>
 #include <array>

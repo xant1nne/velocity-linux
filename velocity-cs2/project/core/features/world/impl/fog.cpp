@@ -1,12 +1,3 @@
-
-// ================================================================================
-// ==================================================
-//  Bot:     t.me/imguisource_bot
-//  Channel: t.me/ImGui_Source_FIXNEY (ImGui Source)
-//  Channel: t.me/il2cpp_src (shit src 🧨)
-// ==================================================
-// ================================================================================
-
 #include <core/features/world/scene.hpp>
 #include <core/settings.hpp>
 #include <utilities/atomic_snapshot.hpp>

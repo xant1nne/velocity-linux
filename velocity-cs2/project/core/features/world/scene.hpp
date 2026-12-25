@@ -1,8 +1,3 @@
-
-// ================================================================================
-// Find more on @imguisource_bot | @ImGui_Source_FIXNEY | @il2cpp_src
-// ================================================================================
-
 #pragma once
 #include <cmath>
 namespace features::world {

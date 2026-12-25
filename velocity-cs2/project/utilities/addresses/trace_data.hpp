@@ -1,8 +1,3 @@
-
-// ================================================================================
-// Powered by @imguisource_bot | Channels: @ImGui_Source_FIXNEY, @il2cpp_src
-// ================================================================================
-
 #pragma once
 #include <cstdint>
 #include <string_view>

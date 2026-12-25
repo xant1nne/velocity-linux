@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Package distributed via @imguisource_bot
-// Channel ImGui Source: @ImGui_Source_FIXNEY
-// Channel shit src 🧨: @il2cpp_src
-// ================================================================================
-
 #include <core/systems/animated_scene.hpp>
 #include <utilities/model_animation.hpp>
 #include <utilities/preview_weapon.hpp>

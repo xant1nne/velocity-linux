@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Exclusive release:
-// TG Bot: t.me/imguisource_bot
-// TG 1: t.me/ImGui_Source_FIXNEY (ImGui Source)
-// TG 2: t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/systems/player_discovery.hpp>
 #include <core/systems/schemas.hpp>
 #include <core/systems/weapon_data.hpp>

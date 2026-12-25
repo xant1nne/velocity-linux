@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Telegram community:
-// Bot: @imguisource_bot
-// ImGui Source: @ImGui_Source_FIXNEY
-// shit src 🧨: @il2cpp_src
-// ================================================================================
-
 #include <core/features/combat/legit.hpp>
 #include <core/rendering/context.hpp>
 #include <core/features/combat/combat.hpp>

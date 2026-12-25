@@ -1,8 +1,3 @@
-
-// ================================================================================
-// t.me/imguisource_bot | t.me/ImGui_Source_FIXNEY (ImGui Source) | t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <pch/platform.hpp>
 #include <core/features/esp/other/other.overlay.hpp>
 #include <core/settings.hpp>

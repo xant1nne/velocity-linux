@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Source code from @imguisource_bot
-// Primary: t.me/ImGui_Source_FIXNEY (ImGui Source)
-// Secondary: t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/systems/convars.hpp>
 #include <utilities/atomic_snapshot.hpp>
 #include <core/systems/interfaces.hpp>

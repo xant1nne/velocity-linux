@@ -1,12 +1,3 @@
-
-// ================================================================================
-// ##################################################
-// # Bot: t.me/imguisource_bot
-// # Main: t.me/ImGui_Source_FIXNEY (ImGui Source)
-// # Two: t.me/il2cpp_src (shit src 🧨)
-// ##################################################
-// ================================================================================
-
 #include <utilities/logging/logging.hpp>
 #include <utilities/memory/memory.hpp>
 #include <utilities/debug_log.hpp>

@@ -1,8 +1,3 @@
-
-// ================================================================================
-// TG: @imguisource_bot | @ImGui_Source_FIXNEY | @il2cpp_src
-// ================================================================================
-
 #include <pch/platform.hpp>
 #include <core/settings.hpp>
 #include <utilities/utf8_text.hpp>
@@ -491,7 +486,7 @@ namespace rendering {
 		auto& dl = xdraw::get( xdraw::layer::top );
 		auto& glow = xdraw::get_glow( xdraw::layer::top );
 
-		// Fullscreen Fatality-style cinematic blur + dark tint scrim (no boxy card)
+		// Fullscreen intro blur + dark tint scrim.
 		if ( master_a > 0.04f )
 		{
 			dl.rect_filled_blurred( 0.0f, 0.0f, sw, sh, xdraw::corner_radius{ 0.0f } );
@@ -527,7 +522,7 @@ namespace rendering {
 		float cursor_x = std::floor( cx - total_w * 0.5f );
 		const float base_y = std::floor( cy - glyph_h * 0.5f );
 
-		// Helper for per-letter smooth Fatality-style purple/accent gradient + staggered slide-up
+		// Per-letter accent gradient + staggered slide-up animation.
 		auto letter_color = [ & ]( float frac, std::uint8_t a ) -> xdraw::color {
 			const float r = std::clamp( accent.r * ( 0.88f + 0.25f * frac ) + 18.0f * frac, 0.0f, 255.0f );
 			const float g = std::clamp( accent.g * ( 0.85f + 0.10f * ( 1.0f - frac ) ), 0.0f, 255.0f );

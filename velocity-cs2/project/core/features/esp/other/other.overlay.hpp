@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Telegram:
-// - Bot: https://t.me/imguisource_bot
-// - ImGui Source: https://t.me/ImGui_Source_FIXNEY
-// - shit src 🧨: https://t.me/il2cpp_src
-// ================================================================================
-
 #pragma once
 #include <core/systems/entities.hpp>
 #include <external/xdraw/vulkan_renderer.hpp>

@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Do not re-upload without credits:
-// Bot: @imguisource_bot
-// ImGui Source: @ImGui_Source_FIXNEY
-// shit src 🧨: @il2cpp_src
-// ================================================================================
-
 #include <core/rendering/context.hpp>
 #include <core/systems/schemas.hpp>
 #include <core/systems/commands.hpp>

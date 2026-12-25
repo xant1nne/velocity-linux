@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Бот с сурсами: @imguisource_bot
-// Основной канал (ImGui Source): @ImGui_Source_FIXNEY
-// Дополнительный канал (shit src 🧨): @il2cpp_src
-// ================================================================================
-
 #pragma once
 #include <external/xdraw/vulkan_renderer.hpp>
 #include <core/rendering/preview_visuals.hpp>

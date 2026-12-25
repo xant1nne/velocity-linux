@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Telegram:
-// - Bot: https://t.me/imguisource_bot
-// - ImGui Source: https://t.me/ImGui_Source_FIXNEY
-// - shit src 🧨: https://t.me/il2cpp_src
-// ================================================================================
-
 #include <cmath>
 #include <numbers>
 #include <cstring>

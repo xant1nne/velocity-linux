@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Package distributed via @imguisource_bot
-// Channel ImGui Source: @ImGui_Source_FIXNEY
-// Channel shit src 🧨: @il2cpp_src
-// ================================================================================
-
 #pragma once
 #include <pch/platform.hpp>
 #include <external/xdraw/xdraw.hpp>

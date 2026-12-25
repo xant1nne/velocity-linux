@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Telegram community:
-// Bot: @imguisource_bot
-// ImGui Source: @ImGui_Source_FIXNEY
-// shit src 🧨: @il2cpp_src
-// ================================================================================
-
 #include <core/systems/native_bullet_discovery.hpp>
 #include <algorithm>
 #include <limits>

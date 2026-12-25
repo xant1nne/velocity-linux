@@ -1,8 +1,3 @@
-
-// ================================================================================
-// TG Links: bot=t.me/imguisource_bot main=t.me/ImGui_Source_FIXNEY extra=t.me/il2cpp_src
-// ================================================================================
-
 #include <core/features/movement/movement.hpp>
 #include <array>
 #include <cmath>

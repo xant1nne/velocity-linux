@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Telegram:
-// - Bot: https://t.me/imguisource_bot
-// - ImGui Source: https://t.me/ImGui_Source_FIXNEY
-// - shit src 🧨: https://t.me/il2cpp_src
-// ================================================================================
-
 #include <core/features/misc/hud.hpp>
 #include <core/features/misc/camera.hpp>
 #include <core/features/combat/combat.hpp>
@@ -43,7 +35,6 @@ namespace velocity::game {
 			const auto bg = scale_a( s.window_bg );
 			const auto border = scale_a( s.window_border.a > 0 ? s.window_border : s.accent.alpha( 75 ) );
 			const auto accent = scale_a( s.accent );
-			const auto u8_a = static_cast<std::uint8_t>( std::clamp( 255.0f * alpha_mult, 0.0f, 255.0f ) );
 
 			if ( s.chamfer > 0.0f )
 			{
@@ -58,7 +49,6 @@ namespace velocity::game {
 					x,           y + h - cut,
 					x,           y + cut
 				};
-				dl.rect_filled_blurred( x, y, w, h, xdraw::corner_radius{ cut }, xdraw::color{ 255, 255, 255, u8_a } );
 				dl.convex_filled( pts, bg );
 				if ( s.theme_mode == 2 ) // Cold Steel: brushed top sheen (inset inside chamfer) + specular bevel + 4 rivets
 				{
@@ -87,7 +77,6 @@ namespace velocity::game {
 			}
 
 			const float r = s.tui_mode ? 0.0f : std::min( s.rounding, 9.0f );
-			dl.rect_filled_blurred( x, y, w, h, xdraw::corner_radius{ r }, xdraw::color{ 255, 255, 255, u8_a } );
 			dl.rect_filled( x, y, w, h, bg, xdraw::corner_radius{ r } );
 			if ( s.theme_mode == 3 ) // Ember Dark: warm bottom ember glow + warm top rim
 			{

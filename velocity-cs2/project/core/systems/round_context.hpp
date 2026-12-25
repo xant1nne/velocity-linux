@@ -1,12 +1,3 @@
-
-// ================================================================================
-// ==================================================
-//  Bot:     t.me/imguisource_bot
-//  Channel: t.me/ImGui_Source_FIXNEY (ImGui Source)
-//  Channel: t.me/il2cpp_src (shit src 🧨)
-// ==================================================
-// ================================================================================
-
 #pragma once
 #include <core/systems/entities.hpp>
 #include <utilities/memory/memory.hpp>

@@ -1,8 +1,3 @@
-
-// ================================================================================
-// Find more on @imguisource_bot | @ImGui_Source_FIXNEY | @il2cpp_src
-// ================================================================================
-
 #include <core/features/misc/impacts.hpp>
 #include <external/xdraw/post_process.hpp>
 #include <core/features/misc/shot_logs.hpp>

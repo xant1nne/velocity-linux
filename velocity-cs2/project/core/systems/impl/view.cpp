@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Source Distribution:
-//   Bot:     https://t.me/imguisource_bot
-//   Primary: https://t.me/ImGui_Source_FIXNEY (ImGui Source)
-//   Second:  https://t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/systems/view.hpp>
 #include <core/systems/schemas.hpp>
 #include <core/systems/player_discovery.hpp>

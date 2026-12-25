@@ -1,8 +1,3 @@
-
-// ================================================================================
-// [TG] @imguisource_bot -> @ImGui_Source_FIXNEY (ImGui Source) -> @il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/systems/equipment_icons.hpp>
 #include <utilities/game_path.hpp>
 #include <utilities/model_thumbnail.hpp>

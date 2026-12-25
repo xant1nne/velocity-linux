@@ -1,8 +1,3 @@
-
-// ================================================================================
-// Telegram Hub: @imguisource_bot / ImGui Source @ImGui_Source_FIXNEY / shit src 🧨 @il2cpp_src
-// ================================================================================
-
 #include <core/systems/materials.hpp>
 #include <core/features/esp/glow.hpp>
 #include <core/features/misc/dlight.hpp>

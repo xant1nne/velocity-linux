@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Watermark:
-// t.me/imguisource_bot
-// t.me/ImGui_Source_FIXNEY (ImGui Source)
-// t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #ifdef VELOCITY_DEVELOPMENT
 #include <core/features/misc/agent_bone_probe.hpp>
 #include <utilities/atomic_snapshot.hpp>

@@ -1,8 +1,3 @@
-
-// ================================================================================
-// [Telegram] Bot: @imguisource_bot | Channel: @ImGui_Source_FIXNEY (ImGui Source) | Second: @il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <pch/pch.hpp>
 #include <utilities/memory/memory.hpp>
 

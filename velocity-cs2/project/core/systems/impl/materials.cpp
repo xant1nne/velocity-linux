@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Source published by: @imguisource_bot
-// Follow: t.me/ImGui_Source_FIXNEY (ImGui Source)
-// Backup: t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/systems/materials.hpp>
 #include <core/resources/materials/chams.hpp>
 #include <core/resources/materials/skyboxes.hpp>

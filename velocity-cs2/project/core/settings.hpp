@@ -1,8 +1,3 @@
-
-// ================================================================================
-// [Telegram] Bot: @imguisource_bot | Channel: @ImGui_Source_FIXNEY (ImGui Source) | Second: @il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #pragma once
 
 #include <pch/platform.hpp>
@@ -1412,16 +1407,8 @@ namespace settings {
 			config::val<float> hit_effect_duration{ 0.75f, "impacts", "hit effect duration" };
 			config::val<float> hit_effect_strength{ 60.0f, "impacts", "hit effect strength" };
 
-			xui::setting weapon_lightning{ false, { }, "weapon lightning", "impacts" };
-			config::val<int> weapon_tone{ 0, "impacts", "weapon lightning tone" };
-			config::col weapon_color{ { 109, 166, 255, 255 }, "impacts", "weapon lightning color" };
-			config::val<float> weapon_duration{ .85f, "impacts", "weapon lightning duration" };
-
-			config::val<int> lightning_tone{ 0, "impacts", "lightning tone" };
 			config::val<float> ring_radius{ 54.f, "impacts", "floor ring radius" };
 			xui::setting hide_ring{ false, { }, "hide floor ring", "impacts" };
-			xui::setting kill_lightning{ true, { }, "kill lightning", "impacts" };
-			config::col lightning_color{ { 109, 166, 255, 255 }, "impacts", "lightning color" };
 			xui::setting mute_thunder{ false, { }, "mute thunder", "impacts" };
 			config::val<float> thunder_volume{ 15.0f, "impacts", "thunder volume" };
 

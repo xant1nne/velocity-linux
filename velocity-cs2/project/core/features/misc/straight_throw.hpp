@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Наш телеграм бот: t.me/imguisource_bot
-// Наш канал ImGui Source: t.me/ImGui_Source_FIXNEY
-// Второй канал shit src 🧨: t.me/il2cpp_src
-// ================================================================================
-
 #pragma once
 #include <utilities/math/math.hpp>
 #include <algorithm>

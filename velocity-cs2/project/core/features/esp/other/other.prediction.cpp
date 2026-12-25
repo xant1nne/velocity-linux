@@ -1,10 +1,3 @@
-
-// ================================================================================
-// >> TG BOT: @imguisource_bot
-// >> CHANNEL: @ImGui_Source_FIXNEY (ImGui Source)
-// >> BACKUP: @il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/systems/schemas.hpp>
 #include <pch/platform.hpp>
 #include <core/systems/entities.hpp>

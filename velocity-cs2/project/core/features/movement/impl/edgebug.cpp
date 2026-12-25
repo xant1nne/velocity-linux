@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Origin: @imguisource_bot
-// Community:
-//  - ImGui Source: @ImGui_Source_FIXNEY
-//  - shit src 🧨: @il2cpp_src
-// ================================================================================
-
 #include <core/features/movement/movement.hpp>
 #include <algorithm>
 #include <array>

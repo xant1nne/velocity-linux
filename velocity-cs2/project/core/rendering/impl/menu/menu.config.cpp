@@ -1,8 +1,3 @@
-
-// ================================================================================
-// [TG] @imguisource_bot -> @ImGui_Source_FIXNEY (ImGui Source) -> @il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <pch/platform.hpp>
 #include <core/settings.hpp>
 #include <utilities/utf8_text.hpp>

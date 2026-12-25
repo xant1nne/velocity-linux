@@ -1,8 +1,3 @@
-
-// ================================================================================
-// Telegram: @imguisource_bot | Join ImGui Source (t.me/ImGui_Source_FIXNEY) & shit src 🧨 (t.me/il2cpp_src)
-// ================================================================================
-
 #include <pch/platform.hpp>
 #include <core/settings.hpp>
 #include <core/rendering/rendering.hpp>

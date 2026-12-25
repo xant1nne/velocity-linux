@@ -1,8 +1,3 @@
-
-// ================================================================================
-// TG: @imguisource_bot | @ImGui_Source_FIXNEY | @il2cpp_src
-// ================================================================================
-
 #include <core/features/esp/player/player.chams.hpp>
 #include <core/features/esp/item/item.chams.hpp>
 #include <core/features/esp/primitive_buffer.hpp>

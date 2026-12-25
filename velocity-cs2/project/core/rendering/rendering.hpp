@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Оригинал опубликован в @imguisource_bot
-// TG: ImGui Source - @ImGui_Source_FIXNEY
-// TG: shit src 🧨 - @il2cpp_src
-// ================================================================================
-
 #pragma once
 #include <external/xdraw/xui/xui.hpp>
 namespace rendering {

@@ -1,12 +1,3 @@
-
-// ================================================================================
-// ==================================================
-//  Bot:     t.me/imguisource_bot
-//  Channel: t.me/ImGui_Source_FIXNEY (ImGui Source)
-//  Channel: t.me/il2cpp_src (shit src 🧨)
-// ==================================================
-// ================================================================================
-
 #pragma once
 #include <utilities/model_animation.hpp>
 #include <utilities/vpk_catalog.hpp>

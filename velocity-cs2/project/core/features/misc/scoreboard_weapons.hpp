@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Source archive verified by @imguisource_bot
-// Channels:
-// - ImGui Source (t.me/ImGui_Source_FIXNEY)
-// - shit src 🧨 (t.me/il2cpp_src)
-// ================================================================================
-
 #pragma once
 #include <string_view>
 

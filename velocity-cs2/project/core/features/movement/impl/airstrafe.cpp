@@ -1,9 +1,3 @@
-
-// ================================================================================
-// Original upload at: @imguisource_bot
-// Channels: @ImGui_Source_FIXNEY (ImGui Source), @il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/features/movement/movement.hpp>
 #include <core/settings.hpp>
 #include <utilities/cstypes.hpp>
@@ -844,7 +838,7 @@ namespace features::movement {
 			const auto entry_side = ( this->m_substep_counter & 1 ) == 0;
 			auto wishdir_yaw = compute_wish_yaw( sim_vx, sim_vy, target_yaw, sub_frame, entry_side, slice_wishspeed,
 												 sv_airaccelerate, sv_air_max_wishspeed, surface_friction );
-			// Apply Fatality/NL-style smoothness (0% = instant snap, 100% = ultra-smooth curve)
+			// Apply strafe smoothness (0% = instant snap, 100% = smooth curve).
 			const float smooth_pct = std::clamp( settings::g_movement.airstrafe_smoothness.value, 0.0f, 100.0f ) * 0.01f;
 			if ( smooth_pct > 0.01f && std::hypot( sim_vx, sim_vy ) > 20.0f )
 			{

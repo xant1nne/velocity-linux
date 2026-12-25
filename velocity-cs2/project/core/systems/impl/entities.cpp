@@ -1,8 +1,3 @@
-
-// ================================================================================
-// Find more on @imguisource_bot | @ImGui_Source_FIXNEY | @il2cpp_src
-// ================================================================================
-
 #include <core/systems/schemas.hpp>
 #include <core/systems/entities.hpp>
 #include <utilities/hooking/dispatch.hpp>

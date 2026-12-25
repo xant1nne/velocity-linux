@@ -1,12 +1,3 @@
-
-// ================================================================================
-// +------------------------------------------------+
-// | TG Bot: @imguisource_bot                       |
-// | ImGui Source: @ImGui_Source_FIXNEY                        |
-// | shit src 🧨: @il2cpp_src                        |
-// +------------------------------------------------+
-// ================================================================================
-
 #include <core/features/misc/dlight.hpp>
 #include <core/systems/entities.hpp>
 #include <core/systems/player_discovery.hpp>

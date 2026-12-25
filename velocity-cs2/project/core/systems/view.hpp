@@ -1,8 +1,3 @@
-
-// ================================================================================
-// TG: @imguisource_bot | @ImGui_Source_FIXNEY | @il2cpp_src
-// ================================================================================
-
 #pragma once
 #include <core/systems/entities.hpp>
 #include <core/systems/input_angles.hpp>

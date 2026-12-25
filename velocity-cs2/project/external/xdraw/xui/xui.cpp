@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Наш телеграм бот: t.me/imguisource_bot
-// Наш канал ImGui Source: t.me/ImGui_Source_FIXNEY
-// Второй канал shit src 🧨: t.me/il2cpp_src
-// ================================================================================
-
 #include <pch/platform.hpp>
 #include <external/xdraw/xui/xui.hpp>
 

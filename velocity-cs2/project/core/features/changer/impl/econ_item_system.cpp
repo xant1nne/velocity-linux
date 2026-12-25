@@ -1,12 +1,3 @@
-
-// ================================================================================
-// ==================================================
-//  Bot:     t.me/imguisource_bot
-//  Channel: t.me/ImGui_Source_FIXNEY (ImGui Source)
-//  Channel: t.me/il2cpp_src (shit src 🧨)
-// ==================================================
-// ================================================================================
-
 #include <core/features/changer/econ_item_system.hpp>
 #include <utilities/game_path.hpp>
 #include <utilities/vpk_catalog.hpp>

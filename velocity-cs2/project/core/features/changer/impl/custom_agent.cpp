@@ -1,10 +1,3 @@
-
-// ================================================================================
-// Package distributed via @imguisource_bot
-// Channel ImGui Source: @ImGui_Source_FIXNEY
-// Channel shit src 🧨: @il2cpp_src
-// ================================================================================
-
 #include <core/features/changer/custom_agent.hpp>
 #include <core/features/changer/agent_skeleton.hpp>
 #include <utilities/custom_agents.hpp>

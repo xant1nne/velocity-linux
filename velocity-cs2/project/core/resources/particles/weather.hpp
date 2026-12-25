@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Origin: @imguisource_bot
-// Community:
-//  - ImGui Source: @ImGui_Source_FIXNEY
-//  - shit src 🧨: @il2cpp_src
-// ================================================================================
-
 #pragma once
 namespace resources::particles::weather {
 // Spawns at sky-tested control points. Static world contacts emit snow_impact.

@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Origin: @imguisource_bot
-// Community:
-//  - ImGui Source: @ImGui_Source_FIXNEY
-//  - shit src 🧨: @il2cpp_src
-// ================================================================================
-
 #pragma once
 #include <utilities/memory/memory.hpp>
 

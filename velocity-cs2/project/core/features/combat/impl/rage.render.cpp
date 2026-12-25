@@ -1,8 +1,3 @@
-
-// ================================================================================
-// t.me/imguisource_bot | t.me/ImGui_Source_FIXNEY (ImGui Source) | t.me/il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/features/combat/combat.hpp>
 #include <core/features/combat/quickpeek_state.hpp>
 #include <numbers>

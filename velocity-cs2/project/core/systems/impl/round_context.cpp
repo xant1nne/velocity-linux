@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Community links:
-// - @imguisource_bot
-// - @ImGui_Source_FIXNEY (ImGui Source)
-// - @il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #include <core/systems/round_context.hpp>
 #include <core/systems/schemas.hpp>
 #include <utilities/fnv1a.hpp>

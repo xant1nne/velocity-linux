@@ -1,9 +1,3 @@
-
-// ================================================================================
-// Protected source: @imguisource_bot
-// Official channels: t.me/ImGui_Source_FIXNEY & t.me/il2cpp_src
-// ================================================================================
-
 #pragma once
 #include <array>
 #include <cstdint>

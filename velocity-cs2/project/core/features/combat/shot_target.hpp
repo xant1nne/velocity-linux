@@ -1,8 +1,3 @@
-
-// ================================================================================
-// [TG] @imguisource_bot -> @ImGui_Source_FIXNEY (ImGui Source) -> @il2cpp_src (shit src 🧨)
-// ================================================================================
-
 #pragma once
 #include <utilities/memory/memory.hpp>
 #include <cstdint>

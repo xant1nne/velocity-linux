@@ -1,11 +1,3 @@
-
-// ================================================================================
-// Do not re-upload without credits:
-// Bot: @imguisource_bot
-// ImGui Source: @ImGui_Source_FIXNEY
-// shit src 🧨: @il2cpp_src
-// ================================================================================
-
 #include <core/systems/render_discovery.hpp>
 #include <algorithm>
 #include <array>
