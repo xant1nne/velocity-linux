@@ -23,12 +23,199 @@
 namespace features::misc {
 	namespace {
 		std::shared_ptr<xdraw::texture> hit_icon, miss_icon;
+
+		struct active_death_fx {
+			math::vector3 pos;
+			float start_time;
+			int style;
+			xdraw::color col;
+			std::uint32_t seed;
+		};
+		std::vector<active_death_fx> death_fx_list;
+
+		void render_death_effects( xdraw::draw_list& draw_list, float time )
+		{
+			if ( death_fx_list.empty( ) ) return;
+			const auto [ sw, sh ] = xdraw::viewport_size( );
+			auto& glow = xdraw::get_glow( );
+			auto w2s = [&]( const math::vector3& p ) -> std::optional<math::vector2> {
+				const auto s = velocity::game::visual_camera.project( p );
+				if ( !std::isfinite( s.x ) || !std::isfinite( s.y ) || ( s.x == 0.0f && s.y == 0.0f ) ||
+					 s.x < -float( sw ) || s.x > float( sw ) * 2.0f || s.y < -float( sh ) || s.y > float( sh ) * 2.0f )
+					return std::nullopt;
+				return s;
+			};
+
+			std::erase_if( death_fx_list, [&]( const active_death_fx& fx ) {
+				return time < fx.start_time || ( time - fx.start_time ) >= 1.45f;
+			} );
+
+			for ( const auto& fx : death_fx_list )
+			{
+				const float age = std::clamp( time - fx.start_time, 0.0f, 1.45f );
+				const float t = age / 1.45f;
+				const float inv = 1.0f - t;
+				const float fade = inv * inv;
+				const auto a_main = static_cast<std::uint8_t>( std::clamp( fx.col.a * fade, 0.0f, 255.0f ) );
+				if ( a_main < 2 ) continue;
+				const auto col_main = fx.col.alpha( a_main );
+				const auto col_white = xdraw::color{ 255, 255, 255, static_cast<std::uint8_t>( a_main * 0.9f ) };
+				const auto col_glow = fx.col.alpha( static_cast<std::uint8_t>( a_main * 0.7f ) );
+
+				std::uint32_t rng = fx.seed ^ 0x9e3779b9u;
+				auto next_f = [&]() {
+					rng = rng * 1664525u + 1013904223u;
+					return static_cast<float>( ( rng >> 8 ) & 0xffffu ) / 65535.0f;
+				};
+
+				if ( fx.style == 1 )
+				{
+					// Lightning Strike: sky-to-victim jagged 3D electric bolt + impact shockwave
+					const float bolt_fade = std::clamp( 1.0f - age / 0.65f, 0.0f, 1.0f );
+					if ( bolt_fade > 0.02f )
+					{
+						constexpr int segs = 12;
+						math::vector3 prev = { fx.pos.x + ( next_f( ) - 0.5f ) * 60.0f,
+											   fx.pos.y + ( next_f( ) - 0.5f ) * 60.0f, fx.pos.z + 360.0f };
+						const auto ba = static_cast<std::uint8_t>( 255.0f * bolt_fade );
+						for ( int s = 1; s <= segs; ++s )
+						{
+							const float frac = static_cast<float>( s ) / static_cast<float>( segs );
+							const float jitter = ( 1.0f - frac ) * 22.0f;
+							math::vector3 cur = ( s == segs )
+													? fx.pos
+													: math::vector3{
+														  fx.pos.x + ( next_f( ) - 0.5f ) * jitter * 2.0f,
+														  fx.pos.y + ( next_f( ) - 0.5f ) * jitter * 2.0f,
+														  fx.pos.z + 360.0f * ( 1.0f - frac ) };
+							const auto p0 = w2s( prev );
+							const auto p1 = w2s( cur );
+							if ( p0 && p1 )
+							{
+								glow.line( p0->x, p0->y, p1->x, p1->y, fx.col.alpha( ba ), 6.5f );
+								draw_list.line( p0->x, p0->y, p1->x, p1->y, xdraw::color{ 245, 250, 255, ba }, 2.2f );
+							}
+							prev = cur;
+						}
+					}
+					// Ground electric ring
+					const float rad = 10.0f + 78.0f * std::sqrt( t );
+					constexpr int ring_n = 28;
+					for ( int i = 0; i < ring_n; ++i )
+					{
+						const float a0 = ( 6.2831853f * i ) / ring_n;
+						const float a1 = ( 6.2831853f * ( i + 1 ) ) / ring_n;
+						const auto p0 = w2s( { fx.pos.x + std::cos( a0 ) * rad, fx.pos.y + std::sin( a0 ) * rad, fx.pos.z + 2.0f } );
+						const auto p1 = w2s( { fx.pos.x + std::cos( a1 ) * rad, fx.pos.y + std::sin( a1 ) * rad, fx.pos.z + 2.0f } );
+						if ( p0 && p1 )
+						{
+							glow.line( p0->x, p0->y, p1->x, p1->y, col_glow, 3.5f );
+							draw_list.line( p0->x, p0->y, p1->x, p1->y, col_main, 1.5f );
+						}
+					}
+				}
+				else if ( fx.style == 2 )
+				{
+					// Shockwave Nova: dual expanding 3D rings + rising vertical halo + radial burst rays
+					const float rad1 = 8.0f + 95.0f * std::pow( t, 0.65f );
+					const float rad2 = 4.0f + 62.0f * std::pow( t, 0.85f );
+					const float z_rise = fx.pos.z + 4.0f + t * 48.0f;
+					constexpr int ring_n = 32;
+					for ( int i = 0; i < ring_n; ++i )
+					{
+						const float a0 = ( 6.2831853f * i ) / ring_n;
+						const float a1 = ( 6.2831853f * ( i + 1 ) ) / ring_n;
+						const auto p0 = w2s( { fx.pos.x + std::cos( a0 ) * rad1, fx.pos.y + std::sin( a0 ) * rad1, fx.pos.z + 2.0f } );
+						const auto p1 = w2s( { fx.pos.x + std::cos( a1 ) * rad1, fx.pos.y + std::sin( a1 ) * rad1, fx.pos.z + 2.0f } );
+						if ( p0 && p1 )
+						{
+							glow.line( p0->x, p0->y, p1->x, p1->y, col_glow, 4.0f );
+							draw_list.line( p0->x, p0->y, p1->x, p1->y, col_white, 1.6f );
+						}
+						const auto q0 = w2s( { fx.pos.x + std::cos( a0 ) * rad2, fx.pos.y + std::sin( a0 ) * rad2, z_rise } );
+						const auto q1 = w2s( { fx.pos.x + std::cos( a1 ) * rad2, fx.pos.y + std::sin( a1 ) * rad2, z_rise } );
+						if ( q0 && q1 )
+						{
+							draw_list.line( q0->x, q0->y, q1->x, q1->y, col_main, 1.2f );
+						}
+					}
+				}
+				else if ( fx.style == 3 )
+				{
+					// Soul Ascension: 3 glowing spiral ribbons + rising light orbs ascending skyward
+					for ( int strand = 0; strand < 3; ++strand )
+					{
+						const float base_ang = strand * 2.0943951f;
+						math::vector3 prev{ };
+						bool has_prev = false;
+						for ( int k = 0; k < 14; ++k )
+						{
+							const float u = static_cast<float>( k ) / 13.0f;
+							const float z = fx.pos.z + ( t * 110.0f ) + u * 55.0f;
+							const float r = ( 18.0f - u * 10.0f ) * ( 0.6f + 0.4f * inv );
+							const float ang = base_ang + t * 7.5f + u * 4.2f;
+							const math::vector3 pt{ fx.pos.x + std::cos( ang ) * r, fx.pos.y + std::sin( ang ) * r, z };
+							if ( has_prev )
+							{
+								const auto p0 = w2s( prev );
+								const auto p1 = w2s( pt );
+								if ( p0 && p1 )
+								{
+									const auto sa = static_cast<std::uint8_t>( a_main * ( 1.0f - u * 0.7f ) );
+									glow.line( p0->x, p0->y, p1->x, p1->y, fx.col.alpha( sa ), 3.5f );
+									draw_list.line( p0->x, p0->y, p1->x, p1->y, xdraw::color{ 255, 255, 255, sa }, 1.3f );
+								}
+							}
+							prev = pt;
+							has_prev = true;
+						}
+					}
+					if ( const auto orb = w2s( { fx.pos.x, fx.pos.y, fx.pos.z + 24.0f + t * 135.0f } ) )
+					{
+						glow.circle_filled( orb->x, orb->y, 12.0f * inv + 3.0f, col_glow );
+						draw_list.circle_filled( orb->x, orb->y, 4.5f * inv + 1.5f, col_white );
+					}
+				}
+				else if ( fx.style == 4 )
+				{
+					// Shatter Explosion: 20 glowing 3D shards bursting outward with gravity
+					for ( int i = 0; i < 20; ++i )
+					{
+						const float yaw = next_f( ) * 6.2831853f;
+						const float pitch = ( next_f( ) - 0.15f ) * 1.4f;
+						const float spd = 45.0f + next_f( ) * 115.0f;
+						const math::vector3 vel{
+							std::cos( yaw ) * std::cos( pitch ) * spd,
+							std::sin( yaw ) * std::cos( pitch ) * spd,
+							std::sin( pitch ) * spd + 55.0f
+						};
+						const math::vector3 p_now{
+							fx.pos.x + vel.x * age,
+							fx.pos.y + vel.y * age,
+							fx.pos.z + 32.0f + vel.z * age - 190.0f * age * age
+						};
+						const math::vector3 p_tail{
+							p_now.x - vel.x * 0.055f,
+							p_now.y - vel.y * 0.055f,
+							p_now.z - ( vel.z - 380.0f * age ) * 0.055f
+						};
+						const auto s0 = w2s( p_now );
+						const auto s1 = w2s( p_tail );
+						if ( s0 && s1 )
+						{
+							glow.line( s0->x, s0->y, s1->x, s1->y, col_glow, 4.0f );
+							draw_list.line( s0->x, s0->y, s1->x, s1->y, col_white, 1.8f );
+						}
+					}
+				}
+			}
+		}
 	} // namespace
-	void impacts::reset_render_resources( ) { hit_icon.reset( ); miss_icon.reset( ); }
+	void impacts::reset_render_resources( ) { hit_icon.reset( ); miss_icon.reset( ); death_fx_list.clear( ); }
 	bool impacts::active( bool world_only ) const
 	{
 		return !m_bullet_impacts.empty( ) || !m_buffered_impacts.empty( ) || !m_bullet_tracers.empty( ) ||
-			   !m_bullet_sparks.empty( ) ||
+			   !m_bullet_sparks.empty( ) || !death_fx_list.empty( ) ||
 			   std::any_of( m_pending_bullets.begin( ), m_pending_bullets.end( ),
 							[]( const auto& entry ) { return entry.state.load( std::memory_order_acquire ) == 2; } ) ||
 			   ( !world_only && !m_logs.empty( ) ) || m_hit_effect_time > 0.f || !m_hitmarkers.empty( ) ||
@@ -69,14 +256,25 @@ namespace features::misc {
 				if ( pending.death_effect && cfg.death_effect.value && !local->in_cinematic )
 				{
 					const auto& color = cfg.death_effect_color.value;
-					( void )systems::particles::submit( { systems::particles::effect::death,
-														  { },
-														  { },
-														  { float( color.r ), float( color.g ), float( color.b ) },
-														  1.f,
-														  pending.time,
-														  pending.local_pawn,
-														  pending.victim_pawn } );
+					const int dstyle = std::clamp( cfg.death_effect_style.value, 0, 4 );
+					if ( dstyle == 0 )
+					{
+						( void )systems::particles::submit( { systems::particles::effect::death,
+															  { },
+															  { },
+															  { float( color.r ), float( color.g ), float( color.b ) },
+															  1.f,
+															  pending.time,
+															  pending.local_pawn,
+															  pending.victim_pawn } );
+					}
+					else
+					{
+						if ( death_fx_list.size( ) >= 16 ) death_fx_list.erase( death_fx_list.begin( ) );
+						death_fx_list.push_back( { pending.position, time, dstyle, color,
+												   static_cast<std::uint32_t>( pending.victim_pawn * 2654435761u ) ^
+													   static_cast<std::uint32_t>( time * 1000.0f ) } );
+					}
 				}
 				if ( pending.death_sound && cfg.death_sound.value )
 				{
@@ -117,6 +315,7 @@ namespace features::misc {
 			m_hit_effect_time = 0.f;
 		}
 		render_hit_effect( draw_list, time );
+		render_death_effects( draw_list, time );
 		std::erase_if( m_reports, [ & ]( const auto& report ) {
 			return !cfg.hit_marker.value || report.local_pawn != local->pawn_handle || report.time > time ||
 				   time - report.time >= .5f;

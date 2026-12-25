@@ -1373,7 +1373,8 @@ namespace settings {
 			config::val<float> hit_effect_duration{ 0.75f, "impacts", "hit effect duration" };
 			config::val<float> hit_effect_strength{ 60.0f, "impacts", "hit effect strength" };
 
-			xui::setting death_effect{ true, { }, "death effect", "impacts" };
+			xui::setting death_effect{ true, { }, "kill effect", "impacts" };
+			config::val<int> death_effect_style{ 1, "impacts", "death effect style" };
 			config::col death_effect_color{ { 173, 192, 255, 255 }, "impacts", "death effect color" };
 
 			xui::setting bullet_impact_effect{ true, { }, "bullet impacts", "impacts" };
@@ -1458,12 +1459,18 @@ namespace settings {
 			} m_crosshair{ };
 
 			struct scope {
-				xui::setting enabled{ true, { }, "scope overlay", "scope overlay" };
+				xui::setting enabled{ true, { }, "custom scope", "scope overlay" };
+				config::val<int> style{ 0, "scope overlay", "style" };
+				xui::setting classic_black{ true, { }, "classic black", "scope overlay" };
+				xui::setting spread_gap{ false, { }, "spread gap", "scope overlay" };
+				xui::setting outline{ false, { }, "outline", "scope overlay" };
+				xui::setting center_dot{ false, { }, "center dot", "scope overlay" };
 				config::val<float> line_length{ 125.0f, "scope overlay", "line length" };
 				config::val<float> gap{ 8.0f, "scope overlay", "gap" };
-				config::val<float> thickness{ 0.5f, "scope overlay", "thickness" };
+				config::val<float> thickness{ 1.0f, "scope overlay", "thickness" };
 				config::val<float> anim_speed{ 10.0f, "scope overlay", "anim speed" };
 				config::col color{ { 173, 192, 255, 255 }, "scope overlay", "color" };
+				config::col secondary_color{ { 255, 110, 180, 255 }, "scope overlay", "secondary color" };
 				xui::setting fade_in{ true, { }, "fade in", "scope overlay" };
 
 				xui::setting glow{ true, { }, "glow", "scope overlay" };

@@ -491,6 +491,11 @@ namespace velocity::game {
 			}
 			auto& base = *proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
 			auto outgoing = frame;
+			if ( edge == 0xffffffffu )
+			{
+				outgoing.forward = base.m_forwardmove;
+				outgoing.left = base.m_leftmove;
+			}
 			outgoing.protobuf_buttons = command.buttons.value;
 			outgoing.protobuf_changed = command.buttons.changed;
 			outgoing.protobuf_scroll = command.buttons.scroll;
@@ -2119,7 +2124,7 @@ namespace velocity::game {
 						const auto native_buttons =
 				memory::safe_read<std::uint64_t>( input + command_binding.held_buttons ).value_or( 0 );
 			const auto physical_buttons = systems::input::capture_movement_buttons(
-				*frame, native_buttons, bunnyhop || jumpbug || edgebug, ( strafe & 3 ) != 0 );
+				*frame, native_buttons, bunnyhop || jumpbug || edgebug || settings::g_movement.pixel_surf.value, ( strafe & 3 ) != 0 );
 			const auto fall_buttons = ( physical_buttons & ~std::uint64_t{ 6 } ) | ( native_buttons & 6 );
 
 			if ( speed > 0 )

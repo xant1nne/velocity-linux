@@ -138,7 +138,7 @@ namespace rendering {
 			{ { "enemies", "allies", "local" }, 3 },
 			{ { "esp", "ambience" }, 2 },
 			{ { "guns", "knives", "gloves", "agents" }, 4 },
-			{ { "main", "removals", "camera", "hud" }, 4 },
+			{ { "main", "combat & fx", "view & removals", "hud" }, 4 },
 			{ { "general" }, 1 }
 		};
 	};

@@ -1007,33 +1007,161 @@ namespace velocity::game {
 		this->m_spread_smooth = std::lerp( this->m_spread_smooth, this->m_cached_spread_pixels,
 										   std::min( xdraw::delta_time( ) * 50.0f, 1.0f ) );
 
-		const auto gap = std::max( cfg.gap.value, this->m_spread_smooth ) + ( 40.0f * ( 1.0f - this->m_scope_anim ) );
-		const auto length = cfg.line_length * this->m_scope_anim;
-		const auto alpha = static_cast<std::uint8_t>( cfg.color.value.a * this->m_scope_anim );
+		const auto [ vp_w, vp_h ] = xdraw::viewport_size( );
+		const int style = std::clamp( cfg.style.value, 0, 4 );
+		const bool use_spread = cfg.spread_gap.value && ( style != 0 );
+		const float base_gap = use_spread ? std::max( cfg.gap.value, this->m_spread_smooth ) : cfg.gap.value;
+		const float gap = ( style == 0 ) ? cfg.gap.value : ( base_gap + ( 40.0f * ( 1.0f - this->m_scope_anim ) ) );
+		const float length = cfg.line_length * this->m_scope_anim;
+		const float thick = std::max( 0.5f, cfg.thickness.value );
 
+		// Style 0: Crosshair Lines — classic razor-sharp edge-to-edge CS scope lines, NO black borders, NO spread blur
+		if ( style == 0 )
+		{
+			const float a_f = this->m_scope_anim;
+			const auto col = cfg.classic_black.value
+								 ? xdraw::color{ 0, 0, 0, static_cast<std::uint8_t>( 255.0f * a_f ) }
+								 : xdraw::color{ cfg.color.value.r, cfg.color.value.g, cfg.color.value.b,
+												 static_cast<std::uint8_t>( cfg.color.value.a * a_f ) };
+			const float px = std::floor( cx ) + 0.5f;
+			const float py = std::floor( cy ) + 0.5f;
+			const float half_t = std::max( 0.5f, thick * 0.5f );
+
+			if ( cfg.outline.value && !cfg.classic_black.value )
+			{
+				const auto oc = xdraw::color{ 0, 0, 0, static_cast<std::uint8_t>( 195.0f * a_f ) };
+				if ( gap <= 0.5f )
+				{
+					draw_list.rect_filled( 0.0f, py - half_t - 1.0f, vp_w, thick + 2.0f, oc );
+					draw_list.rect_filled( px - half_t - 1.0f, 0.0f, thick + 2.0f, vp_h, oc );
+				}
+				else
+				{
+					draw_list.rect_filled( 0.0f, py - half_t - 1.0f, std::max( 0.0f, px - gap ), thick + 2.0f, oc );
+					draw_list.rect_filled( px + gap, py - half_t - 1.0f, std::max( 0.0f, vp_w - ( px + gap ) ), thick + 2.0f, oc );
+					draw_list.rect_filled( px - half_t - 1.0f, 0.0f, thick + 2.0f, std::max( 0.0f, py - gap ), oc );
+					draw_list.rect_filled( px - half_t - 1.0f, py + gap, thick + 2.0f, std::max( 0.0f, vp_h - ( py + gap ) ), oc );
+				}
+			}
+
+			if ( gap <= 0.5f )
+			{
+				draw_list.rect_filled( 0.0f, py - half_t, vp_w, thick, col );
+				draw_list.rect_filled( px - half_t, 0.0f, thick, vp_h, col );
+			}
+			else
+			{
+				draw_list.rect_filled( 0.0f, py - half_t, std::max( 0.0f, px - gap ), thick, col );
+				draw_list.rect_filled( px + gap, py - half_t, std::max( 0.0f, vp_w - ( px + gap ) ), thick, col );
+				draw_list.rect_filled( px - half_t, 0.0f, thick, std::max( 0.0f, py - gap ), col );
+				draw_list.rect_filled( px - half_t, py + gap, thick, std::max( 0.0f, vp_h - ( py + gap ) ), col );
+			}
+
+			if ( cfg.center_dot.value )
+			{
+				const float dr = std::max( 1.2f, thick * 0.9f );
+				draw_list.circle_filled( px, py, dr, col );
+			}
+			return;
+		}
+
+		const auto alpha = static_cast<std::uint8_t>( cfg.color.value.a * this->m_scope_anim );
+		const auto alpha2 = static_cast<std::uint8_t>( cfg.secondary_color.value.a * this->m_scope_anim );
 		const auto col_clear = xdraw::color{ cfg.color.value.r, cfg.color.value.g, cfg.color.value.b, 0 };
 		const auto col_solid = xdraw::color{ cfg.color.value.r, cfg.color.value.g, cfg.color.value.b, alpha };
+		const auto col_sec = xdraw::color{ cfg.secondary_color.value.r, cfg.secondary_color.value.g,
+										   cfg.secondary_color.value.b, alpha2 };
+
+		// Style 3: Tactical Ticks — full-screen thin lines + mil-dot rangefinder ticks
+		if ( style == 3 )
+		{
+			const float px = std::floor( cx ) + 0.5f;
+			const float py = std::floor( cy ) + 0.5f;
+			const auto dim_col = col_solid.alpha( static_cast<std::uint8_t>( alpha * 0.65f ) );
+			draw_list.line( 0.0f, py, px - gap, py, dim_col, thick );
+			draw_list.line( px + gap, py, vp_w, py, dim_col, thick );
+			draw_list.line( px, 0.0f, px, py - gap, dim_col, thick );
+			draw_list.line( px, py + gap, px, vp_h, dim_col, thick );
+			for ( int k = 1; k <= 6; ++k )
+			{
+				const float off = gap + static_cast<float>( k ) * 22.0f;
+				const float tlen = ( k % 2 == 0 ) ? 6.5f : 3.5f;
+				draw_list.line( px - off, py - tlen, px - off, py + tlen, col_solid, 1.0f );
+				draw_list.line( px + off, py - tlen, px + off, py + tlen, col_solid, 1.0f );
+				draw_list.line( px - tlen, py - off, px + tlen, py - off, col_solid, 1.0f );
+				draw_list.line( px - tlen, py + off, px + tlen, py + off, col_solid, 1.0f );
+			}
+			if ( cfg.glow && alpha > 0 )
+			{
+				auto& glow = xdraw::get_glow( );
+				const auto gcol = col_solid.alpha( static_cast<std::uint8_t>( alpha * cfg.glow_strength * 0.7f ) );
+				glow.line( px - gap - 90.0f, py, px - gap, py, gcol, thick + 1.0f );
+				glow.line( px + gap, py, px + gap + 90.0f, py, gcol, thick + 1.0f );
+				glow.line( px, py - gap - 90.0f, px, py - gap, gcol, thick + 1.0f );
+				glow.line( px, py + gap, px, py + gap + 90.0f, gcol, thick + 1.0f );
+			}
+			if ( cfg.center_dot.value )
+				draw_list.circle_filled( px, py, std::max( 1.4f, thick ), col_solid );
+			return;
+		}
+
+		// Style 4: Neon Brackets — sci-fi framing brackets + inner crisp ticks
+		if ( style == 4 )
+		{
+			const float rad = std::max( 28.0f, gap + length * 0.35f );
+			const float arm = std::max( 14.0f, length * 0.22f );
+			auto draw_corner = [&]( float sx, float sy, xdraw::color c, float th, xdraw::draw_list& target ) {
+				const float bx = cx + sx * rad;
+				const float by = cy + sy * rad;
+				const float pts[ 6 ]{ bx - sx * arm, by, bx, by, bx, by - sy * arm };
+				target.polyline( pts, c, false, th );
+			};
+			if ( cfg.glow && alpha > 0 )
+			{
+				auto& glow = xdraw::get_glow( );
+				const auto gcol = col_solid.alpha( static_cast<std::uint8_t>( alpha * cfg.glow_strength ) );
+				draw_corner( -1.0f, -1.0f, gcol, thick + 1.4f, glow );
+				draw_corner( 1.0f, -1.0f, gcol, thick + 1.4f, glow );
+				draw_corner( -1.0f, 1.0f, gcol, thick + 1.4f, glow );
+				draw_corner( 1.0f, 1.0f, gcol, thick + 1.4f, glow );
+			}
+			draw_corner( -1.0f, -1.0f, col_solid, thick, draw_list );
+			draw_corner( 1.0f, -1.0f, col_solid, thick, draw_list );
+			draw_corner( -1.0f, 1.0f, col_solid, thick, draw_list );
+			draw_corner( 1.0f, 1.0f, col_solid, thick, draw_list );
+
+			const float inner_len = std::max( 8.0f, length * 0.16f );
+			draw_list.line( cx - gap - inner_len, cy, cx - gap, cy, col_sec, thick );
+			draw_list.line( cx + gap, cy, cx + gap + inner_len, cy, col_sec, thick );
+			draw_list.line( cx, cy - gap - inner_len, cx, cy - gap, col_sec, thick );
+			draw_list.line( cx, cy + gap, cx, cy + gap + inner_len, col_sec, thick );
+			if ( cfg.center_dot.value )
+				draw_list.circle_filled( cx, cy, std::max( 1.5f, thick ), col_solid );
+			return;
+		}
+
+		// Styles 1 (Gradient Lines) & 2 (Dual Color)
 		const auto& col_start = cfg.fade_in ? col_clear : col_solid;
+		const auto& col_end = ( style == 2 ) ? col_sec : col_solid;
 
 		if ( cfg.glow && alpha > 0 )
 		{
 			auto& glow = xdraw::get_glow( );
 			const auto glow_a = static_cast<std::uint8_t>( static_cast<float>( alpha ) * cfg.glow_strength );
 			const auto glow_col = xdraw::color{ cfg.color.value.r, cfg.color.value.g, cfg.color.value.b, glow_a };
+			const auto glow_end = ( style == 2 )
+									  ? xdraw::color{ cfg.secondary_color.value.r, cfg.secondary_color.value.g,
+													  cfg.secondary_color.value.b, glow_a }
+									  : glow_col;
 
 			const auto glow_draw_line = [ & ]( float x1, float y1, float x2, float y2 ) {
 				const auto mx = ( x1 + x2 ) * 0.5f;
 				const auto my = ( y1 + y2 ) * 0.5f;
-
-				const auto glow_thickness = cfg.thickness + 0.5f;
-
 				const auto gc_clear = xdraw::color{ cfg.color.value.r, cfg.color.value.g, cfg.color.value.b, 0 };
 				const auto& gc_start = cfg.fade_in ? gc_clear : glow_col;
-
 				const float pts[]{ x1, y1, mx, my, x2, y2 };
-				const xdraw::color cols[]{ gc_start, glow_col, glow_col };
-
-				glow.polyline_gradient( pts, cols, false, glow_thickness );
+				const xdraw::color cols[]{ gc_start, glow_col, glow_end };
+				glow.polyline_gradient( pts, cols, false, thick + 0.8f );
 			};
 
 			glow_draw_line( cx, cy - gap, cx, cy - gap - length );
@@ -1045,17 +1173,24 @@ namespace velocity::game {
 		const auto draw_line = [ & ]( float x1, float y1, float x2, float y2 ) {
 			const auto mx = ( x1 + x2 ) * 0.5f;
 			const auto my = ( y1 + y2 ) * 0.5f;
-
+			if ( cfg.outline.value )
+			{
+				draw_list.line( x1, y1, x2, y2, xdraw::color{ 0, 0, 0, static_cast<std::uint8_t>( alpha * 0.75f ) },
+								thick + 2.0f );
+			}
 			const float pts[]{ x1, y1, mx, my, x2, y2 };
-			const xdraw::color cols[]{ col_start, col_solid, col_solid };
-
-			draw_list.polyline_gradient( pts, cols, false, cfg.thickness );
+			const xdraw::color cols[]{ col_start, col_solid, col_end };
+			draw_list.polyline_gradient( pts, cols, false, thick );
 		};
 
 		draw_line( cx, cy - gap, cx, cy - gap - length );
 		draw_line( cx, cy + gap, cx, cy + gap + length );
 		draw_line( cx - gap, cy, cx - gap - length, cy );
 		draw_line( cx + gap, cy, cx + gap + length, cy );
+		if ( cfg.center_dot.value )
+		{
+			draw_list.circle_filled( cx, cy, std::max( 1.5f, thick ), col_solid );
+		}
 	}
 
 	void hud::do_velocity( xdraw::draw_list& draw_list, float cx, float screen_h, const math::vector3& velocity )

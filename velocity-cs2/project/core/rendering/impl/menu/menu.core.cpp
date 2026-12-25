@@ -86,18 +86,20 @@ namespace rendering {
 			{
 				return { 2, 0 };
 			}
-			if ( category_lower.find( "removals" ) != std::string::npos )
+			if ( category_lower.find( "impacts" ) != std::string::npos ||
+				 category_lower.find( "bullet" ) != std::string::npos ||
+				 category_lower.find( "hit marker" ) != std::string::npos ||
+				 category_lower.find( "trajectory" ) != std::string::npos ||
+				 category_lower.find( "dlight" ) != std::string::npos ||
+				 category_lower == "pen crosshair" )
 			{
 				return { 5, 1 };
 			}
-			if ( category_lower.find( "camera" ) != std::string::npos ||
+			if ( category_lower.find( "removals" ) != std::string::npos ||
+				 category_lower.find( "camera" ) != std::string::npos ||
 				 category_lower.find( "viewmodel" ) != std::string::npos )
 			{
 				return { 5, 2 };
-			}
-			if ( category_lower == "pen crosshair" )
-			{
-				return { 5, 0 };
 			}
 			if ( category_lower.find( "crosshair" ) != std::string::npos ||
 				 category_lower.find( "scope overlay" ) != std::string::npos ||

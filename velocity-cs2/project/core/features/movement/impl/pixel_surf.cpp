@@ -64,26 +64,23 @@ namespace features::movement {
 		// Use crouched hull (54u) for pixel/seam prediction so standing players duck right into the pixel
 		const math::vector3 duck_maxs{ path.maxs.x, path.maxs.y, std::min( path.maxs.z, 54.0f ) };
 
-		// 1. Horizontal wall probe (4 cardinals + velocity direction) to detect nearby wall for pixel surf
+		// 1. 8-direction horizontal wall probe (up to 16u) so we catch nearby walls before slipping past
 		bool near_wall = false;
 		math::vector3 wall_normal{ };
 		{
-			const float hspeed = std::hypot( path.velocity.x, path.velocity.y );
-			std::array<math::vector3, 5> dirs{ {
-				{ 1.0f, 0.0f, 0.0f },
-				{ -1.0f, 0.0f, 0.0f },
-				{ 0.0f, 1.0f, 0.0f },
-				{ 0.0f, -1.0f, 0.0f },
-				hspeed > 5.0f ? math::vector3{ path.velocity.x / hspeed, path.velocity.y / hspeed, 0.0f }
-							  : math::vector3{ 0.0f, 0.0f, 0.0f }
+			constexpr float d45 = 0.70710678f;
+			constexpr std::array<math::vector3, 8> dirs{ {
+				{ 1.0f, 0.0f, 0.0f }, { -1.0f, 0.0f, 0.0f },
+				{ 0.0f, 1.0f, 0.0f }, { 0.0f, -1.0f, 0.0f },
+				{ d45, d45, 0.0f },   { -d45, d45, 0.0f },
+				{ d45, -d45, 0.0f },  { -d45, -d45, 0.0f }
 			} };
 			float best_frac = 1.0f;
 			for ( const auto& d : dirs )
 			{
-				if ( d.x == 0.0f && d.y == 0.0f ) continue;
 				const math::vector3 probe_end{
-					path.origin.x + d.x * 8.0f,
-					path.origin.y + d.y * 8.0f,
+					path.origin.x + d.x * 16.0f,
+					path.origin.y + d.y * 16.0f,
 					path.origin.z
 				};
 				if ( const auto wtr = query( path.origin, probe_end, path.mins, duck_maxs, context );
@@ -150,8 +147,8 @@ namespace features::movement {
 			}
 		}
 
-		// 3. Also engage duck when actively descending right against a vertical wall (allows catching tight 1u seams)
-		const bool wall_descending = near_wall && path.velocity.z < -20.0f && path.velocity.z > -650.0f;
+		// 3. Engage duck whenever descending near a wall so crouched hull catches 1u wall seams
+		const bool wall_descending = ( near_wall || wall_ttl > 0 ) && path.velocity.z <= 25.0f && path.velocity.z > -750.0f;
 		const bool locked_on_pixel = vz_arrested && ( near_wall || wall_ttl > 0 || we_held_duck );
 
 		if ( !locked_on_pixel && !approaching_pixel && !wall_descending )
@@ -187,39 +184,36 @@ namespace features::movement {
 		buttons->set_buttonstate3( command.buttons.scroll );
 		base.m_has_bits.bits[ 0 ] |= 2;
 
-		// While locked on the pixel, stabilize movement gently into the wall so we stay glued
-		if ( locked_on_pixel )
+		// Press gently into the wall both while catching the seam and while locked on the pixel
+		const bool user_moving = ( physical_buttons & ( 8ull | 16ull | 512ull | 1024ull ) ) != 0;
+		if ( !user_moving && ( locked_on_pixel || near_wall ) )
 		{
-			const bool user_moving = ( physical_buttons & ( 8ull | 16ull | 512ull | 1024ull ) ) != 0;
-			if ( !user_moving )
+			if ( wall_ttl > 0 && base.m_viewangles )
 			{
-				if ( wall_ttl > 0 && base.m_viewangles )
+				const auto* ang = base.m_viewangles;
+				if ( ang && std::isfinite( ang->m_y ) )
 				{
-					const auto* ang = base.m_viewangles;
-					if ( ang && std::isfinite( ang->m_y ) )
-					{
-						const float yaw = ang->m_y * ( std::numbers::pi_v<float> / 180.0f );
-						const float cy = std::cos( yaw );
-						const float sy = std::sin( yaw );
-						// Push gently into wall (-wall_normal)
-						const float wx = -cached_wall_normal.x;
-						const float wy = -cached_wall_normal.y;
-						const float fwd = wx * cy + wy * sy;
-						const float left = -wx * sy + wy * cy;
-						base.m_forwardmove = std::clamp( fwd * 0.35f, -1.0f, 1.0f );
-						base.m_leftmove = std::clamp( left * 0.35f, -1.0f, 1.0f );
-					}
-					else
-					{
-						base.m_forwardmove = 0.0f;
-						base.m_leftmove = 0.0f;
-					}
+					const float yaw = ang->m_y * ( std::numbers::pi_v<float> / 180.0f );
+					const float cy = std::cos( yaw );
+					const float sy = std::sin( yaw );
+					const float wx = -cached_wall_normal.x;
+					const float wy = -cached_wall_normal.y;
+					const float fwd = wx * cy + wy * sy;
+					const float left = -wx * sy + wy * cy;
+					const float strength = locked_on_pixel ? 0.30f : 0.45f;
+					base.m_forwardmove = std::clamp( fwd * strength, -1.0f, 1.0f );
+					base.m_leftmove = std::clamp( left * strength, -1.0f, 1.0f );
 				}
-				else
+				else if ( locked_on_pixel )
 				{
 					base.m_forwardmove = 0.0f;
 					base.m_leftmove = 0.0f;
 				}
+			}
+			else if ( locked_on_pixel )
+			{
+				base.m_forwardmove = 0.0f;
+				base.m_leftmove = 0.0f;
 			}
 		}
 
