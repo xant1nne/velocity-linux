@@ -1391,6 +1391,8 @@ namespace features::combat {
 
 				score += h.penetrated ? 0.0f : 650.0f;
 				score += h.is_center ? 1400.0f : 0.0f;
+				// Always prefer verified observed/lagcomp records over extrapolated guesses when both pass hitchance
+				score += h.record->extrapolated ? -4500.0f : 0.0f;
 				score += static_cast<float>( hitgroup_priority( h.hitbox_index ) ) * 4.0f;
 				score -= h.fov * 0.1f;
 

@@ -1,9 +1,8 @@
-
 // ================================================================================
-// [METADATA]
-// BOT=https://t.me/imguisource_bot
-// MAIN_CHANNEL=https://t.me/ImGui_Source_FIXNEY
-// EXTRA_CHANNEL=https://t.me/il2cpp_src
+// Velocity CS2 Lagcomp Extrapolation — Reworked Kinematic + Step-Up + Gap-Gated
+// Only extrapolates when the target actually has a simulation gap (choke/lag)
+// or lagcomp break; models ground/air acceleration, curved airstrafe yaw,
+// Source 2 18u step-up on stairs, and gravity/wall-slide collisions.
 // ================================================================================
 
 #include <core/features/combat/combat.hpp>
@@ -17,12 +16,10 @@
 #include <utilities/memory/memory.hpp>
 #include <utilities/math/math.hpp>
 #include <utilities/cstypes.hpp>
-#include <utilities/debug_log.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
-#include <chrono>
 
 namespace features::combat {
 	using velocity::game::combat_offset;
@@ -32,7 +29,7 @@ namespace features::combat {
 		const auto& cv = velocity::game::latest_convars( );
 		const float sv_gravity = cv.gravity.value_or( 800.0f );
 
-		const auto was_grounded = ( data.flags & 1 ) != 0; // cstypes::entity_flags::on_ground == 1
+		const bool was_grounded = ( data.flags & 1 ) != 0;
 		if ( was_grounded )
 		{
 			data.velocity.z = 0.0f;
@@ -43,62 +40,80 @@ namespace features::combat {
 		}
 
 		const auto move_end = data.origin + data.velocity * cstypes::tick_interval;
-
 		auto trace_opt = velocity::game::trace_hull(
 			data.origin, move_end,
 			data.obb_mins, data.obb_maxs,
-			skip_entity, 0x1c3003, 4
-		);
+			skip_entity, 0x1c3003, 4 );
 		if ( !trace_opt || trace_opt->all_solid ) return false;
 		auto trace_result = *trace_opt;
 
-		auto remaining_time = cstypes::tick_interval;
-		if ( trace_result.fraction != 1.0f )
+		// Source 2 18-unit step-up when grounded and hitting a vertical stair riser/curb
+		bool stepped_up = false;
+		if ( was_grounded && trace_result.fraction < 1.0f && trace_result.normal.z < 0.7f )
 		{
-			for ( auto i = 0; i < 2; ++i )
+			constexpr float k_step_height = 18.0f;
+			const math::vector3 step_up_start{ data.origin.x, data.origin.y, data.origin.z + k_step_height };
+			const auto up_tr = velocity::game::trace_hull(
+				data.origin, step_up_start, data.obb_mins, data.obb_maxs, skip_entity, 0x1c3003, 4 );
+			if ( up_tr && !up_tr->all_solid )
 			{
-				const auto dot = data.velocity.dot( trace_result.normal );
-				data.velocity -= trace_result.normal * dot;
-
-				const auto adjust = data.velocity.dot( trace_result.normal );
-				if ( adjust < 0.0f )
+				const math::vector3 step_fwd_end = up_tr->end + math::vector3{ data.velocity.x * cstypes::tick_interval,
+																			   data.velocity.y * cstypes::tick_interval, 0.0f };
+				const auto fwd_tr = velocity::game::trace_hull(
+					up_tr->end, step_fwd_end, data.obb_mins, data.obb_maxs, skip_entity, 0x1c3003, 4 );
+				if ( fwd_tr && !fwd_tr->all_solid && fwd_tr->fraction > trace_result.fraction + 0.05f )
 				{
-					data.velocity -= trace_result.normal * adjust;
+					const math::vector3 down_end{ fwd_tr->end.x, fwd_tr->end.y, fwd_tr->end.z - k_step_height - 2.0f };
+					const auto down_tr = velocity::game::trace_hull(
+						fwd_tr->end, down_end, data.obb_mins, data.obb_maxs, skip_entity, 0x1c3003, 4 );
+					if ( down_tr && !down_tr->all_solid && down_tr->fraction < 1.0f && down_tr->normal.z >= 0.7f )
+					{
+						trace_result = *down_tr;
+						stepped_up = true;
+					}
 				}
+			}
+		}
 
-				remaining_time *= 1.0f - std::clamp( trace_result.fraction, 0.0f, 1.0f );
+		// Standard wall-slide clipping when not stepped up
+		if ( !stepped_up && trace_result.fraction < 1.0f )
+		{
+			float remaining_time = cstypes::tick_interval;
+			for ( int i = 0; i < 2; ++i )
+			{
+				const float dot = data.velocity.dot( trace_result.normal );
+				if ( dot < 0.0f )
+				{
+					data.velocity -= trace_result.normal * dot;
+				}
+				remaining_time *= ( 1.0f - std::clamp( trace_result.fraction, 0.0f, 1.0f ) );
+				if ( remaining_time <= 1e-4f ) break;
 				const auto clip_end = trace_result.end + data.velocity * remaining_time;
-
-				auto next_trace = velocity::game::trace_hull(
-					trace_result.end, clip_end,
-					data.obb_mins, data.obb_maxs,
-					skip_entity, 0x1c3003, 4
-				);
+				const auto next_trace = velocity::game::trace_hull(
+					trace_result.end, clip_end, data.obb_mins, data.obb_maxs, skip_entity, 0x1c3003, 4 );
 				if ( !next_trace || next_trace->all_solid ) return false;
 				trace_result = *next_trace;
-
-				if ( trace_result.fraction == 1.0f )
-				{
-					break;
-				}
+				if ( trace_result.fraction == 1.0f ) break;
 			}
 		}
 
 		data.origin = trace_result.end;
 
-		const auto ground_end = math::vector3{ data.origin.x, data.origin.y, data.origin.z - 2.0f };
-		// An upward-moving pawn cannot satisfy the landing condition below.
-		// Avoid one collision query per predicted tick until it starts falling.
+		// Ground check (skip only when actively rising fast)
+		const math::vector3 ground_end{ data.origin.x, data.origin.y, data.origin.z - 2.0f };
 		std::optional<velocity::game::trace_result> ground_opt;
-		if ( data.velocity.z <= 0.0f ) ground_opt = velocity::game::trace_hull(
-			data.origin, ground_end, data.obb_mins, data.obb_maxs, skip_entity, 0x1c3003, 4 );
-		if ( data.velocity.z <= 0.0f && ( !ground_opt || ground_opt->all_solid ) ) return false;
-
-		data.flags &= ~1; // clear on_ground
-
-		if ( ground_opt && data.velocity.z <= 0.0f && ground_opt->fraction != 1.0f && ground_opt->normal.z > 0.7f )
+		if ( data.velocity.z <= 0.0f )
 		{
-			data.flags |= 1; // set on_ground
+			ground_opt = velocity::game::trace_hull(
+				data.origin, ground_end, data.obb_mins, data.obb_maxs, skip_entity, 0x1c3003, 4 );
+			if ( !ground_opt || ground_opt->all_solid ) return false;
+		}
+
+		data.flags &= ~1;
+		if ( ground_opt && data.velocity.z <= 0.0f && ground_opt->fraction < 1.0f && ground_opt->normal.z >= 0.7f )
+		{
+			data.flags |= 1;
+			data.origin = ground_opt->end;
 			data.velocity.z = 0.0f;
 		}
 		else if ( !was_grounded )
@@ -120,7 +135,11 @@ namespace features::combat {
 			return std::nullopt;
 		}
 
-
+		const auto configured_max = std::clamp( settings::g_combat.m_lagcomp.max_extrapolate_ticks.value, 0, 8 );
+		if ( configured_max <= 0 )
+		{
+			return std::nullopt;
+		}
 
 		auto it = this->m_records.find( pawn );
 		if ( it == this->m_records.end( ) || it->second.empty( ) )
@@ -136,67 +155,79 @@ namespace features::combat {
 
 		const auto local = velocity::game::latest_local_player( );
 		if ( !local || !local->current_time ) return std::nullopt;
-		const auto gap = *local->current_time - latest.simulation_time;
-		if ( !std::isfinite( gap ) || gap < -0.05f || gap > 0.25f ) return std::nullopt;
-		// Following NL's model: lag compensation already rewinds the target to what
-		// the client rendered, so at most 1 tick (sampling -> outgoing command)
-		// should be covered by extrapolation instead of multi-tick overshooting.
-		const auto configured_max = std::clamp( settings::g_combat.m_lagcomp.max_extrapolate_ticks.value, 0, 1 );
-		if ( configured_max <= 0 ) return std::nullopt;
-		const auto ticks_to_extrapolate = 1;
+
+		const float gap = *local->current_time - latest.simulation_time;
+		if ( !std::isfinite( gap ) || gap < -0.05f || gap > 0.30f )
+		{
+			return std::nullopt;
+		}
+
+		// Detect whether target is genuinely behind current server time (choking / lagging)
+		// or broke lagcomp (>64u delta between consecutive records).
+		// Never extrapolate a 0-gap stationary or non-lagging enemy into empty air!
+		int gap_ticks = static_cast<int>( std::floor( gap / cstypes::tick_interval + 0.15f ) );
+		bool lc_broken = false;
+		if ( it->second.size( ) > 1 && it->second[ 1 ].valid )
+		{
+			const float sq_dist = ( latest.origin - it->second[ 1 ].origin ).length_sqr( );
+			lc_broken = ( sq_dist > 4096.0f );
+		}
+		if ( gap_ticks <= 0 && !lc_broken )
+		{
+			return std::nullopt;
+		}
+
+		const int ticks_to_extrapolate = std::clamp( std::max( 1, gap_ticks ), 1, configured_max );
+
 		const auto velocity = latest.velocity;
 		if ( !std::isfinite( velocity.x ) || !std::isfinite( velocity.y ) || !std::isfinite( velocity.z ) )
 		{
 			return std::nullopt;
 		}
-		const auto speed = std::sqrtf( velocity.x * velocity.x + velocity.y * velocity.y );
-		if ( velocity.length_sqr( ) < 0.01f && ( latest.flags & 1 ) ) // on_ground
+		const float speed = std::hypot( velocity.x, velocity.y );
+		const bool grounded = ( latest.flags & 1 ) != 0;
+		if ( speed < 5.0f && grounded )
 		{
 			return std::nullopt;
 		}
 
 		float direction = 0.0f;
-		if ( velocity.x != 0.0f || velocity.y != 0.0f )
+		if ( speed > 0.1f )
 		{
 			direction = std::atan2f( velocity.y, velocity.x ) * ( 180.0f / std::numbers::pi_v<float> );
 		}
 
+		// Estimate smooth yaw curvature (airstrafing / turning) and speed trend (accelerating vs braking)
 		float direction_change = 0.0f;
-
-		if ( it->second.size( ) > 1 )
+		float speed_delta_per_tick = 0.0f;
+		if ( it->second.size( ) > 1 && it->second[ 1 ].valid )
 		{
 			const auto& prev = it->second[ 1 ];
-			if ( prev.valid )
+			const float dt = latest.simulation_time - prev.simulation_time;
+			if ( dt > 0.001f && dt < 0.25f )
 			{
-				const auto dt = latest.simulation_time - prev.simulation_time;
-				if ( dt > 0.0f )
+				const float dt_ticks = dt / cstypes::tick_interval;
+				const float prev_speed = std::hypot( prev.velocity.x, prev.velocity.y );
+				if ( speed > 10.0f && prev_speed > 10.0f )
 				{
-					const auto previous_speed = std::sqrtf( prev.velocity.x * prev.velocity.x + prev.velocity.y * prev.velocity.y );
-					if ( speed > 0.1f && previous_speed > 0.1f )
+					const float prev_dir = std::atan2f( prev.velocity.y, prev.velocity.x ) * ( 180.0f / std::numbers::pi_v<float> );
+					float angle_diff = std::remainderf( direction - prev_dir, 360.0f );
+					const float max_turn = grounded ? 10.0f : 18.0f;
+					if ( std::fabsf( angle_diff ) <= 60.0f )
 					{
-						const auto prev_dir = std::atan2f( prev.velocity.y, prev.velocity.x ) * ( 180.0f / std::numbers::pi_v<float> );
-						auto angle_diff = direction - prev_dir;
-						while ( angle_diff > 180.0f ) angle_diff -= 360.0f;
-						while ( angle_diff < -180.0f ) angle_diff += 360.0f;
-						if ( std::fabsf( angle_diff ) <= 35.0f )
-						{
-							direction_change = ( angle_diff / dt ) * cstypes::tick_interval;
-						}
+						direction_change = std::clamp( angle_diff / dt_ticks, -max_turn, max_turn );
 					}
 				}
+				// Damped speed trend so braking enemies don't get overshot
+				const float raw_dv = ( speed - prev_speed ) / dt_ticks;
+				speed_delta_per_tick = std::clamp( raw_dv * 0.55f, -32.0f, 18.0f );
 			}
-		}
-
-		if ( std::fabsf( direction_change ) > 6.0f )
-		{
-			direction_change = 0.0f;
 		}
 
 		const auto collision = memory::safe_read<std::uintptr_t>(
 			pawn + combat_offset( { "C_BaseEntity", "m_pCollision" } ) ).value_or( 0 );
 		math::vector3 obb_mins{ -16.0f, -16.0f, 0.0f };
 		math::vector3 obb_maxs{ 16.0f, 16.0f, 72.0f };
-
 		if ( collision )
 		{
 			const auto mins = memory::safe_read<math::vector3>( collision + combat_offset( { "CCollisionProperty", "m_vecMins" } ) );
@@ -217,24 +248,38 @@ namespace features::combat {
 		data.sim_time = latest.simulation_time;
 		data.direction = direction;
 
-		for ( auto i = 0; i < ticks_to_extrapolate; ++i )
-		{
-			data.direction += direction_change;
-			while ( data.direction > 180.0f ) data.direction -= 360.0f;
-			while ( data.direction < -180.0f ) data.direction += 360.0f;
+		const auto& cv = velocity::game::latest_convars( );
+		const float sv_friction = cv.friction.value_or( 5.2f );
+		const float sv_stopspeed = cv.stop_speed.value_or( 80.0f );
 
-			const auto rad = data.direction * ( std::numbers::pi_v<float> / 180.0f );
-			const auto current_speed = std::sqrtf( data.velocity.x * data.velocity.x + data.velocity.y * data.velocity.y );
-			data.velocity.x = std::cosf( rad ) * current_speed;
-			data.velocity.y = std::sinf( rad ) * current_speed;
+		for ( int i = 0; i < ticks_to_extrapolate; ++i )
+		{
+			// Decay turn rate slightly each extrapolated tick so we don't spiral on multi-tick choke
+			const float decay = std::pow( 0.85f, static_cast<float>( i ) );
+			data.direction = std::remainderf( data.direction + direction_change * decay, 360.0f );
+
+			float cur_speed = std::hypot( data.velocity.x, data.velocity.y );
+			if ( speed_delta_per_tick < -2.0f && ( data.flags & 1 ) )
+			{
+				// Enemy is actively decelerating on ground — apply realistic Source 2 friction
+				const float drop = std::fmaxf( cur_speed, sv_stopspeed ) * sv_friction * cstypes::tick_interval;
+				cur_speed = std::fmaxf( 0.0f, cur_speed - drop );
+			}
+			else
+			{
+				cur_speed = std::clamp( cur_speed + speed_delta_per_tick * decay, 0.0f, 320.0f );
+			}
+
+			const float rad = data.direction * ( std::numbers::pi_v<float> / 180.0f );
+			data.velocity.x = std::cosf( rad ) * cur_speed;
+			data.velocity.y = std::sinf( rad ) * cur_speed;
 
 			data.sim_time += cstypes::tick_interval;
-
 			if ( !this->predict_movement( data, pawn ) ) return std::nullopt;
 		}
 
 		const auto origin_delta = data.origin - latest.origin;
-		if ( origin_delta.length_sqr( ) < 0.01f )
+		if ( origin_delta.length_sqr( ) < 0.04f )
 		{
 			return std::nullopt;
 		}
@@ -248,9 +293,7 @@ namespace features::combat {
 		extrap_record.current_pose = false;
 		extrap_record.extrapolated = true;
 
-		// Translate the pose rigidly by the 1-tick predicted origin delta (NL model)
-		// without amplifying per-bone animation jitter.
-		for ( auto i = 0; i < extrap_record.bone_count && i < 128; ++i )
+		for ( int i = 0; i < extrap_record.bone_count && i < 128; ++i )
 		{
 			extrap_record.bones[ i ].position = latest.bones[ i ].position + origin_delta;
 		}
