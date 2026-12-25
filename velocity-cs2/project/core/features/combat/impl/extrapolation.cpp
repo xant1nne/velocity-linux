@@ -137,6 +137,7 @@ namespace features::combat {
 		const auto local = velocity::game::latest_local_player( );
 		if ( !local || !local->current_time ) return std::nullopt;
 		const auto gap = *local->current_time - latest.simulation_time;
+		if ( !std::isfinite( gap ) || gap < -0.05f || gap > 0.25f ) return std::nullopt;
 		// Following NL's model: lag compensation already rewinds the target to what
 		// the client rendered, so at most 1 tick (sampling -> outgoing command)
 		// should be covered by extrapolation instead of multi-tick overshooting.

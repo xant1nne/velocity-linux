@@ -868,7 +868,7 @@ namespace features::movement {
 					step = plan.acquire( );
 					if ( step && is_last )
 					{
-						const math::vector2 end_move = landing ? player_move : math::vector2{ 0.0f, 0.0f };
+						const math::vector2 end_move = player_move;
 						emit_bounded_impulse_delta( *step, setup_prev, validate_prev, end_move );
 					}
 				}
@@ -909,7 +909,7 @@ namespace features::movement {
 			terminal->set_when( terminal_when );
 			terminal->set_button( 0 );
 			terminal->set_pressed( false );
-			const math::vector2 end_move = landing ? player_move : math::vector2{ 0.0f, 0.0f };
+			const math::vector2 end_move = player_move;
 			emit_bounded_impulse_delta( *terminal, setup_prev, validate_prev, end_move );
 			terminal->set_pitch_delta( 0.0f );
 			terminal->set_yaw_delta( 0.0f );
