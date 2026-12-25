@@ -247,8 +247,6 @@ namespace rendering {
 					xui::end_popup( );
 				}
 
-				xui::checkbox( "lightning", weather.storm_flash );
-
 				xui::checkbox( "wind", weather.wind );
 				if ( xui::begin_popup( "##wind_popup", 220.0f ) )
 				{

@@ -426,6 +426,26 @@ namespace features::movement {
 		{
 			plan.forward = std::clamp( setup_prev.x, -1.0f, 1.0f );
 			plan.left = std::clamp( setup_prev.y, -1.0f, 1.0f );
+			// On sv_quantize_movement_input 1, snap discrete WASD + compensate the <=22.5 deg residual
+			// into silent yaw so the server's quantized wishdir still matches the exact analog strafe vector.
+			if ( ctx.quantized && ( std::abs( plan.forward ) > 0.05f || std::abs( plan.left ) > 0.05f ) )
+			{
+				const float desired_local = std::atan2( plan.left, plan.forward ) * ( 180.0f / std::numbers::pi_v<float> );
+				const float snapped_local = std::round( desired_local / 45.0f ) * 45.0f;
+				float residual = desired_local - snapped_local;
+				math::helpers::normalize_angle( residual );
+				const float rad = snapped_local * ( std::numbers::pi_v<float> / 180.0f );
+				const float qf = std::abs( std::cos( rad ) ) > 0.35f ? ( std::cos( rad ) > 0.0f ? 1.0f : -1.0f ) : 0.0f;
+				const float ql = std::abs( std::sin( rad ) ) > 0.35f ? ( std::sin( rad ) > 0.0f ? 1.0f : -1.0f ) : 0.0f;
+				plan.forward = qf;
+				plan.left = ql;
+				if ( std::isfinite( residual ) && std::abs( residual ) <= 23.0f &&
+					 !( ctx.buttons & cstypes::command_buttons::in_use ) )
+				{
+					plan.angles.y += residual;
+					math::helpers::normalize_angle( plan.angles.y );
+				}
+			}
 			plan.end_velocity = velocity;
 			plan.has_end_velocity = true;
 			plan.end_impulse = setup_prev;
@@ -1018,7 +1038,7 @@ namespace features::movement {
 		plan.left = ctx.left;
 		plan.angles = ctx.command_angles;
 
-		if ( ctx.quantized )
+		if ( ctx.quantized && !settings::g_movement.airstrafe_analog_quantized.value )
 		{
 			const auto attacks =
 				ctx.buttons & ( cstypes::command_buttons::in_attack | cstypes::command_buttons::in_second_attack );

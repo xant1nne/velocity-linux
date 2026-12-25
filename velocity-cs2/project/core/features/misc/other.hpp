@@ -20,6 +20,10 @@ namespace features::misc {
 	struct name_changer_options {
 		bool clantag{ }, override_name{ };
 		std::string name;
+		std::string clantag_text{ "velocity" };
+		int clantag_anim{ 1 };
+		float clantag_speed{ 1.0f };
+		bool clantag_brackets{ true };
 	};
 	class name_changer {
 	public:

@@ -164,14 +164,33 @@ namespace features::combat {
 
 		// Detect whether target is genuinely behind current server time (choking / lagging)
 		// or broke lagcomp (>64u delta between consecutive records).
-		// Never extrapolate a 0-gap stationary or non-lagging enemy into empty air!
-		int gap_ticks = static_cast<int>( std::floor( gap / cstypes::tick_interval + 0.15f ) );
+		// On LC-break, include one-way outgoing latency so the extrapolated pose lands when the shot arrives.
 		bool lc_broken = false;
 		if ( it->second.size( ) > 1 && it->second[ 1 ].valid )
 		{
 			const float sq_dist = ( latest.origin - it->second[ 1 ].origin ).length_sqr( );
 			lc_broken = ( sq_dist > 4096.0f );
 		}
+		float effective_gap = gap;
+		if ( lc_broken )
+		{
+			float one_way_ping = 0.0f;
+			const auto ents = velocity::game::runtime_entities( );
+			const auto* pl = velocity::game::current_player_bindings( );
+			if ( ents && pl && pl->ping )
+			{
+				if ( const auto ctrl = ents->by_handle( local->controller_handle ) )
+				{
+					if ( const auto ping_ms = memory::safe_read<int>( ctrl->object + pl->ping );
+						 ping_ms && *ping_ms > 0 && *ping_ms < 500 )
+					{
+						one_way_ping = std::clamp( static_cast<float>( *ping_ms ) * 0.0005f, 0.0f, 0.10f );
+					}
+				}
+			}
+			effective_gap += one_way_ping;
+		}
+		int gap_ticks = static_cast<int>( std::floor( effective_gap / cstypes::tick_interval + 0.15f ) );
 		if ( gap_ticks <= 0 && !lc_broken )
 		{
 			return std::nullopt;
@@ -267,7 +286,9 @@ namespace features::combat {
 			}
 			else
 			{
-				cur_speed = std::clamp( cur_speed + speed_delta_per_tick * decay, 0.0f, 320.0f );
+				// Preserve airborne bhop/strafe speeds instead of capping to 320 u/s
+				const float max_cap = ( data.flags & 1 ) ? std::fmaxf( cur_speed, 260.0f ) : std::fmaxf( cur_speed, 480.0f );
+				cur_speed = std::clamp( cur_speed + speed_delta_per_tick * decay, 0.0f, max_cap );
 			}
 
 			const float rad = data.direction * ( std::numbers::pi_v<float> / 180.0f );

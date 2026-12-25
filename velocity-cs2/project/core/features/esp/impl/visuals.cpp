@@ -504,6 +504,20 @@ namespace velocity::game {
 			const std::array layers{ &source.primary, &source.secondary };
 			for ( unsigned i = 0; i < layers.size( ); ++i ) target.layers[ i ] = pack_chams_layer( *layers[ i ] );
 		}
+		// Animate only the local weapon's render copy. The user's material settings stay intact.
+		const auto& impacts_cfg = settings::g_misc.m_impacts;
+		const auto owner = chams_local && chams_local->alive( ) && !chams_local->in_cinematic &&
+						   !settings::g_misc.m_camera.thirdperson.value ? chams_local->pawn_handle : 0u;
+		const float charge = features::misc::g_impacts.weapon_lightning_strength( owner );
+		if ( charge > 0.f )
+		{
+			auto& weapon = chams_options.targets[ int( features::esp::player::chams_target::weapon ) ];
+			if ( !weapon.enabled ) weapon = { };
+			weapon.enabled = true;
+			auto tint = settings::effect_tones::resolve( impacts_cfg.weapon_tone.value, impacts_cfg.weapon_color.value );
+			tint.a = std::uint8_t( tint.a * charge );
+			weapon.layers[ 2 ] = { true, int( settings::esp::cham_ids::electric ), std::uint32_t( tint ) };
+		}
 		features::esp::player::update_chams( chams_options );
 
 		const auto& weather_cfg = settings::g_world.m_weather;
@@ -539,24 +553,28 @@ namespace velocity::game {
 		}
 		features::world::g_weather.update( weather_options );
 		const auto& sound_cfg = settings::g_misc.m_impacts;
-		if ( sound_cfg.hit_sound.value && int( sound_cfg.hit_sound_type.value ) == 9 )
+		if ( sound_cfg.hit_sound.value )
 		{
-			( void )features::misc::impacts::prepare_custom_sound( sound_cfg.custom_hit_sound.value );
+			features::misc::impacts::prepare_sound( int( sound_cfg.hit_sound_type.value ), sound_cfg.custom_hit_sound.value );
 		}
-		if ( sound_cfg.death_sound.value && int( sound_cfg.death_sound_type.value ) == 9 )
+		if ( sound_cfg.death_sound.value )
 		{
-			( void )features::misc::impacts::prepare_custom_sound( sound_cfg.custom_death_sound.value );
+			features::misc::impacts::prepare_sound( int( sound_cfg.death_sound_type.value ), sound_cfg.custom_death_sound.value );
+		}
+		if ( sound_cfg.kill_lightning.value && !sound_cfg.mute_thunder.value )
+		{
+			features::misc::impacts::prepare_sound( int( settings::misc::impacts::sound_type::thunder ), { } );
 		}
 		const auto hit_local = latest_local_player( );
 		features::misc::g_impacts.update(
-			settings::g_misc.m_impacts.hit_marker.value, settings::g_misc.m_impacts.hit_effect.value,
+			sound_cfg.hit_marker.value, sound_cfg.hit_effect.value || sound_cfg.weapon_lightning.value,
 			hit_local ? hit_local->team_mode : true, sound_cfg.hit_sound.value, sound_cfg.death_sound.value,
 			sound_cfg.hit_log.value, sound_cfg.console_log.value, sound_cfg.chat_log.value,
 			sound_cfg.bullet_impact_effect.value &&
 				sound_cfg.bullet_impact_effect_type.value != settings::misc::impacts::bullet_impact_type::sparks,
 			sound_cfg.bullet_impact_effect.value &&
 				sound_cfg.bullet_impact_effect_type.value != settings::misc::impacts::bullet_impact_type::overlay,
-			sound_cfg.bullet_tracers.value, sound_cfg.death_effect.value );
+			sound_cfg.bullet_tracers.value, sound_cfg.death_effect.value || sound_cfg.kill_lightning.value );
 		logging::update_game_logs( settings::g_misc.disable_game_logs.value );
 		const auto& autobuy = settings::g_misc.m_autobuy;
 		features::misc::autobuy_options purchases{
@@ -573,7 +591,9 @@ namespace velocity::game {
 		features::misc::other::update_killfeed( settings::g_misc.preserve_killfeed.value, settings::g_misc.killfeed_auto_clear_round_end.value );
 		const auto& name_changer = settings::g_misc.m_name_changer;
 		features::misc::other::update_name_changer(
-			{ name_changer.clantag.value, name_changer.override_name.value, name_changer.name.value } );
+			{ name_changer.clantag.value, name_changer.override_name.value, name_changer.name.value,
+			  name_changer.clantag_text.value, name_changer.clantag_anim.value, name_changer.clantag_speed.value,
+			  name_changer.clantag_brackets.value } );
 		update_command_input(
 			{ .slowwalk_speed = settings::g_movement.slowwalk.value ? settings::g_movement.slowwalk_speed.value : 0.f,
 			  .bunnyhop = settings::g_movement.bhop.value,
@@ -708,7 +728,6 @@ namespace velocity::game {
 			 !settings::g_combat.m_quickpeek.enabled.value &&
 			 !settings::g_combat.m_penetration_crosshair.enabled.value &&
 			 !settings::g_world.m_weather.enabled.value &&
-			 !settings::g_world.m_weather.storm_flash.value &&
 			 !settings::g_movement.m_player_trail.enabled.value &&
 			 !settings::g_misc.m_post_process.motion_blur.enabled.value &&
 			 !settings::g_misc.m_post_process.m_chromatic_aberration.enabled.value )
@@ -755,7 +774,8 @@ namespace velocity::game {
 	{
 		return features::misc::g_impacts.active( ) || bomb.has_value( ) || !spectators.empty( ) ||
 			   trajectory_active( ) ||
-			   ( visual_camera.valid && ( settings::g_combat.m_quickpeek.enabled.value || settings::g_esp.m_player.m_overlay[ 0 ].enabled.value ||
+			   ( visual_camera.valid && ( settings::g_world.m_weather.enabled.value ||
+										  settings::g_combat.m_quickpeek.enabled.value || settings::g_esp.m_player.m_overlay[ 0 ].enabled.value ||
 										  settings::g_esp.m_player.m_overlay[ 1 ].enabled.value ||
 										  item_esp_enabled( ) || projectile_esp_enabled( ) ) );
 	}

@@ -173,6 +173,9 @@ namespace xui {
 		float picker_popup_rounding{ 8.0f };
 		float color_swatch_rounding{ 4.0f };
 		float text_input_rounding{ 6.0f };
+		float chamfer{ 0.0f };
+		bool tui_mode{ false };
+		int theme_mode{ 0 }; // 0=Default, 1=Soft Terminal (TUI), 2=Cold Steel, 3=Ember Dark, 4=Neon
 
 		float window_pad_x{ 10.0f };
 		float window_pad_y{ 10.0f };

@@ -177,8 +177,9 @@ namespace features::misc::fps_boost {
 				{
 					CPU_SET( pool[ 0 ], &render_mask );
 				}
-				// Workers get all remaining cores in the pool (avoiding core 0 so main thread isn't preempted)
-				for ( std::size_t i = ( pool.size( ) >= 3 ? 1 : 0 ); i < pool.size( ); ++i )
+				// Workers get all remaining cores in the pool (avoiding core 0/1 so main & render aren't preempted)
+				const std::size_t worker_start = pool.size( ) >= 4 ? 2 : ( pool.size( ) >= 3 ? 1 : 0 );
+				for ( std::size_t i = worker_start; i < pool.size( ); ++i )
 				{
 					CPU_SET( pool[ i ], &worker_mask );
 				}

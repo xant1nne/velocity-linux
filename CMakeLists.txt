@@ -22,6 +22,7 @@ pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3)
 pkg_check_modules(FREETYPE2 REQUIRED IMPORTED_TARGET freetype2)
 pkg_check_modules(VULKAN REQUIRED IMPORTED_TARGET vulkan)
 pkg_check_modules(LZ4 REQUIRED IMPORTED_TARGET liblz4)
+pkg_check_modules(DBUS REQUIRED IMPORTED_TARGET dbus-1)
 
 set(PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/velocity-cs2/project")
 
@@ -107,6 +108,7 @@ set(VELOCITY_GUI_SOURCES
     "${PROJECT_ROOT}/core/features/world/impl/scene.cpp"
     "${PROJECT_ROOT}/core/features/misc/impl/impacts.sound.cpp"
     "${PROJECT_ROOT}/core/features/misc/impl/impacts.render.cpp"
+    "${PROJECT_ROOT}/core/features/misc/impl/kill_lightning.cpp"
     "${PROJECT_ROOT}/core/rendering/impl/menu/menu.core.cpp"
     "${PROJECT_ROOT}/core/rendering/impl/fonts.cpp"
     "${PROJECT_ROOT}/core/rendering/impl/menu/menu.config.cpp"
@@ -169,7 +171,19 @@ set_source_files_properties(
     PROPERTIES COMPILE_DEFINITIONS "IMGUI_IMPL_VULKAN_NO_PROTOTYPES"
 )
 
+# Package the impact sounds in the library and reconfigure when a WAV changes.
+set(IMPACT_AUDIO_HEADER "#pragma once\nnamespace impact_audio {\n")
+foreach(clip IN ITEMS koch bratan thunder golda)
+    set(wav "${PROJECT_ROOT}/core/resources/sounds/${clip}.wav")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${wav}")
+    file(READ "${wav}" data HEX)
+    string(REGEX REPLACE "(..)" "0x\\1," data "${data}")
+    string(APPEND IMPACT_AUDIO_HEADER "inline constexpr unsigned char ${clip}[]{ ${data} };\n")
+endforeach()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/impact_audio.hpp" CONTENT "${IMPACT_AUDIO_HEADER}}\n")
+
 target_include_directories(velocity PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}"
     "${PROJECT_ROOT}"
     "${PROJECT_ROOT}/external"
     "${PROJECT_ROOT}/external/vulkan/include"
@@ -182,6 +196,7 @@ target_link_libraries(velocity PRIVATE
     PkgConfig::FREETYPE2
     PkgConfig::VULKAN
     PkgConfig::LZ4
+    PkgConfig::DBUS
     ${CMAKE_DL_LIBS}
     Threads::Threads
 )

@@ -252,8 +252,7 @@ namespace features::world {
 		const auto opts = m_pending_options;
 		const auto& wcfg = settings::g_world.m_weather;
 		const bool want_precip = opts.enabled && valid( opts );
-		const bool want_lightning = wcfg.storm_flash.value;
-		if ( ( !want_precip && !want_lightning ) || !velocity::game::visual_camera.valid )
+		if ( !want_precip || !velocity::game::visual_camera.valid )
 		{
 			return;
 		}
@@ -423,119 +422,6 @@ namespace features::world {
 					glow.polyline( { seg, 4 }, xdraw::color{ r, g, b, static_cast<std::uint8_t>( ma * 0.55f ) }, false, 3.4f );
 					list.polyline( { seg, 4 }, xdraw::color{ 255, 255, 255, ma }, false, 1.3f );
 					list.circle_filled( ph.x, ph.y, 2.0f, xdraw::color{ 255, 255, 255, ma } );
-				}
-			}
-		}
-
-		// NL-style 3D branching lightning bolts + double-flicker sky flash
-		if ( wcfg.storm_flash.value )
-		{
-			struct bolt_segment {
-				math::vector3 a, b;
-				bool is_fork;
-			};
-			static std::vector<bolt_segment> bolt_segs{};
-			static float bolt_start{ -10.0f };
-			static float next_bolt{ 0.8f };
-			static float thunder_at{ -1.0f };
-			static float thunder_vol{ 0.6f };
-			static std::uint32_t bolt_rng{ 0x51a7e123u };
-			const auto brf = [&]() {
-				bolt_rng = bolt_rng * 1664525u + 1013904223u;
-				return static_cast<float>( bolt_rng >> 8 ) / static_cast<float>( 1u << 24 );
-			};
-
-			if ( thunder_at > 0.0f && sim_time >= thunder_at )
-			{
-				thunder_at = -1.0f;
-				( void )features::misc::impacts::play_sound(
-					static_cast<int>( settings::misc::impacts::sound_type::custom ),
-					thunder_vol, "thunder.wav" );
-			}
-
-			if ( sim_time >= next_bolt )
-			{
-				bolt_start = sim_time;
-				next_bolt = sim_time + 3.5f + brf( ) * 5.0f;
-				bolt_segs.clear( );
-
-				const float ang = brf( ) * 2.0f * std::numbers::pi_v<float>;
-				const float dist = 550.0f + brf( ) * 1300.0f;
-				thunder_at = sim_time + std::clamp( dist / 1800.0f, 0.15f, 1.1f );
-				thunder_vol = std::clamp( 0.85f - ( dist / 2600.0f ), 0.25f, 0.85f );
-				const math::vector3 ground{
-					cam_origin.x + std::cos( ang ) * dist,
-					cam_origin.y + std::sin( ang ) * dist,
-					cam_origin.z - 120.0f
-				};
-				constexpr int k_segs = 14;
-				constexpr float k_height = 2400.0f;
-				std::vector<math::vector3> trunk;
-				trunk.reserve( k_segs + 1 );
-				math::vector3 pt{ ground.x, ground.y, ground.z + k_height };
-				trunk.push_back( pt );
-				for ( int i = 1; i < k_segs; ++i )
-				{
-					const float wander = 125.0f * std::sin( static_cast<float>( i ) / k_segs * std::numbers::pi_v<float> );
-					pt.x += ( brf( ) * 2.0f - 1.0f ) * wander;
-					pt.y += ( brf( ) * 2.0f - 1.0f ) * wander;
-					pt.z = ground.z + k_height * ( 1.0f - static_cast<float>( i ) / k_segs );
-					trunk.push_back( pt );
-				}
-				trunk.push_back( ground );
-				for ( std::size_t i = 1; i < trunk.size( ); ++i )
-				{
-					bolt_segs.push_back( { trunk[ i - 1 ], trunk[ i ], false } );
-				}
-
-				const int forks = 2 + static_cast<int>( brf( ) * 3.0f );
-				for ( int f = 0; f < forks; ++f )
-				{
-					const std::size_t start_idx = 2 + static_cast<std::size_t>( brf( ) * ( k_segs - 5 ) );
-					math::vector3 cur = trunk[ std::min( start_idx, trunk.size( ) - 2 ) ];
-					const float fang = brf( ) * 2.0f * std::numbers::pi_v<float>;
-					const int fsegs = 4 + static_cast<int>( brf( ) * 4.0f );
-					for ( int s = 0; s < fsegs; ++s )
-					{
-						math::vector3 nxt{
-							cur.x + std::cos( fang ) * ( 55.0f + brf( ) * 85.0f ) + ( brf( ) * 2.0f - 1.0f ) * 45.0f,
-							cur.y + std::sin( fang ) * ( 55.0f + brf( ) * 85.0f ) + ( brf( ) * 2.0f - 1.0f ) * 45.0f,
-							cur.z - ( 95.0f + brf( ) * 110.0f )
-						};
-						bolt_segs.push_back( { cur, nxt, true } );
-						cur = nxt;
-					}
-				}
-			}
-
-			const float age = sim_time - bolt_start;
-			if ( age >= 0.0f && age < 0.9f && !bolt_segs.empty( ) )
-			{
-				const float first = std::exp( -std::pow( ( age - 0.03f ) * 22.0f, 2.0f ) );
-				const float second = 0.8f * std::exp( -std::pow( ( age - 0.16f ) * 18.0f, 2.0f ) );
-				const float afterglow = 0.35f * std::exp( -age * 4.0f );
-				const float level = std::clamp( first + second + afterglow, 0.0f, 1.0f );
-
-				if ( level > 0.02f )
-				{
-					// Subtle double-flicker sky flash
-					list.rect_filled( 0.0f, 0.0f, sw, sh,
-						xdraw::color{ r, g, b, static_cast<std::uint8_t>( 26.0f * level ) } );
-
-					for ( const auto& seg : bolt_segs )
-					{
-						const auto p0 = velocity::game::visual_camera.project( seg.a );
-						const auto p1 = velocity::game::visual_camera.project( seg.b );
-						if ( !velocity::game::camera_frame::projection_valid( p0 ) ||
-							 !velocity::game::camera_frame::projection_valid( p1 ) ) continue;
-						const float pts[ 4 ]{ p0.x, p0.y, p1.x, p1.y };
-						const float w_scale = seg.is_fork ? 0.55f : 1.0f;
-						const auto a_core = static_cast<std::uint8_t>( 255.0f * level * ( seg.is_fork ? 0.8f : 1.0f ) );
-						const auto a_glow = static_cast<std::uint8_t>( 140.0f * level * w_scale );
-						glow.polyline( { pts, 4 }, xdraw::color{ r, g, b, a_glow }, false, 11.0f * w_scale );
-						list.polyline( { pts, 4 }, xdraw::color{ r, g, b, a_core }, false, 3.6f * w_scale );
-						list.polyline( { pts, 4 }, xdraw::color{ 255, 255, 255, a_core }, false, 1.5f * w_scale );
-					}
 				}
 			}
 		}

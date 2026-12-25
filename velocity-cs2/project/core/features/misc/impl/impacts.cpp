@@ -531,6 +531,11 @@ namespace features::misc {
 						  play_death_sound };
 		marker.victim_pawn = *victim_pawn;
 		marker.death_effect = ( options & 2048 ) && is_kill;
+		if ( marker.death_effect )
+		{
+			// Capture this victim now. The pawn may be gone by the time the bolt arrives.
+			marker.strike_target = origin;
+		}
 		if ( is_kill && want_shockwave )
 		{
 			xdraw::trigger_kill_shockwave( );

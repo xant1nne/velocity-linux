@@ -287,12 +287,81 @@ namespace features::misc {
 				cfg.override_name && !cfg.name.empty( ) && cfg.name.size( ) <= 127 ? cfg.name : m_original_name;
 			if ( cfg.clantag )
 			{
-				constexpr std::string_view tag{ "velocity" };
-				const auto phase = ( milliseconds / 250 ) % ( tag.size( ) * 2 );
-				const auto visible = tag.substr( 0, phase <= tag.size( ) ? phase : tag.size( ) * 2 - phase );
+				const std::string base_tag = !cfg.clantag_text.empty( ) ? cfg.clantag_text.substr( 0, 24 ) : std::string{ "velocity" };
+				const float speed = std::clamp( cfg.clantag_speed, 0.25f, 3.0f );
+				const auto step_ms = std::max<std::uint64_t>( 60, static_cast<std::uint64_t>( 250.0f / speed ) );
+				const auto step = milliseconds / step_ms;
+				const auto len = base_tag.size( );
+				std::string visible;
+
+				switch ( std::clamp( cfg.clantag_anim, 0, 5 ) )
+				{
+				case 0: // static
+					visible = base_tag;
+					break;
+				case 1: // typewriter
+				{
+					const auto cycle = std::max<std::size_t>( 1, len * 2 );
+					const auto phase = step % cycle;
+					visible = base_tag.substr( 0, phase <= len ? phase : cycle - phase );
+					break;
+				}
+				case 2: // marquee scroll
+				{
+					const std::string padded = base_tag + "   ";
+					const auto plen = padded.size( );
+					const auto off = step % plen;
+					visible.reserve( len );
+					for ( std::size_t i = 0; i < len; ++i )
+					{
+						visible.push_back( padded[ ( off + i ) % plen ] );
+					}
+					break;
+				}
+				case 3: // cyber glitch reveal
+				{
+					constexpr std::string_view glyphs{ "#$%@!*+~^?" };
+					const auto cycle = len + 6;
+					const auto phase = step % cycle;
+					visible = base_tag;
+					if ( phase < len )
+					{
+						for ( std::size_t i = phase; i < len; ++i )
+						{
+							const auto h = ( step * 31u + i * 17u ) % glyphs.size( );
+							visible[ i ] = glyphs[ h ];
+						}
+					}
+					break;
+				}
+				case 4: // wave case
+				{
+					visible = base_tag;
+					const auto idx = step % std::max<std::size_t>( 1, len );
+					for ( std::size_t i = 0; i < len; ++i )
+					{
+						const unsigned char ch = static_cast<unsigned char>( visible[ i ] );
+						visible[ i ] = ( i == idx ) ? static_cast<char>( std::toupper( ch ) )
+													: static_cast<char>( std::tolower( ch ) );
+					}
+					break;
+				}
+				case 5: // bounce (pad left-right)
+				default:
+				{
+					constexpr std::size_t pad_max = 4;
+					const auto cycle = pad_max * 2;
+					const auto phase = step % cycle;
+					const auto left_pad = phase <= pad_max ? phase : cycle - phase;
+					visible = std::string( left_pad, ' ' ) + base_tag + std::string( pad_max - left_pad, ' ' );
+					break;
+				}
+				}
+
 				if ( !visible.empty( ) )
 				{
-					display_name = "[" + std::string( visible ) + "] " + display_name;
+					display_name = cfg.clantag_brackets ? ( "[" + visible + "] " + display_name )
+														: ( visible + " " + display_name );
 				}
 			}
 			if ( display_name == m_last_sent_name )

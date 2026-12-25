@@ -158,6 +158,25 @@ namespace rendering {
 			return { 5, 0 };
 		}
 
+		static inline void draw_chamfered_box( xdraw::draw_list& dl, float x, float y, float w, float h, float cut,
+											   xdraw::color fill, xdraw::color border = xdraw::color{ 0, 0, 0, 0 },
+											   float border_thick = 1.0f )
+		{
+			const float c = std::clamp( cut, 0.0f, std::min( w, h ) * 0.45f );
+			const float pts[ 16 ]{
+				x + c,     y,
+				x + w - c, y,
+				x + w,     y + c,
+				x + w,     y + h - c,
+				x + w - c, y + h,
+				x + c,     y + h,
+				x,         y + h - c,
+				x,         y + c
+			};
+			if ( fill.a > 0 ) dl.convex_filled( pts, fill );
+			if ( border.a > 0 && border_thick > 0.0f ) dl.polyline( pts, border, true, border_thick );
+		}
+
 		static inline void draw_parallelogram( xdraw::draw_list& dl, float x, float y, float w, float h, float skew,
 											   xdraw::color fill, xdraw::color border = xdraw::color{ 0, 0, 0, 0 },
 											   float border_thick = 1.0f )
@@ -570,8 +589,15 @@ namespace rendering {
 
 	void menu::draw( )
 	{
-		if ( this->m_theme_preset != std::clamp( settings::g_misc.menu_theme.value, 0, 2 ) )
-			this->apply_theme_preset( settings::g_misc.menu_theme.value );
+		static std::uint32_t last_seen_accent = std::uint32_t( settings::g_misc.menu_accent.value );
+		const auto cur_accent = std::uint32_t( settings::g_misc.menu_accent.value );
+		if ( cur_accent != last_seen_accent )
+		{
+			settings::g_misc.menu_accent_custom.value = true;
+			last_seen_accent = cur_accent;
+		}
+		this->apply_theme_preset( settings::g_misc.menu_theme.value );
+		last_seen_accent = std::uint32_t( settings::g_misc.menu_accent.value );
 		if ( this->draw_intro( ) )
 		{
 			return;
@@ -580,11 +606,9 @@ namespace rendering {
 		this->sync_theme_style( );
 		{
 			const auto dt = xdraw::delta_time( );
-			const auto anim_speed = this->m_open ? 10.5f : 14.0f;
-			const auto anim_target = this->m_open ? 1.0f : 0.0f;
-			this->m_open_anim += ( anim_target - this->m_open_anim ) * std::min( anim_speed * dt, 1.0f );
+			this->m_open_anim = this->m_open ? 1.0f : 0.0f;
 
-			if ( this->m_open_anim < 0.01f && !this->m_open )
+			if ( !this->m_open )
 			{
 				xui::end( );
 				return;
@@ -599,8 +623,7 @@ namespace rendering {
 				this->m_y = std::clamp( this->m_y, 8.0f, max_y );
 			}
 
-			const auto eased = this->m_open ? xui::ease::out_cubic( this->m_open_anim )
-											: ( this->m_open_anim * this->m_open_anim );
+			constexpr float eased = 1.0f;
 			// Optional fullscreen blurred backdrop behind open menu
 			if ( settings::g_misc.menu_backdrop_blur.value && eased > 0.03f && vp_w > 100.0f && vp_h > 100.0f )
 			{
@@ -610,7 +633,7 @@ namespace rendering {
 								   xdraw::color{ 5, 6, 10, static_cast<std::uint8_t>( 95.0f * eased ) } );
 			}
 			// Fullscreen parallax atmospheric snowfall behind the open menu
-			if ( ( this->m_theme_preset == 1 || settings::g_misc.menu_snow.value ) && eased > 0.03f && vp_w > 100.0f &&
+			if ( settings::g_misc.menu_snow.value && eased > 0.03f && vp_w > 100.0f &&
 				 vp_h > 100.0f )
 			{
 				struct bg_flake {
@@ -660,8 +683,7 @@ namespace rendering {
 					bg_dl.circle_filled( px, py, f.radius, xdraw::color{ 235, 246, 255, a } );
 				}
 			}
-			const auto slide_y = ( 1.0f - eased ) * 16.0f;
-			float anim_y = this->m_y + slide_y;
+			float anim_y = this->m_y;
 			this->m_anim_y = anim_y;
 			if ( !xui::begin_window( "##menu", this->m_x, anim_y, this->m_w, this->m_h, false, 200.0f, 200.0f, eased ) )
 			{
@@ -669,10 +691,7 @@ namespace rendering {
 				return;
 			}
 			this->m_anim_y = anim_y;
-			if ( this->m_open_anim > 0.98f )
-			{
-				this->m_y = anim_y - slide_y;
-			}
+			this->m_y = anim_y;
 
 			xdraw::push_font( rendering::g_fonts.inter_bold[ rendering::fonts::size::normal ] );
 			auto& dl = xui::draw::current( );
@@ -681,30 +700,30 @@ namespace rendering {
 			const auto ww = this->m_w;
 			const auto wh = this->m_h;
 
-			// Theme backdrop effects (clipped to menu bounds):
-			// Theme 0: Obsidian Violet (ambient violet top wash + tactical dot grid)
-			// Theme 1: Frost Glacier (arctic cyan sheen + falling snow + sculpted snowdrift cap)
-			// Theme 2: Fatality Crimson (velvet crimson top wash + cyber stripes + breathing mascot)
+			// Theme backdrop character (clipped to menu bounds):
+			// 0: Default       — original Obsidian Violet (top glow wash + dot grid)
+			// 1: Soft Terminal — flat, clean, minimal glow, subtle technical dot grid
+			// 2: Cold Steel    — metallic top sheen gradient + crisp specular top bevel
+			// 3: Ember Dark    — restrained warm ember bottom wash + localized warm hairline
+			// 4: Neon          — electric accent-driven neon rail, bloom & chamfered corner brackets
 			{
 				dl.push_clip( wx, wy, ww, wh );
 				const auto accent = tokens::col_accent;
-				const auto accent_alt = this->m_theme_preset == 0   ? xdraw::color{ 105, 190, 255, 220 }
-										: this->m_theme_preset == 1 ? xdraw::color{ 195, 240, 255, 230 }
-																	: xdraw::color{ 255, 110, 165, 225 };
-				// Soft ambient top glow wash tinted by active theme
-				dl.rect_filled_gradient( wx, wy, ww, 115.0f,
-										 accent.alpha( 26 ), accent_alt.alpha( 18 ),
-										 accent.alpha( 0 ), accent_alt.alpha( 0 ) );
-				// Gradient top accent bar with soft neon bloom
-				dl.rect_filled_gradient( wx + 1.0f, wy + 1.0f, ww - 2.0f, 2.5f,
-										 accent.alpha( 235 ), accent_alt.alpha( 235 ),
-										 accent.alpha( 190 ), accent_alt.alpha( 190 ) );
-				xdraw::get_glow( ).rect_filled( wx + 10.0f, wy + 1.0f, ww - 20.0f, 3.0f, accent.alpha( 145 ) );
+				const float r_inset = std::max( xui::ctx( ).style.rounding, xui::ctx( ).style.chamfer ) + 1.0f;
 
 				if ( this->m_theme_preset == 0 )
 				{
-					// Subtle tactical dot-grid + bottom ambient glow across Obsidian Violet background
-					dl.rect_filled_gradient( wx, wy + wh - 90.0f, ww, 90.0f,
+					// Default (Obsidian Violet): ambient top/bottom wash inset cleanly inside chamfered corners
+					const xdraw::color accent_alt{ 105, 190, 255, 220 };
+					dl.rect_filled_gradient( wx + r_inset, wy + 1.0f, ww - r_inset * 2.0f, 110.0f,
+											 accent.alpha( 24 ), accent_alt.alpha( 16 ),
+											 accent.alpha( 0 ), accent_alt.alpha( 0 ) );
+					dl.rect_filled_gradient( wx + r_inset, wy + 1.0f, ww - r_inset * 2.0f, 2.5f,
+											 accent.alpha( 235 ), accent_alt.alpha( 235 ),
+											 accent.alpha( 190 ), accent_alt.alpha( 190 ) );
+					xdraw::get_glow( ).rect_filled( wx + r_inset + 4.0f, wy + 1.0f, ww - ( r_inset + 4.0f ) * 2.0f, 3.0f,
+													accent.alpha( 145 ) );
+					dl.rect_filled_gradient( wx + r_inset, wy + wh - 88.0f, ww - r_inset * 2.0f, 87.0f,
 											 accent.alpha( 0 ), accent_alt.alpha( 0 ),
 											 accent_alt.alpha( 14 ), accent.alpha( 18 ) );
 					const auto dot_col = accent.alpha( 18 );
@@ -716,46 +735,66 @@ namespace rendering {
 						}
 					}
 				}
+				else if ( this->m_theme_preset == 1 )
+				{
+					// Soft Terminal (TUI): subtle horizontal CRT scanlines + crisp 1px top hairline
+					const auto scan_col = xdraw::color{ 200, 220, 240, 8 };
+					for ( float sy = wy + 4.0f; sy < wy + wh - 2.0f; sy += 4.0f )
+					{
+						dl.line( wx + 2.0f, sy, wx + ww - 2.0f, sy, scan_col, 1.0f );
+					}
+					dl.line( wx + 10.0f, wy + 1.0f, wx + ww - 10.0f, wy + 1.0f, accent.alpha( 95 ), 1.0f );
+				}
 				else if ( this->m_theme_preset == 2 )
 				{
-					// Bottom-left diagonal crimson cyber stripes + warm bottom glow
-					dl.rect_filled_gradient( wx, wy + wh - 95.0f, ww, 95.0f,
+					// Cold Steel: brushed metallic top sheen inset cleanly inside chamfered corners
+					dl.rect_filled_gradient( wx + r_inset, wy + 1.0f, ww - r_inset * 2.0f, wh * 0.42f,
+											 xdraw::color{ 200, 222, 245, 18 }, xdraw::color{ 200, 222, 245, 18 },
+											 xdraw::color{ 200, 222, 245, 0 }, xdraw::color{ 200, 222, 245, 0 } );
+					dl.line( wx + r_inset, wy + 1.0f, wx + ww - r_inset, wy + 1.0f, xdraw::color{ 215, 232, 250, 62 }, 1.0f );
+					dl.line( wx + r_inset, wy + 2.0f, wx + ww - r_inset, wy + 2.0f, accent.alpha( 45 ), 1.0f );
+				}
+				else if ( this->m_theme_preset == 3 )
+				{
+					// Ember Dark: dense warm surface + restrained bottom ember warmth + localized top accent
+					dl.rect_filled_gradient( wx + r_inset, wy + wh - 108.0f, ww - r_inset * 2.0f, 107.0f,
 											 accent.alpha( 0 ), accent.alpha( 0 ),
-											 accent.alpha( 22 ), accent.alpha( 10 ) );
-					for ( int s_i = 0; s_i < 6; ++s_i )
-					{
-						const float sx = wx + 10.0f + s_i * 11.0f;
-						const float sy = wy + wh - 34.0f;
-						dl.line( sx, sy, sx + 12.0f, sy - 16.0f, accent.alpha( 42 ), 2.0f );
-					}
-					// Subtle breathing cyber-fox geometric mascot emblem in bottom-right corner.
-					static float mascot_t{ 0.0f };
-					mascot_t += std::clamp( dt, 0.0f, 0.05f );
-					const float pulse = 0.72f + 0.28f * std::sin( mascot_t * 2.2f );
-					const float mx = wx + ww - 84.0f;
-					const float my = wy + wh - 76.0f;
-					const auto line_col = accent.alpha( static_cast<std::uint8_t>( 78.0f * pulse ) );
-					const auto glow_col = accent.alpha( static_cast<std::uint8_t>( 48.0f * pulse ) );
-					const float head_poly[]{
-						mx - 34.0f, my - 30.0f,
-						mx - 14.0f, my - 10.0f,
-						mx + 14.0f, my - 10.0f,
-						mx + 34.0f, my - 30.0f,
-						mx + 30.0f, my + 8.0f,
-						mx,         my + 34.0f,
-						mx - 30.0f, my + 8.0f
+											 accent.alpha( 18 ), accent.alpha( 12 ) );
+					dl.line( wx + r_inset, wy + 1.0f, wx + ww - r_inset, wy + 1.0f, accent.alpha( 110 ), 1.5f );
+					xdraw::get_glow( ).line( wx + 24.0f, wy + 1.0f, wx + ww - 24.0f, wy + 1.0f, accent.alpha( 48 ), 2.5f );
+				}
+				else
+				{
+					// Neon: accent-driven electric glow rail + top/bottom neon wash inset cleanly inside chamfer
+					const xdraw::color neon_alt{
+						static_cast<std::uint8_t>( std::min( 255, int( accent.r ) + 55 ) ),
+						static_cast<std::uint8_t>( std::min( 255, int( accent.g ) + 55 ) ),
+						static_cast<std::uint8_t>( std::min( 255, int( accent.b ) + 55 ) ),
+						255
 					};
-					xdraw::get_glow( ).polyline( head_poly, glow_col, true, 3.0f );
-					dl.polyline( head_poly, line_col, true, 1.5f );
-					const auto eye_col = accent.alpha( static_cast<std::uint8_t>( 185.0f * pulse ) );
-					dl.line( mx - 16.0f, my + 2.0f, mx - 6.0f, my + 6.0f, eye_col, 2.0f );
-					dl.line( mx + 16.0f, my + 2.0f, mx + 6.0f, my + 6.0f, eye_col, 2.0f );
-					xdraw::get_glow( ).line( mx - 16.0f, my + 2.0f, mx - 6.0f, my + 6.0f, eye_col, 3.0f );
-					xdraw::get_glow( ).line( mx + 16.0f, my + 2.0f, mx + 6.0f, my + 6.0f, eye_col, 3.0f );
+					dl.rect_filled_gradient( wx + r_inset, wy + 1.0f, ww - r_inset * 2.0f, 92.0f,
+											 accent.alpha( 26 ), neon_alt.alpha( 18 ),
+											 accent.alpha( 0 ), neon_alt.alpha( 0 ) );
+					dl.rect_filled_gradient( wx + r_inset, wy + wh - 78.0f, ww - r_inset * 2.0f, 77.0f,
+											 accent.alpha( 0 ), neon_alt.alpha( 0 ),
+											 neon_alt.alpha( 14 ), accent.alpha( 20 ) );
+					dl.rect_filled_gradient( wx + r_inset, wy + 1.0f, ww - r_inset * 2.0f, 2.0f,
+											 accent.alpha( 245 ), neon_alt.alpha( 245 ),
+											 accent.alpha( 190 ), neon_alt.alpha( 190 ) );
+					xdraw::get_glow( ).rect_filled( wx + r_inset + 4.0f, wy + 1.0f, ww - ( r_inset + 4.0f ) * 2.0f, 3.0f,
+													accent.alpha( 150 ) );
 				}
 
-				// Subtle frost sheen inside menu when Frost theme or menu snow is enabled
-				if ( this->m_theme_preset == 1 || settings::g_misc.menu_snow.value )
+				// Subtle glowing top corner highlights on Neon (aligned to chamfer)
+				if ( this->m_theme_preset == 4 )
+				{
+					const float ch = xui::ctx( ).style.chamfer;
+					auto& g = xdraw::get_glow( );
+					g.line( wx + 1.0f, wy + ch, wx + ch, wy + 1.0f, accent.alpha( 90 ), 3.0f );
+					g.line( wx + ww - ch, wy + 1.0f, wx + ww - 1.0f, wy + ch, accent.alpha( 90 ), 3.0f );
+				}
+
+				if ( settings::g_misc.menu_snow.value )
 				{
 					dl.rect_filled_gradient( wx, wy, ww, 72.0f,
 											 xdraw::color{ 185, 232, 255, 20 }, xdraw::color{ 185, 232, 255, 20 },
@@ -763,8 +802,7 @@ namespace rendering {
 				}
 				dl.pop_clip( );
 
-				// Smooth continuous sculpted snowdrift resting cleanly on top of the menu edge (drawn on top layer, unclipped)
-				if ( ( this->m_theme_preset == 1 || settings::g_misc.menu_snow.value ) && eased > 0.05f )
+				if ( settings::g_misc.menu_snow.value && eased > 0.05f )
 				{
 					auto& top_dl = xdraw::get( xdraw::layer::top );
 					auto& top_glow = xdraw::get_glow( xdraw::layer::top );
@@ -931,15 +969,43 @@ namespace rendering {
 		const auto nav_h = tokens::subtab_bar_h;
 		const auto pad{ 4.0f };
 		const auto item_h = nav_h - pad * 2.0f;
+		const auto& st = xui::ctx( ).style;
+		const float skew = ( this->m_theme_preset == 0 || this->m_theme_preset == 4 ) ? 7.0f : 0.0f;
 
-		constexpr auto skew{ 7.0f };
+		// Top nav bar strip background (chamfered / TUI-boxed / rounded to match theme)
+		if ( st.chamfer > 0.0f )
+		{
+			detail::draw_chamfered_box( dl, nav_x, nav_y, w, nav_h, std::max( 5.0f, st.chamfer * 0.7f ),
+										tokens::col_card, st.child_border, st.border_thickness );
+		}
+		else if ( st.tui_mode )
+		{
+			dl.rect_filled( nav_x, nav_y, w, nav_h, tokens::col_card, xdraw::corner_radius{ 0.0f } );
+			dl.rect( nav_x, nav_y, w, nav_h, st.child_border, xdraw::corner_radius{ 0.0f }, 1.0f );
+		}
+		else
+		{
+			dl.rect_filled( nav_x, nav_y, w, nav_h, tokens::col_card, xdraw::corner_radius{ st.rounding } );
+		}
 
-		// Left logo parallelogram
+		// Left logo badge (parallelogram for chamfered Default/Neon, sharp box for TUI, rounded for others)
 		{
 			const auto pill_x = nav_x + pad;
 			const auto pill_y = nav_y + pad;
 			const auto pill_w = item_h + 14.0f;
-			detail::draw_parallelogram( dl, pill_x, pill_y, pill_w, item_h, skew, tokens::col_accent );
+			if ( skew > 0.0f )
+			{
+				detail::draw_parallelogram( dl, pill_x, pill_y, pill_w, item_h, skew, tokens::col_accent );
+			}
+			else if ( st.tui_mode )
+			{
+				dl.rect_filled( pill_x, pill_y, pill_w, item_h, tokens::col_accent, xdraw::corner_radius{ 0.0f } );
+			}
+			else
+			{
+				const float r = ( this->m_theme_preset == 2 ) ? 2.0f : 7.0f;
+				dl.rect_filled( pill_x, pill_y, pill_w, item_h, tokens::col_accent, xdraw::corner_radius{ r } );
+			}
 
 			const auto lw = static_cast<float>( this->m_textures.logo.width ) * .5f;
 			const auto lh = static_cast<float>( this->m_textures.logo.height ) * .5f;
@@ -962,7 +1028,7 @@ namespace rendering {
 			const auto ih = static_cast<float>( tex.height ) * .42f;
 			const auto btn_w = std::floor( iw + tw + 28.0f );
 			const auto btn = xui::rect{ cur_x, nav_y + pad, btn_w, item_h };
-			cur_x += btn_w - skew + tab_gap + 4.0f;
+			cur_x += btn_w + tab_gap + 4.0f;
 
 			const auto hovered = input.in_rect( btn );
 			const auto is_active = ( this->m_tab == i );
@@ -982,28 +1048,79 @@ namespace rendering {
 
 			if ( active_anim > 0.01f )
 			{
-				const auto fill_a = static_cast<std::uint8_t>( 32.0f * active_anim );
-				const auto border_a = static_cast<std::uint8_t>( 140.0f * active_anim );
-				detail::draw_parallelogram( dl, btn.x, btn.y, btn.w, btn.h, skew,
-											tokens::col_accent.alpha( fill_a ),
-											tokens::col_accent.alpha( border_a ), 1.0f );
+				const auto fill_a = static_cast<std::uint8_t>( 30.0f * active_anim );
+				const auto border_a = static_cast<std::uint8_t>( 135.0f * active_anim );
 				const auto line_a = static_cast<std::uint8_t>( 255.0f * active_anim );
-				dl.line( btn.x + 2.0f, btn.y + btn.h - 1.0f, btn.x + btn.w - skew - 2.0f, btn.y + btn.h - 1.0f,
-						 tokens::col_accent.alpha( line_a ), 2.0f );
-				xdraw::get_glow( ).line( btn.x + 2.0f, btn.y + btn.h - 1.0f, btn.x + btn.w - skew - 2.0f, btn.y + btn.h - 1.0f,
-										 tokens::col_accent.alpha( static_cast<std::uint8_t>( 160.0f * active_anim ) ), 3.0f );
+				if ( this->m_theme_preset == 1 )
+				{
+					// Soft Terminal (TUI): solid inverted terminal highlight block (ncurses/htop feel)
+					dl.rect_filled( btn.x, btn.y, btn.w, btn.h,
+									tokens::col_accent.alpha( static_cast<std::uint8_t>( 225.0f * active_anim ) ),
+									xdraw::corner_radius{ 0.0f } );
+				}
+				else if ( this->m_theme_preset == 2 )
+				{
+					// Cold Steel: machined metallic gradient tab + top accent bar
+					dl.rect_filled_gradient( btn.x, btn.y, btn.w, btn.h,
+											 xdraw::color{ 205, 224, 245, static_cast<std::uint8_t>( 28.0f * active_anim ) },
+											 xdraw::color{ 205, 224, 245, static_cast<std::uint8_t>( 28.0f * active_anim ) },
+											 xdraw::color{ 205, 224, 245, static_cast<std::uint8_t>( 6.0f * active_anim ) },
+											 xdraw::color{ 205, 224, 245, static_cast<std::uint8_t>( 6.0f * active_anim ) } );
+					dl.rect( btn.x, btn.y, btn.w, btn.h, xdraw::color{ 205, 224, 245, static_cast<std::uint8_t>( 70.0f * active_anim ) },
+							 xdraw::corner_radius{ 2.0f }, 1.0f );
+					dl.line( btn.x + 3.0f, btn.y + 1.0f, btn.x + btn.w - 3.0f, btn.y + 1.0f,
+							 tokens::col_accent.alpha( line_a ), 2.0f );
+				}
+				else if ( this->m_theme_preset == 3 )
+				{
+					// Ember Dark: warm soft pill + localized warm bottom glow
+					dl.rect_filled( btn.x, btn.y, btn.w, btn.h, tokens::col_accent.alpha( static_cast<std::uint8_t>( 34.0f * active_anim ) ),
+									xdraw::corner_radius{ 8.0f } );
+					dl.rect( btn.x, btn.y, btn.w, btn.h, tokens::col_accent.alpha( static_cast<std::uint8_t>( 90.0f * active_anim ) ),
+							 xdraw::corner_radius{ 8.0f }, 1.0f );
+					dl.line( btn.x + 8.0f, btn.y + btn.h - 1.5f, btn.x + btn.w - 8.0f, btn.y + btn.h - 1.5f,
+							 tokens::col_accent.alpha( line_a ), 2.0f );
+					xdraw::get_glow( ).line( btn.x + 8.0f, btn.y + btn.h - 1.5f, btn.x + btn.w - 8.0f, btn.y + btn.h - 1.5f,
+											 tokens::col_accent.alpha( static_cast<std::uint8_t>( 110.0f * active_anim ) ), 3.0f );
+				}
+				else
+				{
+					// Default & Neon: skewed parallelogram matching chamfered panels, flush bottom neon bar
+					detail::draw_parallelogram( dl, btn.x, btn.y, btn.w, btn.h, skew,
+												tokens::col_accent.alpha( fill_a ),
+												tokens::col_accent.alpha( border_a ), 1.0f );
+					dl.line( btn.x + 0.5f, btn.y + btn.h - 0.5f, btn.x + btn.w - skew - 0.5f, btn.y + btn.h - 0.5f,
+							 tokens::col_accent.alpha( line_a ), 2.0f );
+					xdraw::get_glow( ).line( btn.x + 0.5f, btn.y + btn.h - 0.5f, btn.x + btn.w - skew - 0.5f, btn.y + btn.h - 0.5f,
+											 tokens::col_accent.alpha( static_cast<std::uint8_t>( 160.0f * active_anim ) ), 3.0f );
+				}
 			}
 			else if ( hover_anim > 0.01f )
 			{
-				detail::draw_parallelogram( dl, btn.x, btn.y, btn.w, btn.h, skew,
-											tokens::col_elevated.alpha( static_cast<std::uint8_t>( 95.0f * hover_anim ) ),
-											tokens::col_accent.alpha( static_cast<std::uint8_t>( 55.0f * hover_anim ) ), 1.0f );
+				if ( skew > 0.0f )
+				{
+					detail::draw_parallelogram( dl, btn.x, btn.y, btn.w, btn.h, skew,
+												tokens::col_elevated.alpha( static_cast<std::uint8_t>( 95.0f * hover_anim ) ),
+												tokens::col_accent.alpha( static_cast<std::uint8_t>( 55.0f * hover_anim ) ), 1.0f );
+				}
+				else
+				{
+					const float hr = ( this->m_theme_preset == 1 ) ? 0.0f : ( this->m_theme_preset == 2 ? 2.0f : 8.0f );
+					dl.rect_filled( btn.x, btn.y, btn.w, btn.h,
+									tokens::col_elevated.alpha( static_cast<std::uint8_t>( 95.0f * hover_anim ) ),
+									xdraw::corner_radius{ hr } );
+					dl.rect( btn.x, btn.y, btn.w, btn.h,
+							 tokens::col_accent.alpha( static_cast<std::uint8_t>( 55.0f * hover_anim ) ),
+							 xdraw::corner_radius{ hr }, 1.0f );
+				}
 			}
 
 			auto fg_col = xui::lerp( tokens::col_text_dim.alpha( 170 ), tokens::col_text, hover_anim * 0.75f );
 			if ( is_active )
 			{
-				fg_col = xui::lerp( fg_col, tokens::col_text, active_anim );
+				fg_col = ( this->m_theme_preset == 1 )
+							 ? xui::lerp( fg_col, xdraw::color{ 10, 12, 14, 255 }, active_anim )
+							 : xui::lerp( fg_col, tokens::col_text, active_anim );
 			}
 
 			const auto icon_x = btn.x + skew * 0.5f + 8.0f;
@@ -1091,141 +1208,288 @@ namespace rendering {
 
 	void menu::draw_theme_swatches( float right_x, float center_y )
 	{
-		if ( this->m_search_open )
-		{
-			return;
-		}
+		( void )right_x;
+		( void )center_y;
+	}
 
-		auto& dl = xui::draw::current( );
-		const auto& input = xui::ctx( ).input;
-
-		static constexpr xdraw::color k_preset_colors[ 3 ]{
-			xdraw::color{ 160, 126, 255, 255 }, xdraw::color{ 130, 225, 255, 255 }, xdraw::color{ 255, 58, 108, 255 },
+	namespace {
+		struct theme_tokens {
+			xdraw::color bg;
+			xdraw::color panel;
+			xdraw::color panel_inner;
+			xdraw::color text;
+			xdraw::color text_dim;
+			xdraw::color border;
+			xdraw::color separator;
+			float rounding;
+			xdraw::color shadow_color;
+			xdraw::color default_accent;
 		};
 
-		constexpr auto swatch_count{ 3 };
-		constexpr auto dot_d{ 8.0f };
-		constexpr auto dot_gap{ 6.0f };
-		const auto block_w = swatch_count * dot_d + ( swatch_count - 1 ) * dot_gap;
-		const auto swatch_x = right_x - block_w - 10.0f;
+		constexpr theme_tokens k_themes[ 5 ]{
+			// 0: Default — original Obsidian Violet
+			{
+				.bg = { 8, 8, 13, 255 },
+				.panel = { 14, 13, 21, 255 },
+				.panel_inner = { 23, 21, 34, 255 },
+				.text = { 242, 238, 255, 248 },
+				.text_dim = { 176, 162, 228, 132 },
+				.border = { 168, 128, 255, 42 },
+				.separator = { 168, 128, 255, 30 },
+				.rounding = 4.0f,
+				.shadow_color = { 4, 4, 8, 160 },
+				.default_accent = { 168, 128, 255, 255 },
+			},
+			// 1: Soft Terminal — clean dark carbon, neutral-cool, calm
+			{
+				.bg = { 11, 12, 14, 255 },
+				.panel = { 17, 18, 21, 255 },
+				.panel_inner = { 24, 26, 30, 255 },
+				.text = { 232, 236, 242, 252 },
+				.text_dim = { 148, 156, 168, 195 },
+				.border = { 210, 216, 226, 28 },
+				.separator = { 210, 216, 226, 22 },
+				.rounding = 7.0f,
+				.shadow_color = { 4, 5, 7, 150 },
+				.default_accent = { 116, 178, 214, 255 },
+			},
+			// 1: Cold Steel — deep titanium-graphite, metallic bevels
+			{
+				.bg = { 13, 15, 19, 255 },
+				.panel = { 20, 24, 30, 255 },
+				.panel_inner = { 28, 33, 42, 255 },
+				.text = { 234, 240, 248, 252 },
+				.text_dim = { 144, 158, 176, 195 },
+				.border = { 205, 220, 238, 44 },
+				.separator = { 205, 220, 238, 30 },
+				.rounding = 6.0f,
+				.shadow_color = { 3, 6, 12, 165 },
+				.default_accent = { 110, 174, 224, 255 },
+			},
+			// 2: Ember Dark — rich obsidian-charcoal, warm ivory & terracotta
+			{
+				.bg = { 14, 11, 10, 255 },
+				.panel = { 22, 17, 15, 255 },
+				.panel_inner = { 31, 24, 21, 255 },
+				.text = { 242, 232, 222, 252 },
+				.text_dim = { 174, 158, 146, 195 },
+				.border = { 236, 212, 192, 32 },
+				.separator = { 236, 212, 192, 24 },
+				.rounding = 8.0f,
+				.shadow_color = { 10, 6, 4, 170 },
+				.default_accent = { 235, 118, 62, 255 },
+			},
+			// 3: Neon — pure deep pitch obsidian so ANY accent color pops with full glow
+			{
+				.bg = { 8, 8, 11, 255 },
+				.panel = { 13, 14, 18, 255 },
+				.panel_inner = { 20, 21, 27, 255 },
+				.text = { 242, 245, 250, 252 },
+				.text_dim = { 160, 166, 178, 195 },
+				.border = { 220, 226, 236, 32 },
+				.separator = { 220, 226, 236, 24 },
+				.rounding = 7.0f,
+				.shadow_color = { 3, 4, 8, 185 },
+				.default_accent = { 0, 224, 255, 255 },
+			},
+		};
 
-		for ( auto i = 0; i < swatch_count; ++i )
+		xdraw::color clamp_accent_contrast( xdraw::color c )
 		{
-			const auto dot_x = swatch_x + static_cast<float>( i ) * ( dot_d + dot_gap );
-			const auto hit = xui::rect{ dot_x - 2.0f, center_y - dot_d * 0.5f - 3.0f, dot_d + 4.0f, dot_d + 6.0f };
-			const auto hovered = input.in_rect( hit );
-			const auto is_active = ( this->m_theme_preset == i );
-			const auto hover_anim =
-				xui::anim::lerp( xui::fnv1a( "theme_swatch" ) + i, ( hovered || is_active ) ? 1.0f : 0.0f, 14.0f );
-			const auto radius = dot_d * 0.5f + hover_anim * 0.75f;
-			const auto cx = dot_x + dot_d * 0.5f;
-
-			if ( is_active )
+			const float lum = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+			if ( lum < 72.0f )
 			{
-				dl.circle_filled( cx, center_y, radius + 1.5f, tokens::col_text.alpha( 200 ) );
+				const float boost = ( lum > 1.0f ) ? ( 72.0f / lum ) : 1.0f;
+				c.r = static_cast<std::uint8_t>( std::clamp( lum > 1.0f ? c.r * boost : 72.0f, 0.0f, 255.0f ) );
+				c.g = static_cast<std::uint8_t>( std::clamp( lum > 1.0f ? c.g * boost : 72.0f, 0.0f, 255.0f ) );
+				c.b = static_cast<std::uint8_t>( std::clamp( lum > 1.0f ? c.b * boost : 72.0f, 0.0f, 255.0f ) );
 			}
-
-			dl.circle_filled( cx, center_y, radius, k_preset_colors[ i ] );
-
-			if ( !xui::ctx( ).overlay_blocking( ) && !xui::ctx( ).widget_clicked && hovered && input.mouse_clicked )
-			{
-				xui::ctx( ).widget_clicked = true;
-				xui::ctx( ).active_window = xui::null_id;
-				this->apply_theme_preset( i );
-			}
+			c.a = 255;
+			return c;
 		}
-	}
+	} // namespace
 
 	void menu::apply_theme_preset( int preset )
 	{
-		this->m_theme_preset = std::clamp( preset, 0, 2 );
+		this->m_theme_preset = std::clamp( preset, 0, 4 );
 		settings::g_misc.menu_theme.value = this->m_theme_preset;
 
-		switch ( this->m_theme_preset )
+		const auto& t = k_themes[ this->m_theme_preset ];
+		const float opacity = std::clamp( settings::g_misc.menu_opacity.value, 0.45f, 0.92f );
+		const auto panel_a = static_cast<std::uint8_t>( std::clamp( opacity * 255.0f, 114.0f, 235.0f ) );
+		const auto inner_a = static_cast<std::uint8_t>( std::clamp( ( opacity + 0.06f ) * 255.0f, 128.0f, 245.0f ) );
+
+		if ( !settings::g_misc.menu_accent_custom.value )
 		{
-		default:
-		case 0: // Obsidian Violet — Electric Violet + Midnight Indigo
-			tokens::col_accent = xdraw::color{ 168, 128, 255, 255 };
-			tokens::col_dark = xdraw::color{ 8, 8, 13, 255 };
-			tokens::col_text = xdraw::color{ 242, 238, 255, 248 };
-			tokens::col_text_dim = xdraw::color{ 176, 162, 228, 132 };
-			tokens::col_card = xdraw::color{ 14, 13, 21, 226 };
-			tokens::col_elevated = xdraw::color{ 23, 21, 34, 244 };
-			break;
-		case 1: // Frost Glacier — Arctic Ice Cyan
-			tokens::col_accent = xdraw::color{ 118, 224, 255, 255 };
-			tokens::col_dark = xdraw::color{ 6, 10, 16, 255 };
-			tokens::col_text = xdraw::color{ 236, 248, 255, 248 };
-			tokens::col_text_dim = xdraw::color{ 138, 218, 250, 126 };
-			tokens::col_card = xdraw::color{ 10, 16, 24, 222 };
-			tokens::col_elevated = xdraw::color{ 17, 26, 38, 244 };
-			break;
-		case 2: // Fatality Crimson — Velvet Neon Rose
-			tokens::col_accent = xdraw::color{ 255, 54, 108, 255 };
-			tokens::col_dark = xdraw::color{ 12, 6, 10, 255 };
-			tokens::col_text = xdraw::color{ 255, 236, 242, 248 };
-			tokens::col_text_dim = xdraw::color{ 255, 112, 148, 126 };
-			tokens::col_card = xdraw::color{ 18, 10, 15, 224 };
-			tokens::col_elevated = xdraw::color{ 29, 16, 23, 244 };
-			break;
+			settings::g_misc.menu_accent.value = t.default_accent;
 		}
+		const auto accent = clamp_accent_contrast( settings::g_misc.menu_accent.value );
+
+		tokens::col_accent = accent;
+		tokens::col_dark = t.bg.alpha( panel_a );
+		tokens::col_text = t.text;
+		tokens::col_text_dim = t.text_dim;
+		tokens::col_card = t.panel.alpha( panel_a );
+		tokens::col_elevated = t.panel_inner.alpha( inner_a );
 		this->sync_theme_style( );
 	}
 
 	void menu::sync_theme_style( ) const
 	{
+		const int preset = std::clamp( this->m_theme_preset, 0, 4 );
+		const auto& t = k_themes[ preset ];
 		auto& style = xui::ctx( ).style;
-		style.rounding = 4.0f;
-		style.button_rounding = 3.0f;
-		style.combo_rounding = 3.0f;
-		style.keybind_rounding = 3.0f;
-		style.popup_rounding = 4.0f;
-		style.combo_popup_rounding = 4.0f;
-		style.picker_popup_rounding = 4.0f;
-		style.text_input_rounding = 3.0f;
-		style.border_thickness = 1.0f;
+		style.theme_mode = preset;
 
-		style.window_bg = tokens::col_dark.alpha( 244 );
-		style.window_border = tokens::col_accent.alpha( 52 );
+		// Distinct geometry, density & widget feel per theme
+		if ( preset == 0 ) // Default: original Obsidian Violet (cohesively chamfered)
+		{
+			style.rounding = 0.0f;
+			style.chamfer = 8.0f;
+			style.tui_mode = false;
+			style.checkbox_rounding = 0.0f;
+			style.button_rounding = 2.0f;
+			style.combo_rounding = 2.0f;
+			style.keybind_rounding = 2.0f;
+			style.popup_rounding = 2.0f;
+			style.combo_popup_rounding = 2.0f;
+			style.picker_popup_rounding = 2.0f;
+			style.text_input_rounding = 2.0f;
+			style.color_swatch_rounding = 2.0f;
+			style.border_thickness = 1.0f;
+			style.checkbox_size = 13.0f;
+			style.slider_h = 3.0f;
+			style.slider_rounding = 0.0f;
+			style.item_spacing_y = 8.0f;
+		}
+		else if ( preset == 1 ) // Soft Terminal: authentic TUI terminal (0px sharp boxes, [x], block sliders, CRT scanlines)
+		{
+			style.rounding = 0.0f;
+			style.chamfer = 0.0f;
+			style.tui_mode = true;
+			style.checkbox_rounding = 0.0f;
+			style.button_rounding = 0.0f;
+			style.combo_rounding = 0.0f;
+			style.keybind_rounding = 0.0f;
+			style.popup_rounding = 0.0f;
+			style.combo_popup_rounding = 0.0f;
+			style.picker_popup_rounding = 0.0f;
+			style.text_input_rounding = 0.0f;
+			style.color_swatch_rounding = 0.0f;
+			style.border_thickness = 1.0f;
+			style.checkbox_size = 13.0f;
+			style.slider_h = 7.0f;
+			style.slider_rounding = 0.0f;
+			style.item_spacing_y = 7.0f;
+		}
+		else if ( preset == 2 ) // Cold Steel: razor-sharp machined metal (chamfered 6px)
+		{
+			style.rounding = 0.0f;
+			style.chamfer = 6.0f;
+			style.tui_mode = false;
+			style.checkbox_rounding = 0.0f;
+			style.button_rounding = 1.0f;
+			style.combo_rounding = 1.0f;
+			style.keybind_rounding = 1.0f;
+			style.popup_rounding = 2.0f;
+			style.combo_popup_rounding = 2.0f;
+			style.picker_popup_rounding = 2.0f;
+			style.text_input_rounding = 1.0f;
+			style.color_swatch_rounding = 1.0f;
+			style.border_thickness = 1.25f;
+			style.checkbox_size = 14.0f;
+			style.slider_h = 5.0f;
+			style.slider_rounding = 0.0f;
+			style.item_spacing_y = 8.0f;
+		}
+		else if ( preset == 3 ) // Ember Dark: plush, rounded, circular checkboxes & pill sliders
+		{
+			style.rounding = 10.0f;
+			style.chamfer = 0.0f;
+			style.tui_mode = false;
+			style.checkbox_rounding = 6.5f;
+			style.button_rounding = 8.0f;
+			style.combo_rounding = 8.0f;
+			style.keybind_rounding = 7.0f;
+			style.popup_rounding = 10.0f;
+			style.combo_popup_rounding = 8.0f;
+			style.picker_popup_rounding = 10.0f;
+			style.text_input_rounding = 8.0f;
+			style.color_swatch_rounding = 6.0f;
+			style.border_thickness = 1.0f;
+			style.checkbox_size = 14.0f;
+			style.slider_h = 4.5f;
+			style.slider_rounding = 2.5f;
+			style.item_spacing_y = 9.0f;
+		}
+		else // Neon: crisp cyber-tactical (big 10px chamfered panels + neon glow)
+		{
+			style.rounding = 0.0f;
+			style.chamfer = 10.0f;
+			style.tui_mode = false;
+			style.checkbox_rounding = 0.0f;
+			style.button_rounding = 2.0f;
+			style.combo_rounding = 2.0f;
+			style.keybind_rounding = 2.0f;
+			style.popup_rounding = 2.0f;
+			style.combo_popup_rounding = 2.0f;
+			style.picker_popup_rounding = 2.0f;
+			style.text_input_rounding = 2.0f;
+			style.color_swatch_rounding = 2.0f;
+			style.border_thickness = 1.25f;
+			style.checkbox_size = 13.5f;
+			style.slider_h = 3.5f;
+			style.slider_rounding = 0.0f;
+			style.item_spacing_y = 8.0f;
+		}
+
+		const auto accent = tokens::col_accent;
+		const auto ctrl_border = ( preset == 2 ) ? xdraw::color{ 205, 224, 245, 58 }
+							   : ( preset == 1 ) ? t.border
+												 : accent.alpha( 58 );
+		const auto popup_border = ( preset == 2 ) ? xdraw::color{ 205, 224, 245, 95 } : accent.alpha( 95 );
+
+		style.window_bg = tokens::col_dark;
+		style.window_border = ( preset == 2 ) ? xdraw::color{ 205, 224, 245, 68 }
+							: ( preset == 1 ) ? t.border
+											  : accent.alpha( 72 );
 		style.child_bg = tokens::col_card;
-		style.child_border = tokens::col_accent.alpha( 30 );
-		style.checkbox_size = 13.0f;
-		style.checkbox_rounding = 2.0f;
-		style.checkbox_bg = tokens::col_elevated.alpha( 195 );
-		style.checkbox_border = tokens::col_accent.alpha( 115 );
-		style.checkbox_mark = tokens::col_accent;
-		style.checkbox_mark_icon = tokens::col_dark;
-		style.slider_h = 3.0f;
-		style.slider_rounding = 1.0f;
-		style.slider_track = xdraw::color{ 255, 255, 255, 28 };
-		style.slider_fill = tokens::col_accent;
-		style.button_bg = tokens::col_card;
-		style.button_border = tokens::col_accent.alpha( 42 );
-		style.button_hovered = tokens::col_elevated.alpha( 220 );
-		style.button_active = tokens::col_accent;
-		style.keybind_bg = tokens::col_card;
-		style.keybind_border = tokens::col_accent.alpha( 42 );
-		style.keybind_waiting = tokens::col_accent;
-		style.combo_bg = tokens::col_card;
-		style.combo_border = tokens::col_accent.alpha( 42 );
+		style.child_border = ( preset == 2 ) ? xdraw::color{ 205, 224, 245, 44 }
+						   : ( preset == 1 ) ? t.border
+											 : accent.alpha( 40 );
+		style.checkbox_bg = tokens::col_elevated;
+		style.checkbox_border = accent.alpha( 120 );
+		style.checkbox_mark = accent;
+		style.checkbox_mark_icon = t.bg;
+		style.slider_track = t.border;
+		style.slider_fill = accent;
+		style.button_bg = tokens::col_elevated;
+		style.button_border = ctrl_border;
+		style.button_hovered = accent.alpha( 48 );
+		style.button_active = accent;
+		style.keybind_bg = tokens::col_elevated;
+		style.keybind_border = ctrl_border;
+		style.keybind_waiting = accent;
+		style.combo_bg = tokens::col_elevated;
+		style.combo_border = ctrl_border;
 		style.combo_arrow = tokens::col_text_dim;
-		style.combo_hovered = tokens::col_elevated.alpha( 220 );
-		style.combo_popup_bg = tokens::col_elevated.alpha( 244 );
-		style.combo_popup_border = tokens::col_accent.alpha( 85 );
-		style.combo_popup_item_hovered = tokens::col_accent.alpha( 55 );
-		style.combo_popup_item_selected = tokens::col_accent.alpha( 42 );
-		style.popup_bg = tokens::col_elevated.alpha( 244 );
-		style.popup_border = tokens::col_accent.alpha( 85 );
-		style.picker_bg = tokens::col_card;
-		style.picker_border = tokens::col_accent.alpha( 52 );
-		style.picker_popup_bg = tokens::col_elevated.alpha( 244 );
-		style.picker_popup_border = tokens::col_accent.alpha( 85 );
-		style.text_input_bg = tokens::col_card;
-		style.text_input_border = tokens::col_accent.alpha( 55 );
-		style.separator = tokens::col_accent.alpha( 30 );
+		style.combo_hovered = accent.alpha( 42 );
+		style.combo_popup_bg = t.panel_inner.alpha( 244 );
+		style.combo_popup_border = popup_border;
+		style.combo_popup_item_hovered = accent.alpha( 56 );
+		style.combo_popup_item_selected = accent.alpha( 42 );
+		style.popup_bg = t.panel_inner.alpha( 244 );
+		style.popup_border = popup_border;
+		style.picker_bg = tokens::col_elevated;
+		style.picker_border = ctrl_border;
+		style.picker_popup_bg = t.panel_inner.alpha( 244 );
+		style.picker_popup_border = popup_border;
+		style.text_input_bg = tokens::col_elevated;
+		style.text_input_border = ctrl_border;
+		style.separator = ( preset == 1 ) ? xdraw::color{ 205, 224, 245, 34 } : accent.alpha( 34 );
 		style.text = tokens::col_text;
 		style.text_dim = tokens::col_text_dim;
-		style.accent = tokens::col_accent;
+		style.accent = accent;
 	}
 
 	void menu::draw_top_bar( float w )
@@ -1249,10 +1513,31 @@ namespace rendering {
 		const auto subtabs_w = w - util_w - tokens::gap;
 		const auto btn_w = ( subtabs_w - inner_pad * 2.0f ) / static_cast<float>( subtab_count );
 
-		dl.rect_filled( content_x, bar_y, subtabs_w, tokens::subtab_bar_h, tokens::col_card,
-						xdraw::corner_radius{ tokens::card_rounding } );
-		dl.rect_filled( content_x + subtabs_w + tokens::gap, bar_y, util_w, tokens::subtab_bar_h, tokens::col_card,
-						xdraw::corner_radius{ tokens::card_rounding } );
+		const auto& st = xui::ctx( ).style;
+		if ( st.chamfer > 0.0f )
+		{
+			const float cut = std::max( 5.0f, st.chamfer * 0.7f );
+			detail::draw_chamfered_box( dl, content_x, bar_y, subtabs_w, tokens::subtab_bar_h, cut,
+										tokens::col_card, st.child_border, st.border_thickness );
+			detail::draw_chamfered_box( dl, content_x + subtabs_w + tokens::gap, bar_y, util_w, tokens::subtab_bar_h, cut,
+										tokens::col_card, st.child_border, st.border_thickness );
+		}
+		else if ( st.tui_mode )
+		{
+			dl.rect_filled( content_x, bar_y, subtabs_w, tokens::subtab_bar_h, tokens::col_card, xdraw::corner_radius{ 0.0f } );
+			dl.rect( content_x, bar_y, subtabs_w, tokens::subtab_bar_h, st.child_border, xdraw::corner_radius{ 0.0f }, 1.0f );
+			dl.rect_filled( content_x + subtabs_w + tokens::gap, bar_y, util_w, tokens::subtab_bar_h, tokens::col_card,
+							xdraw::corner_radius{ 0.0f } );
+			dl.rect( content_x + subtabs_w + tokens::gap, bar_y, util_w, tokens::subtab_bar_h, st.child_border,
+					 xdraw::corner_radius{ 0.0f }, 1.0f );
+		}
+		else
+		{
+			dl.rect_filled( content_x, bar_y, subtabs_w, tokens::subtab_bar_h, tokens::col_card,
+							xdraw::corner_radius{ st.rounding } );
+			dl.rect_filled( content_x + subtabs_w + tokens::gap, bar_y, util_w, tokens::subtab_bar_h, tokens::col_card,
+							xdraw::corner_radius{ st.rounding } );
+		}
 
 		const auto by = bar_y + ( tokens::subtab_bar_h - subtab_h ) * 0.5f;
 		const auto pill_target_x = inner_pad + btn_w * static_cast<float>( this->m_subtab );
@@ -1270,14 +1555,41 @@ namespace rendering {
 
 		if ( subtab_count > 0 )
 		{
-			constexpr auto sub_skew{ 7.0f };
 			const auto pill_x = content_x + this->m_subtab_pill_x;
-			detail::draw_parallelogram( dl, pill_x + 2.0f, by, btn_w - 4.0f, subtab_h, sub_skew,
-										tokens::col_accent.alpha( 28 ), tokens::col_accent.alpha( 115 ), 1.0f );
-			dl.line( pill_x + 4.0f, by + subtab_h - 1.0f, pill_x + btn_w - sub_skew - 4.0f, by + subtab_h - 1.0f,
-					 tokens::col_accent, 2.0f );
-			xdraw::get_glow( ).line( pill_x + 4.0f, by + subtab_h - 1.0f, pill_x + btn_w - sub_skew - 4.0f, by + subtab_h - 1.0f,
-									 tokens::col_accent.alpha( 150 ), 3.0f );
+			const auto px = pill_x + 2.0f;
+			const auto pw = btn_w - 4.0f;
+			if ( this->m_theme_preset == 1 )
+			{
+				// Soft Terminal (TUI): crisp inverted accent block
+				dl.rect_filled( px, by, pw, subtab_h, tokens::col_accent.alpha( 220 ), xdraw::corner_radius{ 0.0f } );
+			}
+			else if ( this->m_theme_preset == 2 )
+			{
+				dl.rect_filled_gradient( px, by, pw, subtab_h,
+										 xdraw::color{ 205, 224, 245, 26 }, xdraw::color{ 205, 224, 245, 26 },
+										 xdraw::color{ 205, 224, 245, 6 }, xdraw::color{ 205, 224, 245, 6 } );
+				dl.rect( px, by, pw, subtab_h, xdraw::color{ 205, 224, 245, 65 }, xdraw::corner_radius{ 2.0f }, 1.0f );
+				dl.line( px + 3.0f, by + 1.0f, px + pw - 3.0f, by + 1.0f, tokens::col_accent, 2.0f );
+			}
+			else if ( this->m_theme_preset == 3 )
+			{
+				dl.rect_filled( px, by, pw, subtab_h, tokens::col_accent.alpha( 32 ), xdraw::corner_radius{ 8.0f } );
+				dl.rect( px, by, pw, subtab_h, tokens::col_accent.alpha( 85 ), xdraw::corner_radius{ 8.0f }, 1.0f );
+				dl.line( px + 8.0f, by + subtab_h - 1.5f, px + pw - 8.0f, by + subtab_h - 1.5f,
+						 tokens::col_accent, 2.0f );
+				xdraw::get_glow( ).line( px + 8.0f, by + subtab_h - 1.5f, px + pw - 8.0f, by + subtab_h - 1.5f,
+										 tokens::col_accent.alpha( 105 ), 3.0f );
+			}
+			else
+			{
+				constexpr auto sub_skew{ 7.0f };
+				detail::draw_parallelogram( dl, px, by, pw, subtab_h, sub_skew,
+											tokens::col_accent.alpha( 28 ), tokens::col_accent.alpha( 115 ), 1.0f );
+				dl.line( px + 0.5f, by + subtab_h - 0.5f, px + pw - sub_skew - 0.5f, by + subtab_h - 0.5f,
+						 tokens::col_accent, 2.0f );
+				xdraw::get_glow( ).line( px + 0.5f, by + subtab_h - 0.5f, px + pw - sub_skew - 0.5f, by + subtab_h - 0.5f,
+										 tokens::col_accent.alpha( 150 ), 3.0f );
+			}
 		}
 
 		for ( auto i = 0; i < subtab_count; ++i )

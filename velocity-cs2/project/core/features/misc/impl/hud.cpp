@@ -24,11 +24,342 @@
 #include <cmath>
 #include <ctime>
 #include <numbers>
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <dbus/dbus.h>
 namespace velocity::game {
 	namespace {
 		hud game_hud;
 		std::shared_ptr<xdraw::texture> watermark_logo, keybind_icon;
 		std::chrono::steady_clock::time_point last_keybind_time{};
+
+		void draw_themed_hud_box( xdraw::draw_list& dl, float x, float y, float w, float h, const xui::style& s, float alpha_mult = 1.0f )
+		{
+			const auto scale_a = [&]( xdraw::color c ) {
+				c.a = static_cast<std::uint8_t>( std::clamp( c.a * alpha_mult, 0.0f, 255.0f ) );
+				return c;
+			};
+			const auto bg = scale_a( s.window_bg );
+			const auto border = scale_a( s.window_border.a > 0 ? s.window_border : s.accent.alpha( 75 ) );
+			const auto accent = scale_a( s.accent );
+			const auto u8_a = static_cast<std::uint8_t>( std::clamp( 255.0f * alpha_mult, 0.0f, 255.0f ) );
+
+			if ( s.chamfer > 0.0f )
+			{
+				const float cut = std::clamp( s.chamfer * 0.65f, 4.0f, std::min( w, h ) * 0.42f );
+				const float pts[ 16 ]{
+					x + cut,     y,
+					x + w - cut, y,
+					x + w,       y + cut,
+					x + w,       y + h - cut,
+					x + w - cut, y + h,
+					x + cut,     y + h,
+					x,           y + h - cut,
+					x,           y + cut
+				};
+				dl.rect_filled_blurred( x, y, w, h, xdraw::corner_radius{ cut }, xdraw::color{ 255, 255, 255, u8_a } );
+				dl.convex_filled( pts, bg );
+				if ( s.theme_mode == 2 ) // Cold Steel: brushed top sheen (inset inside chamfer) + specular bevel + 4 rivets
+				{
+					dl.rect_filled_gradient( x + cut, y + 1.0f, std::max( 1.0f, w - cut * 2.0f ), std::min( h - 2.0f, 28.0f ),
+											 scale_a( { 215, 232, 250, 18 } ), scale_a( { 215, 232, 250, 18 } ),
+											 scale_a( { 215, 232, 250, 0 } ), scale_a( { 215, 232, 250, 0 } ) );
+					dl.line( x + cut, y + 1.0f, x + w - cut, y + 1.0f, scale_a( { 225, 238, 252, 85 } ), 1.0f );
+					const auto rv = scale_a( { 205, 224, 245, 95 } );
+					dl.rect_filled( x + cut + 1.0f, y + 3.0f, 1.5f, 1.5f, rv );
+					dl.rect_filled( x + w - cut - 2.5f, y + 3.0f, 1.5f, 1.5f, rv );
+					dl.rect_filled( x + cut + 1.0f, y + h - 4.5f, 1.5f, 1.5f, rv );
+					dl.rect_filled( x + w - cut - 2.5f, y + h - 4.5f, 1.5f, 1.5f, rv );
+				}
+				else if ( s.theme_mode == 4 ) // Neon: outer glow polyline + hot top beam
+				{
+					xdraw::get_glow( ).polyline( pts, accent.alpha( static_cast<std::uint8_t>( 70.0f * alpha_mult ) ), true, 3.0f );
+					dl.line( x + cut, y + 1.0f, x + w - cut, y + 1.0f, accent, 1.5f );
+					xdraw::get_glow( ).line( x + cut, y + 1.0f, x + w - cut, y + 1.0f, accent.alpha( static_cast<std::uint8_t>( 140.0f * alpha_mult ) ), 3.0f );
+				}
+				else // Default: Obsidian Violet top accent beam
+				{
+					dl.line( x + cut, y + 1.0f, x + w - cut, y + 1.0f, accent, 1.5f );
+				}
+				dl.polyline( pts, border, true, 1.0f );
+				return;
+			}
+
+			const float r = s.tui_mode ? 0.0f : std::min( s.rounding, 9.0f );
+			dl.rect_filled_blurred( x, y, w, h, xdraw::corner_radius{ r }, xdraw::color{ 255, 255, 255, u8_a } );
+			dl.rect_filled( x, y, w, h, bg, xdraw::corner_radius{ r } );
+			if ( s.theme_mode == 3 ) // Ember Dark: warm bottom ember glow + warm top rim
+			{
+				const float gh = std::min( h * 0.55f, 34.0f );
+				dl.rect_filled_gradient( x + 1.0f, y + h - gh, w - 2.0f, gh - 1.0f,
+										 accent.alpha( 0 ), accent.alpha( 0 ),
+										 scale_a( accent.alpha( 20 ) ), scale_a( accent.alpha( 14 ) ) );
+				dl.line( x + r, y + 1.0f, x + w - r, y + 1.0f, scale_a( { 255, 226, 204, 30 } ), 1.0f );
+			}
+			dl.rect( x, y, w, h, border, xdraw::corner_radius{ r }, 1.0f );
+			if ( s.tui_mode ) // Soft Terminal (TUI): bright L-corner brackets
+			{
+				const float cl = std::min( 6.0f, std::min( w, h ) * 0.35f );
+				const auto cc = accent.alpha( static_cast<std::uint8_t>( 210.0f * alpha_mult ) );
+				dl.line( x, y, x + cl, y, cc, 1.25f );
+				dl.line( x, y, x, y + cl, cc, 1.25f );
+				dl.line( x + w - cl, y, x + w, y, cc, 1.25f );
+				dl.line( x + w, y, x + w, y + cl, cc, 1.25f );
+				dl.line( x, y + h - cl, x, y + h, cc, 1.25f );
+				dl.line( x, y + h, x + cl, y + h, cc, 1.25f );
+				dl.line( x + w, y + h - cl, x + w, y + h, cc, 1.25f );
+				dl.line( x + w - cl, y + h, x + w, y + h, cc, 1.25f );
+			}
+		}
+
+		// Native Linux MPRIS D-Bus Spotify / Media Player Poller (zero forks, background thread)
+		namespace spotify_mpris {
+			struct track_snapshot {
+				bool active{ false };
+				bool playing{ false };
+				std::string title;
+				std::string artist;
+				std::string player_name;
+				std::int64_t length_us{ 0 };
+				std::int64_t position_us{ 0 };
+				std::chrono::steady_clock::time_point sampled_at{};
+			};
+
+			std::mutex g_mtx;
+			track_snapshot g_snap;
+			std::atomic<int> g_pending_cmd{ 0 }; // 1=Prev, 2=PlayPause, 3=Next
+			std::atomic<bool> g_want_poll{ false };
+			std::atomic<bool> g_thread_started{ false };
+
+			std::string find_mpris_service( DBusConnection* conn )
+			{
+				DBusMessage* msg = dbus_message_new_method_call(
+					"org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames" );
+				if ( !msg ) return {};
+				DBusError err;
+				dbus_error_init( &err );
+				DBusMessage* reply = dbus_connection_send_with_reply_and_block( conn, msg, 180, &err );
+				dbus_message_unref( msg );
+				if ( dbus_error_is_set( &err ) ) dbus_error_free( &err );
+				if ( !reply ) return {};
+
+				std::string best;
+				DBusMessageIter it, arr;
+				if ( dbus_message_iter_init( reply, &it ) && dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_ARRAY )
+				{
+					dbus_message_iter_recurse( &it, &arr );
+					while ( dbus_message_iter_get_arg_type( &arr ) == DBUS_TYPE_STRING )
+					{
+						const char* name = nullptr;
+						dbus_message_iter_get_basic( &arr, &name );
+						if ( name && std::strncmp( name, "org.mpris.MediaPlayer2.", 23 ) == 0 )
+						{
+							std::string s( name );
+							if ( s.find( "spotify" ) != std::string::npos )
+							{
+								best = s;
+								break;
+							}
+							if ( best.empty( ) ) best = s;
+						}
+						dbus_message_iter_next( &arr );
+					}
+				}
+				dbus_message_unref( reply );
+				return best;
+			}
+
+			DBusMessage* get_prop( DBusConnection* conn, const std::string& svc, const char* prop )
+			{
+				DBusMessage* msg = dbus_message_new_method_call(
+					svc.c_str( ), "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "Get" );
+				if ( !msg ) return nullptr;
+				const char* iface = "org.mpris.MediaPlayer2.Player";
+				dbus_message_append_args( msg, DBUS_TYPE_STRING, &iface, DBUS_TYPE_STRING, &prop, DBUS_TYPE_INVALID );
+				DBusError err;
+				dbus_error_init( &err );
+				DBusMessage* reply = dbus_connection_send_with_reply_and_block( conn, msg, 180, &err );
+				dbus_message_unref( msg );
+				if ( dbus_error_is_set( &err ) ) dbus_error_free( &err );
+				return reply;
+			}
+
+			void send_player_cmd( DBusConnection* conn, const std::string& svc, const char* method )
+			{
+				DBusMessage* msg = dbus_message_new_method_call(
+					svc.c_str( ), "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", method );
+				if ( !msg ) return;
+				dbus_connection_send( conn, msg, nullptr );
+				dbus_connection_flush( conn );
+				dbus_message_unref( msg );
+			}
+
+			void worker_loop( )
+			{
+				DBusConnection* conn = nullptr;
+				std::string active_svc;
+				while ( true )
+				{
+					if ( !g_want_poll.load( std::memory_order_acquire ) )
+					{
+						std::this_thread::sleep_for( std::chrono::milliseconds( 250 ) );
+						continue;
+					}
+					if ( !conn )
+					{
+						DBusError err;
+						dbus_error_init( &err );
+						conn = dbus_bus_get_private( DBUS_BUS_SESSION, &err );
+						if ( dbus_error_is_set( &err ) ) dbus_error_free( &err );
+						if ( conn ) dbus_connection_set_exit_on_disconnect( conn, FALSE );
+					}
+					if ( !conn )
+					{
+						std::this_thread::sleep_for( std::chrono::milliseconds( 1000 ) );
+						continue;
+					}
+
+					const int cmd = g_pending_cmd.exchange( 0, std::memory_order_acq_rel );
+					if ( cmd > 0 && !active_svc.empty( ) )
+					{
+						const char* method = ( cmd == 1 ) ? "Previous" : ( cmd == 2 ? "PlayPause" : "Next" );
+						send_player_cmd( conn, active_svc, method );
+					}
+
+					active_svc = find_mpris_service( conn );
+					track_snapshot snap{};
+					snap.sampled_at = std::chrono::steady_clock::now( );
+					if ( !active_svc.empty( ) )
+					{
+						snap.player_name = active_svc.size( ) > 23 ? active_svc.substr( 23 ) : active_svc;
+						if ( auto* rep = get_prop( conn, active_svc, "PlaybackStatus" ) )
+						{
+							DBusMessageIter it, var;
+							if ( dbus_message_iter_init( rep, &it ) && dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_VARIANT )
+							{
+								dbus_message_iter_recurse( &it, &var );
+								if ( dbus_message_iter_get_arg_type( &var ) == DBUS_TYPE_STRING )
+								{
+									const char* st = nullptr;
+									dbus_message_iter_get_basic( &var, &st );
+									if ( st )
+									{
+										snap.playing = ( std::strcmp( st, "Playing" ) == 0 );
+										snap.active = ( std::strcmp( st, "Stopped" ) != 0 );
+									}
+								}
+							}
+							dbus_message_unref( rep );
+						}
+						if ( auto* rep = get_prop( conn, active_svc, "Position" ) )
+						{
+							DBusMessageIter it, var;
+							if ( dbus_message_iter_init( rep, &it ) && dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_VARIANT )
+							{
+								dbus_message_iter_recurse( &it, &var );
+								if ( dbus_message_iter_get_arg_type( &var ) == DBUS_TYPE_INT64 )
+								{
+									dbus_int64_t pos = 0;
+									dbus_message_iter_get_basic( &var, &pos );
+									snap.position_us = pos;
+								}
+							}
+							dbus_message_unref( rep );
+						}
+						if ( auto* rep = get_prop( conn, active_svc, "Metadata" ) )
+						{
+							DBusMessageIter it, var, dict;
+							if ( dbus_message_iter_init( rep, &it ) && dbus_message_iter_get_arg_type( &it ) == DBUS_TYPE_VARIANT )
+							{
+								dbus_message_iter_recurse( &it, &var );
+								if ( dbus_message_iter_get_arg_type( &var ) == DBUS_TYPE_ARRAY )
+								{
+									dbus_message_iter_recurse( &var, &dict );
+									while ( dbus_message_iter_get_arg_type( &dict ) == DBUS_TYPE_DICT_ENTRY )
+									{
+										DBusMessageIter entry, val;
+										dbus_message_iter_recurse( &dict, &entry );
+										const char* key = nullptr;
+										if ( dbus_message_iter_get_arg_type( &entry ) == DBUS_TYPE_STRING )
+										{
+											dbus_message_iter_get_basic( &entry, &key );
+										}
+										if ( key && dbus_message_iter_next( &entry ) &&
+											 dbus_message_iter_get_arg_type( &entry ) == DBUS_TYPE_VARIANT )
+										{
+											dbus_message_iter_recurse( &entry, &val );
+											const int vt = dbus_message_iter_get_arg_type( &val );
+											if ( std::strcmp( key, "xesam:title" ) == 0 && vt == DBUS_TYPE_STRING )
+											{
+												const char* s = nullptr;
+												dbus_message_iter_get_basic( &val, &s );
+												if ( s ) snap.title = s;
+											}
+											else if ( std::strcmp( key, "xesam:artist" ) == 0 && vt == DBUS_TYPE_ARRAY )
+											{
+												DBusMessageIter a_it;
+												dbus_message_iter_recurse( &val, &a_it );
+												while ( dbus_message_iter_get_arg_type( &a_it ) == DBUS_TYPE_STRING )
+												{
+													const char* a = nullptr;
+													dbus_message_iter_get_basic( &a_it, &a );
+													if ( a && *a )
+													{
+														if ( !snap.artist.empty( ) ) snap.artist += ", ";
+														snap.artist += a;
+													}
+													dbus_message_iter_next( &a_it );
+												}
+											}
+											else if ( std::strcmp( key, "mpris:length" ) == 0 )
+											{
+												if ( vt == DBUS_TYPE_INT64 )
+												{
+													dbus_int64_t l = 0;
+													dbus_message_iter_get_basic( &val, &l );
+													snap.length_us = l;
+												}
+												else if ( vt == DBUS_TYPE_UINT64 )
+												{
+													dbus_uint64_t l = 0;
+													dbus_message_iter_get_basic( &val, &l );
+													snap.length_us = static_cast<std::int64_t>( l );
+												}
+											}
+										}
+										dbus_message_iter_next( &dict );
+									}
+								}
+							}
+							dbus_message_unref( rep );
+						}
+						if ( !snap.title.empty( ) ) snap.active = true;
+					}
+					{
+						std::lock_guard lock( g_mtx );
+						g_snap = std::move( snap );
+					}
+					std::this_thread::sleep_for( std::chrono::milliseconds( 450 ) );
+				}
+			}
+
+			void ensure_started( )
+			{
+				g_want_poll.store( true, std::memory_order_release );
+				bool expected = false;
+				if ( g_thread_started.compare_exchange_strong( expected, true ) )
+				{
+					std::thread( worker_loop ).detach( );
+				}
+			}
+
+			track_snapshot snapshot( )
+			{
+				std::lock_guard lock( g_mtx );
+				return g_snap;
+			}
+		} // namespace spotify_mpris
 
 		const settings::combat::legitbot::weapon_group* legit_fov_group( const local_player& local )
 		{
@@ -303,12 +634,10 @@ namespace velocity::game {
 		const auto inner_h = row_h - inner_pad * 2.0f;
 		const auto master_u8 = static_cast< std::uint8_t >( 255.0f * master_alpha );
 
-		const auto r_sharp = 0.0f;
-		draw_list.rect_filled_blurred( x, base_ry, header_w, header_h, xdraw::corner_radius{ r_sharp }, xdraw::color{ 255, 255, 255, master_u8 } );
-		draw_list.rect_filled( x, base_ry, header_w, header_h, s.window_bg.alpha( static_cast< std::uint8_t >( s.window_bg.a * master_alpha ) ), xdraw::corner_radius{ r_sharp } );
-		draw_list.rect( x, base_ry, header_w, header_h, s.accent.alpha( static_cast< std::uint8_t >( 70.0f * master_alpha ) ), xdraw::corner_radius{ r_sharp }, 1.0f );
-		draw_list.rect_filled( x, base_ry, header_w, 2.0f, s.accent.alpha( static_cast< std::uint8_t >( 235.0f * master_alpha ) ) );
-		draw_list.rect_filled( x + inner_pad, base_ry + inner_pad + 1.0f, icon_size, header_inner_h - 1.0f, s.accent.alpha( static_cast< std::uint8_t >( s.accent.a * master_alpha ) ), xdraw::corner_radius{ r_sharp } );
+		draw_themed_hud_box( draw_list, x, base_ry, header_w, header_h, s, master_alpha );
+		draw_list.rect_filled( x + inner_pad, base_ry + inner_pad + 1.0f, icon_size, header_inner_h - 1.0f,
+							   s.accent.alpha( static_cast< std::uint8_t >( s.accent.a * master_alpha ) ),
+							   xdraw::corner_radius{ s.tui_mode ? 0.0f : std::min( s.rounding, 3.0f ) } );
 
 		if ( keybind_icon )
 		{
@@ -353,8 +682,7 @@ namespace velocity::game {
 				const auto value_pill_w = vw + text_pad_x * 2.0f;
 				const auto row_w = inner_pad + name_pill_w + inner_pad + value_pill_w + inner_pad;
 
-				draw_list.rect_filled_blurred( x, draw_y, row_w, row_h, xdraw::corner_radius{ r }, xdraw::color{ 255, 255, 255, row_u8 } );
-				draw_list.rect_filled( x, draw_y, row_w, row_h, s.window_bg.alpha( static_cast< std::uint8_t >( s.window_bg.a * row_alpha ) ), xdraw::corner_radius{ r } );
+				draw_themed_hud_box( draw_list, x, draw_y, row_w, row_h, s, row_alpha );
 				draw_list.rect_filled( x + inner_pad, draw_y + inner_pad, name_pill_w, inner_h, s.child_bg.alpha( static_cast< std::uint8_t >( s.child_bg.a * row_alpha ) ), xdraw::corner_radius{ inner_r } );
 				draw_list.text( x + inner_pad + text_pad_x, draw_y + ( row_h - nh ) * 0.5f + text_nudge, e.name, s.accent.alpha( static_cast< std::uint8_t >( s.accent.a * row_alpha ) ) );
 
@@ -368,8 +696,7 @@ namespace velocity::game {
 				const auto row_w = inner_pad + name_pill_w + inner_pad;
 				const auto text_col = ( e.mode == xui::bind_mode::toggle ) ? s.text_dim : s.accent;
 
-				draw_list.rect_filled_blurred( x, draw_y, row_w, row_h, xdraw::corner_radius{ r }, xdraw::color{ 255, 255, 255, row_u8 } );
-				draw_list.rect_filled( x, draw_y, row_w, row_h, s.window_bg.alpha( static_cast< std::uint8_t >( s.window_bg.a * row_alpha ) ), xdraw::corner_radius{ r } );
+				draw_themed_hud_box( draw_list, x, draw_y, row_w, row_h, s, row_alpha );
 				draw_list.rect_filled( x + inner_pad, draw_y + inner_pad, name_pill_w, inner_h, s.child_bg.alpha( static_cast< std::uint8_t >( s.child_bg.a * row_alpha ) ), xdraw::corner_radius{ inner_r } );
 				draw_list.text( x + inner_pad + text_pad_x, draw_y + ( row_h - nh ) * 0.5f + text_nudge, e.name, text_col.alpha( static_cast< std::uint8_t >( text_col.a * row_alpha ) ) );
 			}
@@ -392,13 +719,11 @@ namespace velocity::game {
 				}
 
 				const auto row_alpha = it->second.alpha.alpha( ) * master_alpha;
-				const auto row_u8 = static_cast< std::uint8_t >( 255.0f * row_alpha );
 				const auto draw_y = base_ry + it->second.offset_y.value( );
 				const auto [nw, nh] = xdraw::measure_text( it->first.c_str( ) );
 				const auto row_w = inner_pad + ( nw + text_pad_x * 2.0f ) + inner_pad;
 
-				draw_list.rect_filled_blurred( x, draw_y, row_w, row_h, xdraw::corner_radius{ r }, xdraw::color{ 255, 255, 255, row_u8 } );
-				draw_list.rect_filled( x, draw_y, row_w, row_h, s.window_bg.alpha( static_cast< std::uint8_t >( s.window_bg.a * row_alpha ) ), xdraw::corner_radius{ r } );
+				draw_themed_hud_box( draw_list, x, draw_y, row_w, row_h, s, row_alpha );
 			}
 			++it;
 		}
@@ -446,37 +771,162 @@ namespace velocity::game {
 			}
 			static int logo_w = 0, logo_h = 0;
 			if ( !watermark_logo ) watermark_logo = xdraw::load_svg( R"(<svg width="15" height="12" viewBox="0 0 15 12" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0.131688 9.02626L6.40009 0.551371C6.94385 -0.18379 8.07861 -0.18379 8.62237 0.551371L14.8681 8.99564C15.2003 9.44476 14.8666 10.0674 14.2937 10.0674H12.9205C12.5679 10.0674 12.2512 9.86022 12.1214 9.54481L10.2638 5.0302C10.1631 4.78558 9.91739 4.62489 9.64393 4.62489C9.52346 4.62489 9.43618 4.73535 9.46834 4.84701L11.2808 11.1405C11.4053 11.5727 11.0674 12 10.6014 12H9.36667C9.09606 12 8.86578 11.8102 8.82422 11.5529L7.71627 3.99646C7.68733 3.81739 7.36739 3.82052 7.33103 3.99836L5.84387 11.5738C5.79319 11.8214 5.56756 12 5.30526 12H4.07334C3.594 12 3.25442 11.5497 3.40311 11.1112L5.4932 4.94752C5.54344 4.79932 5.42867 4.64708 5.26665 4.64708H5.22153C4.95747 4.64708 4.71827 4.79707 4.61165 5.02955L2.5027 9.62798C2.36225 9.93422 2.04374 10.1288 1.69595 10.1208L0.689398 10.0978C0.124293 10.0848 -0.195983 9.46937 0.131756 9.02626H0.131688Z" fill="#111111"/></svg>)", 1.f, &logo_w, &logo_h );
-			const auto [ name_w, name_h ] = xdraw::measure_text( "velocity.cat" );
-			constexpr float skew = 7.0f;
-			const auto logo_pill_w = 10.f + float( logo_w ) + 7.f + name_w + 12.f;
-			float total = skew + 6.f + logo_pill_w;
+			const auto [ name_w, name_h ] = xdraw::measure_text( style.tui_mode ? "VELOCITY" : "velocity.cat" );
+			const float pad_x = 10.f;
+			const float badge_w = 10.f + float( logo_w ) + 7.f + name_w + 10.f;
+			float total = pad_x + badge_w + 6.f;
 			for ( const auto& p : pills ) total += 16.f + xdraw::measure_text( p.value.c_str( ) ).first + xdraw::measure_text( p.unit.c_str( ) ).first;
-			const float x = float( width ) - total - 14.f, y = 12.f, h = 25.f;
-			const auto draw_para = [&]( float px, float py, float pw, float ph, float sk, xdraw::color fill, xdraw::color border ) {
-				const float pts[ 8 ]{ px + sk, py, px + pw, py, px + pw - sk, py + ph, px, py + ph };
-				if ( fill.a > 0 ) list.convex_filled( pts, fill );
-				if ( border.a > 0 ) list.polyline( pts, border, true, 1.0f );
-			};
-			draw_para( x, y, total, h, skew, style.window_bg, style.accent.alpha( 85 ) );
-			list.line( x + skew, y, x + total, y, style.accent, 2.0f );
-			xdraw::get_glow( ).line( x + skew, y, x + total, y, style.accent.alpha( 150 ), 3.0f );
+			const float x = float( width ) - total - 14.f, y = 12.f, h = 26.f;
 
-			float cx = x + 3.f;
-			draw_para( cx, y + 3.f, logo_pill_w, h - 6.f, skew - 1.f, style.accent, xdraw::color{ 0, 0, 0, 0 } );
-			if ( watermark_logo ) list.image( cx + skew + 4.f, y + ( h - float( logo_h ) ) * .5f, float( logo_w ), float( logo_h ), watermark_logo.get( ), style.checkbox_mark_icon );
-			list.text( cx + skew + 11.f + float( logo_w ), y + ( h - name_h ) * .5f + .5f, "velocity.cat", style.checkbox_mark_icon );
-			cx += logo_pill_w + 2.f;
+			draw_themed_hud_box( list, x, y, total, h, style, 1.0f );
+
+			// Brand badge (adapts to TUI inverted block / chamfered / soft pill)
+			float cx = x + 4.f;
+			const float badge_r = style.tui_mode ? 0.0f : ( style.chamfer > 0.0f ? 2.0f : 6.0f );
+			list.rect_filled( cx, y + 4.f, badge_w, h - 8.f, style.accent, xdraw::corner_radius{ badge_r } );
+			if ( watermark_logo ) list.image( cx + 7.f, y + ( h - float( logo_h ) ) * .5f, float( logo_w ), float( logo_h ), watermark_logo.get( ), style.checkbox_mark_icon );
+			list.text( cx + 13.f + float( logo_w ), y + ( h - name_h ) * .5f + .5f,
+					   style.tui_mode ? "VELOCITY" : "velocity.cat", style.checkbox_mark_icon );
+			cx += badge_w + 4.f;
+
 			for ( std::size_t idx = 0; idx < pills.size( ); ++idx ) {
 				const auto& p = pills[ idx ];
 				const auto [ vw, vh ] = xdraw::measure_text( p.value.c_str( ) );
 				const auto [ uw, uh ] = xdraw::measure_text( p.unit.c_str( ) );
 				const auto w = 16.f + vw + uw;
 				if ( idx > 0 ) {
-					list.line( cx - 2.f, y + h - 5.f, cx + 3.f, y + 5.f, style.accent.alpha( 95 ), 1.2f );
+					if ( style.tui_mode )
+						list.line( cx, y + 6.f, cx, y + h - 6.f, style.accent.alpha( 140 ), 1.0f );
+					else if ( style.theme_mode == 3 )
+						list.circle_filled( cx, y + h * 0.5f, 1.5f, style.accent.alpha( 130 ) );
+					else
+						list.line( cx - 2.f, y + h - 6.f, cx + 2.f, y + 6.f, style.accent.alpha( 95 ), 1.1f );
 				}
 				list.text( cx + 8.f, y + ( h - vh ) * .5f + .5f, p.value.c_str( ), style.text );
 				if ( !p.unit.empty( ) ) list.text( cx + 8.f + vw, y + ( h - uh ) * .5f + .5f, p.unit.c_str( ), style.accent );
 				cx += w;
+			}
+		}
+
+		void draw_spotify_player( xdraw::draw_list& list )
+		{
+			const auto& cfg = settings::g_misc.m_spotify;
+			if ( !cfg.enabled.value )
+			{
+				spotify_mpris::g_want_poll.store( false, std::memory_order_release );
+				return;
+			}
+			spotify_mpris::ensure_started( );
+			const auto snap = spotify_mpris::snapshot( );
+			if ( !snap.active || snap.title.empty( ) ) return;
+
+			const auto [ width, height ] = xdraw::viewport_size( );
+			if ( width <= 0 || height <= 0 ) return;
+			const auto& style = xui::ctx( ).style;
+			const auto& input = xui::ctx( ).input;
+
+			constexpr float card_w = 278.0f;
+			constexpr float card_h = 58.0f;
+			const float x = float( width ) - card_w - 14.0f;
+			const float y = settings::g_misc.m_watermark.enabled.value ? 46.0f : 12.0f;
+
+			draw_themed_hud_box( list, x, y, card_w, card_h, style, 1.0f );
+
+			// Left animated 5-bar equalizer badge
+			const float eq_x = x + 8.0f;
+			const float eq_y = y + 9.0f;
+			const float eq_size = 32.0f;
+			const float eq_r = style.tui_mode ? 0.0f : ( style.chamfer > 0.0f ? 2.0f : 6.0f );
+			list.rect_filled( eq_x, eq_y, eq_size, eq_size, style.child_bg, xdraw::corner_radius{ eq_r } );
+			list.rect( eq_x, eq_y, eq_size, eq_size, style.accent.alpha( 95 ), xdraw::corner_radius{ eq_r }, 1.0f );
+
+			static float eq_time = 0.0f;
+			eq_time += std::clamp( xdraw::delta_time( ), 0.0f, 0.05f );
+			for ( int b = 0; b < 5; ++b )
+			{
+				const float phase = eq_time * ( 5.2f + b * 1.3f ) + b * 1.15f;
+				const float h_frac = snap.playing ? ( 0.25f + 0.75f * ( 0.5f + 0.5f * std::sin( phase ) ) ) : 0.16f;
+				const float bh = std::max( 3.0f, ( eq_size - 10.0f ) * h_frac );
+				const float bx = eq_x + 5.0f + b * 4.7f;
+				const float by = eq_y + eq_size - 5.0f - bh;
+				list.rect_filled( bx, by, 3.0f, bh, style.accent, xdraw::corner_radius{ style.tui_mode ? 0.0f : 1.0f } );
+			}
+
+			// Right-side compact controls (Prev / Play-Pause / Next)
+			const float ctrl_w = cfg.show_controls.value ? 62.0f : 0.0f;
+			const float text_x = eq_x + eq_size + 10.0f;
+			const float text_max_w = std::max( 60.0f, card_w - ( text_x - x ) - ctrl_w - 10.0f );
+
+			const auto title_str = xui::truncate( snap.title, text_max_w );
+			const auto artist_str = xui::truncate( snap.artist.empty( ) ? snap.player_name : snap.artist, text_max_w );
+			list.text( text_x, y + 9.0f, title_str, style.text );
+			list.text( text_x, y + 25.0f, artist_str, style.text_dim );
+
+			if ( cfg.show_controls.value )
+			{
+				const float cx0 = x + card_w - ctrl_w - 6.0f;
+				const float cy0 = y + 14.0f;
+				constexpr float bw = 18.0f, bh = 18.0f, bgap = 3.0f;
+				const char* icons[ 3 ]{ "<", snap.playing ? "||" : ">", ">" };
+				for ( int i = 0; i < 3; ++i )
+				{
+					const float bx = cx0 + i * ( bw + bgap );
+					const xui::rect br{ bx, cy0, bw, bh };
+					const bool hov = input.in_rect( br );
+					const auto bcol = hov ? style.accent.alpha( 75 ) : style.child_bg;
+					list.rect_filled( bx, cy0, bw, bh, bcol, xdraw::corner_radius{ style.tui_mode ? 0.0f : 3.0f } );
+					list.rect( bx, cy0, bw, bh, hov ? style.accent : style.child_border,
+							   xdraw::corner_radius{ style.tui_mode ? 0.0f : 3.0f }, 1.0f );
+					const auto [ iw, ih ] = xdraw::measure_text( icons[ i ] );
+					list.text( std::floor( bx + ( bw - iw ) * 0.5f ), std::floor( cy0 + ( bh - ih ) * 0.5f ),
+							   icons[ i ], hov ? style.text : style.accent );
+					if ( hov && input.mouse_clicked )
+					{
+						spotify_mpris::g_pending_cmd.store( i + 1, std::memory_order_release );
+					}
+				}
+			}
+
+			// Smoothly interpolated track progress bar at bottom
+			std::int64_t pos_us = snap.position_us;
+			if ( snap.playing && snap.sampled_at != std::chrono::steady_clock::time_point{} )
+			{
+				const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+					std::chrono::steady_clock::now( ) - snap.sampled_at ).count( );
+				pos_us += std::max<std::int64_t>( 0, elapsed );
+			}
+			const float progress = ( snap.length_us > 0 )
+				? std::clamp( static_cast<float>( pos_us ) / static_cast<float>( snap.length_us ), 0.0f, 1.0f )
+				: 0.0f;
+
+			const float bar_x = x + 8.0f;
+			const float bar_y = y + card_h - 10.0f;
+			const float bar_w = card_w - 16.0f;
+			const float bar_h = style.tui_mode ? 5.0f : 3.0f;
+
+			if ( style.tui_mode )
+			{
+				list.rect_filled( bar_x, bar_y, bar_w, bar_h, style.child_bg, xdraw::corner_radius{ 0.0f } );
+				const float fw = bar_w * progress;
+				for ( float sx = 0.0f; sx < fw; sx += 5.0f )
+				{
+					list.rect_filled( bar_x + sx, bar_y, std::min( 3.5f, fw - sx ), bar_h, style.accent, xdraw::corner_radius{ 0.0f } );
+				}
+			}
+			else
+			{
+				const float br = ( style.theme_mode == 3 ) ? 1.5f : 0.0f;
+				list.rect_filled( bar_x, bar_y, bar_w, bar_h, style.slider_track, xdraw::corner_radius{ br } );
+				const float fw = bar_w * progress;
+				if ( fw > 0.5f )
+				{
+					list.rect_filled( bar_x, bar_y, fw, bar_h, style.accent, xdraw::corner_radius{ br } );
+					if ( style.theme_mode == 4 || style.theme_mode == 3 )
+					{
+						xdraw::get_glow( ).line( bar_x, bar_y + bar_h * 0.5f, bar_x + fw, bar_y + bar_h * 0.5f,
+												 style.accent.alpha( 130 ), 3.0f );
+					}
+				}
 			}
 		}
 		void draw_hat( xdraw::draw_list& draw_list, const std::optional<local_player>& local )
@@ -855,7 +1305,7 @@ namespace velocity::game {
 	{
 		if ( settings::g_misc.m_impacts.miss_log.value ) return true;
 		if ( have_active_binds( ) || std::chrono::steady_clock::now( ) - last_keybind_time < std::chrono::milliseconds( 400 ) ) return true;
-		if ( settings::g_misc.m_watermark.enabled.value ) return true;
+		if ( settings::g_misc.m_watermark.enabled.value || settings::g_misc.m_spotify.enabled.value ) return true;
 		const auto local = latest_local_player( );
 		if ( !local || !local->alive( ) || local->in_cinematic || local->in_freezetime )
 		{
@@ -872,6 +1322,7 @@ namespace velocity::game {
 		auto local = latest_local_player( );
 		draw_keybinds( list );
 		draw_watermark( list, local );
+		draw_spotify_player( list );
 		draw_hat( list, local );
 		if ( local ) draw_legit_fov( list, *local );
 		std::optional<scope_frame> scope;

@@ -53,10 +53,19 @@ namespace rendering {
 		{
 			xui::checkbox( "aimbot", wg.aimbot );
 
+			static constexpr const char* fov_modes[]{ "crosshair", "hitbox surface" };
+			xui::combo( "fov mode##lb", wg.fov_mode.value, fov_modes, 2 );
 			xui::slider_float( "fov", wg.fov, 0.5f, 30.0f, "%.1f°" );
 			xui::slider_int( "smooth", wg.smooth, 0, 100, "%d" );
 			xui::multicombo( "hitboxes", wg.hitboxes, detail::hitbox_names_legit, std::size( detail::hitbox_names_legit ) );
 			xui::combo( "priority", wg.priority_group.value, detail::priority_groups, std::size( detail::priority_groups ) );
+
+			xui::checkbox( "anti-preaim", wg.anti_preaim );
+			if ( xui::begin_popup( "##antipreaim_popup", 220.0f ) )
+			{
+				xui::slider_int( "visible delay##ap", wg.anti_preaim_delay, 0, 300, "%d ms" );
+				xui::end_popup( );
+			}
 
 			xui::checkbox( "draw fov", wg.visualize_fov );
 
@@ -85,6 +94,7 @@ namespace rendering {
 			xui::slider_int( "delay", wg.trigger_delay, 0, 250, "%d ms" );
 			xui::slider_int( "hitchance", wg.trigger_hitchance, 0, 100, "%d%%" );
 
+			xui::checkbox( "head only", wg.trigger_head_only );
 			xui::checkbox( "seed prediction", wg.give_me_your_seed );
 
 			xui::end_child( );

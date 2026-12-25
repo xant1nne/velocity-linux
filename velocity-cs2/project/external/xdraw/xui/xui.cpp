@@ -1916,15 +1916,65 @@ namespace xui {
 		auto window_border = s.window_border;
 		window_border.a = static_cast<std::uint8_t>( window_border.a * reveal_clamped );
 
+		const auto draw_chamfered = []( xdraw::draw_list& d, float rx, float ry, float rw, float rh, float cut,
+										xdraw::color fill, xdraw::color border, float thick ) {
+			const float c = std::clamp( cut, 0.0f, std::min( rw, rh ) * 0.45f );
+			const float pts[ 16 ]{
+				rx + c,      ry,
+				rx + rw - c, ry,
+				rx + rw,     ry + c,
+				rx + rw,     ry + rh - c,
+				rx + rw - c, ry + rh,
+				rx + c,      ry + rh,
+				rx,          ry + rh - c,
+				rx,          ry + c
+			};
+			if ( fill.a > 0 ) d.convex_filled( pts, fill );
+			if ( border.a > 0 && thick > 0.0f ) d.polyline( pts, border, true, thick );
+		};
+
+		const auto draw_tui_corners = []( xdraw::draw_list& d, float rx, float ry, float rw, float rh, float len, xdraw::color col ) {
+			d.line( rx, ry, rx + len, ry, col, 1.5f );
+			d.line( rx, ry, rx, ry + len, col, 1.5f );
+			d.line( rx + rw - len, ry, rx + rw, ry, col, 1.5f );
+			d.line( rx + rw, ry, rx + rw, ry + len, col, 1.5f );
+			d.line( rx, ry + rh - len, rx, ry + rh, col, 1.5f );
+			d.line( rx, ry + rh, rx + len, ry + rh, col, 1.5f );
+			d.line( rx + rw, ry + rh - len, rx + rw, ry + rh, col, 1.5f );
+			d.line( rx + rw - len, ry + rh, rx + rw, ry + rh, col, 1.5f );
+		};
+
 		// The window geometry already follows the reveal animation. Keep blur at
 		// full strength throughout it so it does not pop in after the window opens.
-		dl.rect_filled_blurred( draw_x, draw_y, draw_w, draw_h, xdraw::corner_radius{ r } );
+		dl.rect_filled_blurred( draw_x, draw_y, draw_w, draw_h, xdraw::corner_radius{ s.chamfer > 0.0f ? s.chamfer : r } );
 
-		dl.rect_filled( draw_x, draw_y, draw_w, draw_h, window_bg, xdraw::corner_radius{ r } );
-
-		if ( s.border_thickness > 0.0f )
+		if ( s.chamfer > 0.0f )
 		{
-			dl.rect( draw_x, draw_y, draw_w, draw_h, window_border, xdraw::corner_radius{ r }, s.border_thickness );
+			draw_chamfered( dl, draw_x, draw_y, draw_w, draw_h, s.chamfer, window_bg,
+							s.border_thickness > 0.0f ? window_border : xdraw::color{ 0, 0, 0, 0 }, s.border_thickness );
+			if ( s.theme_mode == 4 ) // Neon: holographic outer glow frame
+			{
+				const float c = std::clamp( s.chamfer, 0.0f, std::min( draw_w, draw_h ) * 0.45f );
+				const float pts[ 16 ]{
+					draw_x + c, draw_y, draw_x + draw_w - c, draw_y,
+					draw_x + draw_w, draw_y + c, draw_x + draw_w, draw_y + draw_h - c,
+					draw_x + draw_w - c, draw_y + draw_h, draw_x + c, draw_y + draw_h,
+					draw_x, draw_y + draw_h - c, draw_x, draw_y + c
+				};
+				xdraw::get_glow( ).polyline( pts, s.accent.alpha( 75 ), true, 3.5f );
+			}
+		}
+		else
+		{
+			dl.rect_filled( draw_x, draw_y, draw_w, draw_h, window_bg, xdraw::corner_radius{ r } );
+			if ( s.border_thickness > 0.0f )
+			{
+				dl.rect( draw_x, draw_y, draw_w, draw_h, window_border, xdraw::corner_radius{ r }, s.border_thickness );
+			}
+			if ( s.tui_mode )
+			{
+				draw_tui_corners( dl, draw_x, draw_y, draw_w, draw_h, 8.0f, s.accent.alpha( 220 ) );
+			}
 		}
 
 		dl.push_clip( draw_x, draw_y, draw_w, draw_h );
@@ -2013,11 +2063,73 @@ namespace xui {
 		c.windows.push_back( std::move( state ) );
 
 		auto& dl = draw::current( );
-		dl.rect_filled( abs.x, abs.y, abs.w, abs.h, s.child_bg, xdraw::corner_radius{ r } );
-
-		if ( s.border_thickness > 0.0f )
+		if ( s.chamfer > 0.0f )
 		{
-			dl.rect( abs.x, abs.y, abs.w, abs.h, s.child_border, xdraw::corner_radius{ r }, s.border_thickness );
+			const float cut = std::max( 4.0f, s.chamfer * 0.72f );
+			const float c_cut = std::clamp( cut, 0.0f, std::min( abs.w, abs.h ) * 0.45f );
+			const float pts[ 16 ]{
+				abs.x + c_cut,         abs.y,
+				abs.x + abs.w - c_cut, abs.y,
+				abs.x + abs.w,         abs.y + c_cut,
+				abs.x + abs.w,         abs.y + abs.h - c_cut,
+				abs.x + abs.w - c_cut, abs.y + abs.h,
+				abs.x + c_cut,         abs.y + abs.h,
+				abs.x,                 abs.y + abs.h - c_cut,
+				abs.x,                 abs.y + c_cut
+			};
+			dl.convex_filled( pts, s.child_bg );
+			if ( s.theme_mode == 2 ) // Cold Steel: brushed metal sheen (inset inside chamfer) + specular bevel + rivets
+			{
+				dl.rect_filled_gradient( abs.x + c_cut, abs.y + 1.0f, std::max( 1.0f, abs.w - c_cut * 2.0f ),
+										 std::min( abs.h - 2.0f, 64.0f ),
+										 xdraw::color{ 215, 232, 250, 16 }, xdraw::color{ 215, 232, 250, 16 },
+										 xdraw::color{ 215, 232, 250, 0 }, xdraw::color{ 215, 232, 250, 0 } );
+				dl.line( abs.x + c_cut, abs.y + 1.0f, abs.x + abs.w - c_cut, abs.y + 1.0f,
+						 xdraw::color{ 225, 238, 252, 72 }, 1.0f );
+				const auto rivet = xdraw::color{ 205, 224, 245, 95 };
+				dl.rect_filled( abs.x + c_cut + 2.0f, abs.y + 4.0f, 2.0f, 2.0f, rivet );
+				dl.rect_filled( abs.x + abs.w - c_cut - 4.0f, abs.y + 4.0f, 2.0f, 2.0f, rivet );
+				dl.rect_filled( abs.x + c_cut + 2.0f, abs.y + abs.h - 6.0f, 2.0f, 2.0f, rivet );
+				dl.rect_filled( abs.x + abs.w - c_cut - 4.0f, abs.y + abs.h - 6.0f, 2.0f, 2.0f, rivet );
+			}
+			else if ( s.theme_mode == 4 ) // Neon: subtle glowing chamfer edge
+			{
+				xdraw::get_glow( ).polyline( pts, s.accent.alpha( 36 ), true, 2.5f );
+			}
+			if ( s.border_thickness > 0.0f )
+			{
+				dl.polyline( pts, s.child_border, true, s.border_thickness );
+			}
+		}
+		else
+		{
+			dl.rect_filled( abs.x, abs.y, abs.w, abs.h, s.child_bg, xdraw::corner_radius{ r } );
+			if ( s.theme_mode == 3 ) // Ember Dark: warm bottom-up ember glow inside every panel
+			{
+				const float glow_h = std::min( abs.h * 0.45f, 75.0f );
+				dl.rect_filled_gradient( abs.x + 1.0f, abs.y + abs.h - glow_h, abs.w - 2.0f, glow_h - 1.0f,
+										 s.accent.alpha( 0 ), s.accent.alpha( 0 ),
+										 s.accent.alpha( 15 ), s.accent.alpha( 10 ) );
+				dl.line( abs.x + r, abs.y + 1.0f, abs.x + abs.w - r, abs.y + 1.0f,
+						 xdraw::color{ 255, 226, 204, 24 }, 1.0f );
+			}
+			if ( s.border_thickness > 0.0f )
+			{
+				dl.rect( abs.x, abs.y, abs.w, abs.h, s.child_border, xdraw::corner_radius{ r }, s.border_thickness );
+			}
+			if ( s.tui_mode )
+			{
+				constexpr float cl = 6.0f;
+				const auto cc = s.accent.alpha( 175 );
+				dl.line( abs.x, abs.y, abs.x + cl, abs.y, cc, 1.25f );
+				dl.line( abs.x, abs.y, abs.x, abs.y + cl, cc, 1.25f );
+				dl.line( abs.x + abs.w - cl, abs.y, abs.x + abs.w, abs.y, cc, 1.25f );
+				dl.line( abs.x + abs.w, abs.y, abs.x + abs.w, abs.y + cl, cc, 1.25f );
+				dl.line( abs.x, abs.y + abs.h - cl, abs.x, abs.y + abs.h, cc, 1.25f );
+				dl.line( abs.x, abs.y + abs.h, abs.x + cl, abs.y + abs.h, cc, 1.25f );
+				dl.line( abs.x + abs.w, abs.y + abs.h - cl, abs.x + abs.w, abs.y + abs.h, cc, 1.25f );
+				dl.line( abs.x + abs.w - cl, abs.y + abs.h, abs.x + abs.w, abs.y + abs.h, cc, 1.25f );
+			}
 		}
 
 		dl.push_clip( abs.x, abs.y, abs.w, abs.h );
@@ -2136,12 +2248,15 @@ namespace xui {
 					auto bg_clear = s.child_bg;
 					bg_clear.a = 0;
 
+					const float fade_inset = s.chamfer > 0.0f ? std::max( 4.0f, s.chamfer * 0.72f ) : 0.0f;
+					const float fx = win->bounds.x + fade_inset;
+					const float fw = std::max( 1.0f, full_w - fade_inset * 2.0f );
 					const auto top_t = std::clamp( cs.scroll / fade_h, 0.0f, 1.0f );
 					if ( top_t > 0.01f )
 					{
 						auto top = bg_solid;
 						top.a = static_cast<std::uint8_t>( bg_solid.a * top_t );
-						dl.rect_filled_gradient( win->bounds.x, win->bounds.y, full_w, fade_h, top, top, bg_clear,
+						dl.rect_filled_gradient( fx, win->bounds.y, fw, fade_h, top, top, bg_clear,
 												 bg_clear, xdraw::corner_radius{ cr, cr, 0.0f, 0.0f } );
 					}
 
@@ -2151,7 +2266,7 @@ namespace xui {
 					{
 						auto bot = bg_solid;
 						bot.a = static_cast<std::uint8_t>( bg_solid.a * bot_t );
-						dl.rect_filled_gradient( win->bounds.x, win->bounds.bottom( ) - fade_h, full_w, fade_h,
+						dl.rect_filled_gradient( fx, win->bounds.bottom( ) - fade_h, fw, fade_h,
 												 bg_clear, bg_clear, bot, bot,
 												 xdraw::corner_radius{ 0.0f, 0.0f, cr, cr } );
 					}
@@ -2400,6 +2515,92 @@ namespace xui {
 		void draw_minimal_checkbox( xdraw::draw_list& dl, float x, float y, float size, float t, const style& st,
 									float alpha_mult = 1.0f )
 		{
+			if ( st.tui_mode )
+			{
+				// 1: Soft Terminal (TUI) — [x] / [ ]
+				const auto br_col = lerp( st.text_dim, st.accent, t );
+				const auto col_a = br_col.alpha( static_cast<std::uint8_t>( br_col.a * alpha_mult ) );
+				dl.rect( x, y, size, size, col_a, xdraw::corner_radius{ 0.0f }, 1.0f );
+				if ( t > 0.05f )
+				{
+					const auto mk = st.checkbox_mark.alpha( static_cast<std::uint8_t>( 255.0f * t * alpha_mult ) );
+					const float p = 3.0f;
+					dl.line( x + p, y + p, x + size - p, y + size - p, mk, 1.5f );
+					dl.line( x + size - p, y + p, x + p, y + size - p, mk, 1.5f );
+				}
+				return;
+			}
+
+			if ( st.theme_mode == 3 )
+			{
+				// 3: Ember Dark — glowing circular ember orb checkbox
+				const float r = size * 0.5f;
+				const float cx = x + r;
+				const float cy = y + r;
+				auto bg = st.checkbox_bg;
+				bg.a = static_cast<std::uint8_t>( bg.a * alpha_mult );
+				dl.circle_filled( cx, cy, r, bg );
+				dl.circle( cx, cy, r, st.checkbox_border.alpha( static_cast<std::uint8_t>( 110.0f * alpha_mult ) ), 1.0f );
+				if ( t > 0.02f )
+				{
+					const auto mk = st.checkbox_mark.alpha( static_cast<std::uint8_t>( 240.0f * t * alpha_mult ) );
+					xdraw::get_glow( ).circle_filled( cx, cy, r * ( 0.7f + 0.5f * t ),
+													  st.accent.alpha( static_cast<std::uint8_t>( 115.0f * t * alpha_mult ) ) );
+					dl.circle_filled( cx, cy, r * ( 0.35f + 0.45f * t ), mk );
+				}
+				return;
+			}
+
+			if ( st.theme_mode == 2 )
+			{
+				// 2: Cold Steel — recessed machined metal socket with top bevel & steel LED bar
+				auto bg = st.checkbox_bg;
+				bg.a = static_cast<std::uint8_t>( bg.a * alpha_mult );
+				dl.rect_filled( x, y, size, size, bg, xdraw::corner_radius{ 1.0f } );
+				dl.rect( x, y, size, size, xdraw::color{ 205, 224, 245, static_cast<std::uint8_t>( 85.0f * alpha_mult ) },
+						 xdraw::corner_radius{ 1.0f }, 1.0f );
+				dl.line( x + 1.0f, y + 1.0f, x + size - 1.0f, y + 1.0f,
+						 xdraw::color{ 230, 242, 255, static_cast<std::uint8_t>( 70.0f * alpha_mult ) }, 1.0f );
+				if ( t > 0.02f )
+				{
+					const float pad = 3.0f;
+					const auto mk = st.checkbox_mark.alpha( static_cast<std::uint8_t>( 255.0f * t * alpha_mult ) );
+					dl.rect_filled( x + pad, y + pad, size - pad * 2.0f, size - pad * 2.0f, mk, xdraw::corner_radius{ 0.0f } );
+				}
+				return;
+			}
+
+			if ( st.chamfer > 0.0f )
+			{
+				// 0: Default & 4: Neon — chamfered polygon checkbox (+ neon glow & hot core on Neon)
+				const float c = 2.5f;
+				const float pts[ 16 ]{
+					x + c, y, x + size - c, y, x + size, y + c, x + size, y + size - c,
+					x + size - c, y + size, x + c, y + size, x, y + size - c, x, y + c
+				};
+				auto bg = st.checkbox_bg;
+				bg.a = static_cast<std::uint8_t>( bg.a * alpha_mult );
+				dl.convex_filled( pts, bg );
+				dl.polyline( pts, st.checkbox_border.alpha( static_cast<std::uint8_t>( st.checkbox_border.a * alpha_mult ) ), true, 1.0f );
+				if ( t > 0.01f )
+				{
+					auto mark = st.checkbox_mark;
+					mark.a = static_cast<std::uint8_t>( mark.a * t * alpha_mult );
+					if ( st.theme_mode == 4 )
+					{
+						xdraw::get_glow( ).rect_filled( x, y, size, size,
+														st.accent.alpha( static_cast<std::uint8_t>( 135.0f * t * alpha_mult ) ) );
+					}
+					dl.convex_filled( pts, mark );
+					if ( st.theme_mode == 4 )
+					{
+						dl.rect_filled( x + size * 0.35f, y + size * 0.35f, size * 0.3f, size * 0.3f,
+										xdraw::color{ 255, 255, 255, static_cast<std::uint8_t>( 200.0f * t * alpha_mult ) } );
+					}
+				}
+				return;
+			}
+
 			auto bg = st.checkbox_bg;
 			bg.a = static_cast<std::uint8_t>( bg.a * alpha_mult );
 			dl.rect_filled( x, y, size, size, bg, xdraw::corner_radius{ st.checkbox_rounding } );
@@ -2415,9 +2616,83 @@ namespace xui {
 		void draw_minimal_slider( xdraw::draw_list& dl, float track_x, float track_y, float track_w, float track_h,
 								  float norm_pos, const style& st )
 		{
+			const float clamped = std::clamp( norm_pos, 0.0f, 1.0f );
+			const auto thumb_cx = track_x + clamped * track_w;
+
+			if ( st.tui_mode )
+			{
+				// 1: Soft Terminal (TUI) — segmented block bar [======----]
+				const float h = std::max( 7.0f, track_h );
+				const float y = track_y - ( h - track_h ) * 0.5f;
+				dl.rect_filled( track_x, y, track_w, h, st.slider_track, xdraw::corner_radius{ 0.0f } );
+				dl.rect( track_x, y, track_w, h, st.child_border, xdraw::corner_radius{ 0.0f }, 1.0f );
+				const float fill_w = clamped * ( track_w - 2.0f );
+				constexpr float step = 5.0f;
+				for ( float sx = 1.0f; sx < fill_w; sx += step )
+				{
+					const float bw = std::min( step - 1.5f, fill_w - sx );
+					if ( bw > 0.5f )
+					{
+						dl.rect_filled( track_x + sx, y + 1.5f, bw, h - 3.0f, st.slider_fill, xdraw::corner_radius{ 0.0f } );
+					}
+				}
+				return;
+			}
+
+			if ( st.theme_mode == 2 )
+			{
+				// 2: Cold Steel — industrial chrome rail + machined metal block thumb with center groove
+				dl.rect_filled( track_x, track_y, track_w, track_h, st.slider_track, xdraw::corner_radius{ 1.0f } );
+				dl.rect( track_x, track_y, track_w, track_h, xdraw::color{ 205, 224, 245, 55 }, xdraw::corner_radius{ 1.0f }, 1.0f );
+				const float fill_w = clamped * track_w;
+				if ( fill_w > 0.5f )
+				{
+					dl.rect_filled( track_x, track_y, fill_w, track_h, st.slider_fill, xdraw::corner_radius{ 1.0f } );
+					dl.line( track_x, track_y + 1.0f, track_x + fill_w, track_y + 1.0f, xdraw::color{ 235, 246, 255, 110 }, 1.0f );
+				}
+				dl.rect_filled( thumb_cx - 3.0f, track_y - 3.0f, 6.0f, track_h + 6.0f, xdraw::color{ 210, 224, 240, 245 },
+								xdraw::corner_radius{ 1.0f } );
+				dl.line( thumb_cx, track_y - 1.5f, thumb_cx, track_y + track_h + 1.5f, xdraw::color{ 25, 32, 44, 220 }, 1.0f );
+				return;
+			}
+
+			if ( st.theme_mode == 3 )
+			{
+				// 3: Ember Dark — soft pill rail + glowing circular ember orb thumb
+				const float track_r = track_h * 0.5f;
+				const float fill_w = clamped * track_w;
+				dl.rect_filled( track_x, track_y, track_w, track_h, st.slider_track, xdraw::corner_radius{ track_r } );
+				if ( fill_w > 0.5f )
+				{
+					dl.rect_filled( track_x, track_y, fill_w, track_h, st.slider_fill, xdraw::corner_radius{ track_r } );
+				}
+				const float cy = track_y + track_h * 0.5f;
+				xdraw::get_glow( ).circle_filled( thumb_cx, cy, 6.5f, st.accent.alpha( 130 ) );
+				dl.circle_filled( thumb_cx, cy, 4.5f, st.slider_fill );
+				dl.circle_filled( thumb_cx, cy, 2.0f, xdraw::color{ 255, 240, 228, 230 } );
+				return;
+			}
+
+			if ( st.theme_mode == 4 )
+			{
+				// 4: Neon — laser beam track with neon glow + hot white core + diamond thumb
+				const float cy = track_y + track_h * 0.5f;
+				const float fill_w = clamped * track_w;
+				dl.rect_filled( track_x, track_y, track_w, track_h, st.slider_track, xdraw::corner_radius{ 0.0f } );
+				if ( fill_w > 0.5f )
+				{
+					xdraw::get_glow( ).line( track_x, cy, track_x + fill_w, cy, st.accent.alpha( 155 ), track_h + 3.0f );
+					dl.rect_filled( track_x, track_y, fill_w, track_h, st.slider_fill, xdraw::corner_radius{ 0.0f } );
+					dl.line( track_x, cy, track_x + fill_w, cy, xdraw::color{ 255, 255, 255, 165 }, 1.0f );
+				}
+				const float d = 4.5f;
+				const float pts[ 8 ]{ thumb_cx, cy - d, thumb_cx + d, cy, thumb_cx, cy + d, thumb_cx - d, cy };
+				dl.convex_filled( pts, xdraw::color{ 255, 255, 255, 245 } );
+				return;
+			}
+
 			constexpr auto thumb_r{ 4.0f };
-			const auto track_r = track_h * 0.5f;
-			const auto thumb_cx = track_x + std::clamp( norm_pos, 0.0f, 1.0f ) * track_w;
+			const auto track_r = st.chamfer > 0.0f ? 0.0f : track_h * 0.5f;
 			const auto fill_w = std::max( thumb_r, thumb_cx - track_x );
 
 			dl.rect_filled( track_x, track_y, track_w, track_h, st.slider_track, xdraw::corner_radius{ track_r } );
@@ -2425,6 +2700,10 @@ namespace xui {
 			if ( fill_w > 0.5f )
 			{
 				dl.rect_filled( track_x, track_y, fill_w, track_h, st.slider_fill, xdraw::corner_radius{ track_r } );
+			}
+			if ( st.chamfer > 0.0f )
+			{
+				dl.rect_filled( thumb_cx - 1.5f, track_y - 2.5f, 3.0f, track_h + 5.0f, st.text, xdraw::corner_radius{ 0.0f } );
 			}
 		}
 

@@ -214,11 +214,33 @@ namespace features::misc {
 			}
 		}
 	} // namespace
-	void impacts::reset_render_resources( ) { hit_icon.reset( ); miss_icon.reset( ); death_fx_list.clear( ); }
+	void impacts::reset_render_resources( )
+	{
+		hit_icon.reset( );
+		miss_icon.reset( );
+		death_fx_list.clear( );
+		m_strikes.clear( );
+		m_weapon_owner = 0;
+	}
+	float impacts::weapon_lightning_strength( std::uint32_t pawn )
+	{
+		const auto& cfg = settings::g_misc.m_impacts;
+		const float duration = std::clamp( cfg.weapon_duration.value, .2f, 3.f );
+		const float age = std::chrono::duration<float>( kill_lightning::clock::now( ) - m_weapon_hit ).count( );
+		if ( !pawn || pawn != m_weapon_owner || !cfg.weapon_lightning.value ||
+			 !std::isfinite( duration ) || age < 0.f || age >= duration )
+		{
+			m_weapon_owner = 0;
+			return 0.f;
+		}
+		const float u = age / duration;
+		const float flicker = .78f + .14f * std::cos( age * 49.f ) + .08f * std::cos( age * 106.f );
+		return ( 1.f - u * u ) * flicker;
+	}
 	bool impacts::active( bool world_only ) const
 	{
 		return !m_bullet_impacts.empty( ) || !m_buffered_impacts.empty( ) || !m_bullet_tracers.empty( ) ||
-			   !m_bullet_sparks.empty( ) || !death_fx_list.empty( ) ||
+			   !m_bullet_sparks.empty( ) || !death_fx_list.empty( ) || !m_strikes.empty( ) ||
 			   std::any_of( m_pending_bullets.begin( ), m_pending_bullets.end( ),
 							[]( const auto& entry ) { return entry.state.load( std::memory_order_acquire ) == 2; } ) ||
 			   ( !world_only && !m_logs.empty( ) ) || m_hit_effect_time > 0.f || !m_hitmarkers.empty( ) ||
@@ -233,6 +255,8 @@ namespace features::misc {
 		const auto local = velocity::game::latest_local_player( );
 		const auto now = local ? local->current_time : std::nullopt;
 		const auto time = now.value_or( 0.f );
+		// The sound plays in real time. Use one timestamp for drawing and triggering contact.
+		const auto frame = kill_lightning::clock::now( );
 		hitmarker pending;
 		while ( pop( pending ) )
 		{
@@ -255,6 +279,15 @@ namespace features::misc {
 						( void )logging::console::print_game_raw( pending.data.message( ) );
 					}
 					add_hit_log( pending.data );
+				}
+				if ( pending.strike_target && cfg.kill_lightning.value && !local->in_cinematic &&
+					 time - pending.time < kill_lightning::lifetime && std::isfinite( pending.strike_target->length_sqr( ) ) )
+				{
+					if ( m_strikes.size( ) >= 8 )
+					{
+						m_strikes.erase( m_strikes.begin( ) );
+					}
+					m_strikes.emplace_back( *pending.strike_target, time, pending.local_pawn, pending.victim_pawn, frame );
 				}
 				if ( pending.death_effect && cfg.death_effect.value && !local->in_cinematic )
 				{
@@ -320,6 +353,11 @@ namespace features::misc {
 				{
 					markers.push_back( pending );
 				}
+				if ( pending.show_effect && cfg.weapon_lightning.value && !local->in_cinematic && local->alive( ) )
+				{
+					m_weapon_hit = frame;
+					m_weapon_owner = pending.local_pawn;
+				}
 				if ( pending.show_effect && cfg.hit_effect.value )
 				{
 					m_hit_effect_time = pending.time;
@@ -331,6 +369,8 @@ namespace features::misc {
 		if ( !local || !now || local->in_cinematic )
 		{
 			markers.clear( );
+			m_strikes.clear( );
+			m_weapon_owner = 0;
 			m_reports.clear( );
 			m_logs.clear( );
 			m_hit_effect_time = 0.f;
@@ -343,6 +383,22 @@ namespace features::misc {
 		if ( m_effect_pawn != local->pawn_handle )
 		{
 			m_hit_effect_time = 0.f;
+		}
+		std::erase_if( m_strikes, [ & ]( const auto& bolt ) {
+			return !cfg.kill_lightning.value || bolt.pawn != local->pawn_handle || bolt.time > time ||
+				   bolt.age_at( frame ) >= kill_lightning::lifetime;
+		} );
+		bool thunder = false;
+		for ( auto& bolt : m_strikes )
+		{
+			const float age = bolt.age_at( frame );
+			const auto tint = settings::effect_tones::resolve( cfg.lightning_tone.value, cfg.lightning_color.value );
+			bolt.draw( draw_list, age, tint, cfg.hide_ring.value ? 0.f : cfg.ring_radius.value );
+			if ( bolt.consume_contact( age ) ) thunder = true;
+		}
+		if ( thunder && !cfg.mute_thunder.value )
+		{
+			( void )play_sound( int( settings::misc::impacts::sound_type::thunder ), cfg.thunder_volume.value, { } );
 		}
 		render_hit_effect( draw_list, time );
 		render_death_effects( draw_list, time );

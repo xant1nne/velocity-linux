@@ -16,6 +16,8 @@
 #include <string_view>
 #include <filesystem>
 #include <span>
+#include <optional>
+#include <core/features/misc/kill_lightning.hpp>
 #include <utilities/animation.hpp>
 namespace xdraw {
 	class draw_list;
@@ -46,6 +48,7 @@ namespace features::misc {
 		hit_data data;
 		std::uint32_t victim_pawn{ };
 		bool death_effect{ };
+		std::optional<math::vector3> strike_target;
 	};
 	struct bullet_impact {
 		math::vector3 position{ }, eye{ };
@@ -90,6 +93,7 @@ namespace features::misc {
 		void add_hit_log( const hit_data& data );
 		void on_render_notifications( xdraw::draw_list& list );
 		void reset_render_resources( );
+		[[nodiscard]] float weapon_lightning_strength( std::uint32_t pawn );
 		[[nodiscard]] static hit_data make_hit_data( std::string_view name, int damage, int health, int hitgroup,
 													 std::string_view weapon );
 		[[nodiscard]] bool active( bool world_only = false ) const;
@@ -97,6 +101,7 @@ namespace features::misc {
 		[[nodiscard]] static std::vector<std::string> list_custom_sounds( );
 		[[nodiscard]] static bool valid_sound_filename( std::string_view name );
 		[[nodiscard]] static bool prepare_custom_sound( std::string_view name );
+		static void prepare_sound( int type, std::string_view custom_file );
 		[[nodiscard]] static bool play_sound( int type, float volume, std::string_view custom_file );
 		static void refresh_custom_sounds( );
 
@@ -128,6 +133,7 @@ namespace features::misc {
 		std::atomic<unsigned> m_bullet_write{ };
 		std::vector<bullet_impact> m_bullet_impacts, m_buffered_impacts;
 		std::vector<bullet_tracer> m_bullet_tracers;
+		std::vector<kill_lightning::strike> m_strikes;
 		std::vector<bullet_spark_burst> m_bullet_sparks;
 		std::atomic<unsigned> m_write{ }, m_options{ };
 		std::atomic<std::uint32_t> m_local_pawn{ };
@@ -135,6 +141,8 @@ namespace features::misc {
 		std::array<systems::event_key, 3> m_coordinates;
 		bool m_ready{ };
 		std::vector<hitmarker> m_hitmarkers, m_reports;
+		kill_lightning::clock::time_point m_weapon_hit{ };
+		std::uint32_t m_weapon_owner{ };
 		float m_hit_effect_time{ };
 		std::uint32_t m_effect_pawn{ };
 		void render_hit_effect( xdraw::draw_list& list, float time );

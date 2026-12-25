@@ -99,10 +99,59 @@ namespace rendering {
 		auto& dl = xui::draw::current( );
 		const auto& s = xui::ctx( ).style;
 		const auto& input = xui::ctx( ).input;
+		const auto half_w = ( this->m_body_w - tokens::gap ) * 0.5f;
 
+		// Left half: Menu theme, opacity, accent & visual settings
 		xui::layout::set_cursor( this->m_body_x - this->m_x, this->m_body_y - this->m_y );
+		if ( xui::begin_child( "##cfg_menu_panel", half_w, this->m_body_h, true ) )
+		{
+			auto& misc = settings::g_misc;
+			constexpr const char* theme_names[]{ "Default", "Soft Terminal", "Cold Steel", "Ember Dark", "Neon" };
+			const int prev_theme = misc.menu_theme.value;
+			const float prev_opacity = misc.menu_opacity.value;
+			const auto prev_accent = misc.menu_accent.value;
 
-		if ( !xui::begin_child( "##cfg_panel", this->m_body_w, this->m_body_h, false ) )
+			if ( xui::combo( "theme##menu", misc.menu_theme.value, theme_names, 5 ) &&
+				 misc.menu_theme.value != prev_theme )
+			{
+				this->apply_theme_preset( misc.menu_theme.value );
+			}
+
+			float opacity_pct = std::clamp( misc.menu_opacity.value, 0.45f, 0.92f ) * 100.0f;
+			if ( xui::slider_float( "menu opacity##menu", opacity_pct, 45.0f, 92.0f, "%.0f%%" ) )
+			{
+				misc.menu_opacity.value = std::clamp( opacity_pct / 100.0f, 0.45f, 0.92f );
+			}
+
+			xui::color_picker( "accent color##menu", misc.menu_accent );
+			if ( std::uint32_t( misc.menu_accent.value ) != std::uint32_t( prev_accent ) )
+			{
+				misc.menu_accent_custom.value = true;
+			}
+
+			if ( xui::button( "reset to theme default", xui::layout::avail( ).first, 24.0f ) )
+			{
+				misc.menu_accent_custom.value = false;
+				this->apply_theme_preset( misc.menu_theme.value );
+			}
+
+			if ( misc.menu_opacity.value != prev_opacity ||
+				 std::uint32_t( misc.menu_accent.value ) != std::uint32_t( prev_accent ) )
+			{
+				this->apply_theme_preset( misc.menu_theme.value );
+			}
+
+			xui::layout::separator( );
+			xui::checkbox( "menu backdrop blur", misc.menu_backdrop_blur );
+			xui::checkbox( "menu snow", misc.menu_snow );
+
+			xui::end_child( );
+		}
+
+		// Right half: Config profiles
+		xui::layout::set_cursor( this->m_body_x - this->m_x + half_w + tokens::gap, this->m_body_y - this->m_y );
+
+		if ( !xui::begin_child( "##cfg_panel", half_w, this->m_body_h, false ) )
 		{
 			return;
 		}
@@ -111,7 +160,7 @@ namespace rendering {
 
 		constexpr auto btn_h{ 28.0f };
 		const auto [ avail_w, avail_h ] = xui::layout::avail( );
-		const auto list_h = std::max( 80.0f, avail_h - btn_h - s.item_spacing_y );
+		const auto list_h = std::max( 80.0f, avail_h - ( btn_h * 2.0f + s.item_spacing_y * 2.0f ) );
 
 		if ( xui::begin_child( "##cfg_list", avail_w, list_h, true ) )
 		{
@@ -176,7 +225,7 @@ namespace rendering {
 			xui::end_child( );
 		}
 
-		const auto btn_w = ( avail_w - s.item_spacing_x * 6.0f ) / 7.0f;
+		const auto btn_w = ( avail_w - s.item_spacing_x * 3.0f ) / 4.0f;
 		const auto profile_name = detail::selected_name( );
 
 		if ( xui::button( "save", btn_w, btn_h ) && !profile_name.empty( ) && config::registry::save( profile_name ) )
@@ -189,6 +238,7 @@ namespace rendering {
 		if ( xui::button( "load", btn_w, btn_h ) && !profile_name.empty( ) && config::registry::load( profile_name ) )
 		{
 			settings::finalize_binds( );
+			this->apply_theme_preset( settings::g_misc.menu_theme.value );
 		}
 
 		xui::layout::same_line( );
@@ -244,12 +294,13 @@ namespace rendering {
 			}
 			xui::end_popup( );
 		}
-		xui::layout::same_line( );
 
+		xui::layout::new_line( );
+		const auto btn_w2 = ( avail_w - s.item_spacing_x * 2.0f ) / 3.0f;
 		const auto selected_name = detail::selected_name( );
 		if ( detail::confirm_delete )
 		{
-			if ( xui::button( "confirm", btn_w, btn_h ) && !selected_name.empty( ) )
+			if ( xui::button( "confirm", btn_w2, btn_h ) && !selected_name.empty( ) )
 			{
 				if ( config::registry::remove( selected_name ) )
 				{
@@ -260,7 +311,7 @@ namespace rendering {
 				detail::confirm_delete = false;
 			}
 		}
-		else if ( xui::button( "delete", btn_w, btn_h ) && !selected_name.empty( ) )
+		else if ( xui::button( "delete", btn_w2, btn_h ) && !selected_name.empty( ) )
 		{
 			detail::confirm_delete = true;
 			detail::confirm_reset = false;
@@ -269,7 +320,7 @@ namespace rendering {
 
 		xui::layout::same_line( );
 
-		if ( xui::button( "import", btn_w, btn_h ) )
+		if ( xui::button( "import", btn_w2, btn_h ) )
 		{
 			const auto clip = detail::paste_from_clipboard( );
 			if ( !clip.empty( ) )

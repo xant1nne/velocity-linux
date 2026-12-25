@@ -14,8 +14,11 @@ namespace rendering {
 	namespace detail {
 
 		constexpr const char* sound_types[]{ "shop click",	"home click", "bell",	"killcard",	 "bullet casing",
-											 "coin pickup", "item drop",  "popcan", "key press", "custom" };
+											 "coin pickup", "item drop",  "popcan", "key press", "custom", "Koch", "Brataaan",
+											 "Голда" };
 		constexpr auto k_sound_type_count{ static_cast<int>( std::size( sound_types ) ) };
+
+		static_assert( k_sound_type_count == int( settings::misc::impacts::sound_type::thunder ) );
 
 		void draw_custom_sound_picker( config::str& file_setting, std::string_view label, std::string_view preview, float volume )
 		{
@@ -57,7 +60,7 @@ namespace rendering {
 			const auto button_width = std::max( 1.f, ( xui::layout::avail( ).first - 22.f - 2.f * xui::ctx( ).style.item_spacing_x ) * 0.5f );
 			if ( xui::button( preview, button_width, 22.f ) && playable )
 			{
-				( void )impacts::play_sound( 9, volume, file_setting.value );
+				( void )impacts::play_sound( int( settings::misc::impacts::sound_type::custom ), volume, file_setting.value );
 			}
 			xui::layout::same_line( );
 			if ( xui::button( std::string( "refresh##" ) + std::string( label ), button_width, 22.f ) )
@@ -184,6 +187,17 @@ namespace rendering {
 				}
 
 				xui::checkbox( "clan tag spammer", m.m_name_changer.clantag );
+				if ( xui::begin_popup( "##clantag_popup", 230.0f ) )
+				{
+					static constexpr const char* clantag_anims[]{
+						"static", "typewriter", "marquee", "glitch", "wave case", "bounce"
+					};
+					xui::text_input( "text##ct", m.m_name_changer.clantag_text.value, 24, "velocity" );
+					xui::combo( "animation##ct", m.m_name_changer.clantag_anim.value, clantag_anims, 6 );
+					xui::slider_float( "speed##ct", m.m_name_changer.clantag_speed, 0.25f, 3.0f, "%.2fx" );
+					xui::checkbox( "brackets [tag]##ct", m.m_name_changer.clantag_brackets );
+					xui::end_popup( );
+				}
 				xui::checkbox( "name override", m.m_name_changer.override_name );
 				if ( xui::begin_popup( "##override_name_popup", 220.0f ) )
 				{
@@ -201,6 +215,13 @@ namespace rendering {
 					xui::checkbox( "map##wm", m.m_watermark.show_map );
 					xui::checkbox( "tick rate##wm", m.m_watermark.show_tick );
 					xui::checkbox( "velocity##wm", m.m_watermark.show_velocity );
+					xui::end_popup( );
+				}
+
+				xui::checkbox( "spotify player", m.m_spotify.enabled );
+				if ( xui::begin_popup( "##spotify_popup", 200.0f ) )
+				{
+					xui::checkbox( "show controls##sp", m.m_spotify.show_controls );
 					xui::end_popup( );
 				}
 
@@ -232,6 +253,7 @@ namespace rendering {
 				if ( xui::begin_popup( "##autostrafe_popup", 240.0f ) )
 				{
 					xui::checkbox( "fully directional##strafe", mov.airstrafe_fully_directional );
+					xui::checkbox( "analog on quantize 1##strafe", mov.airstrafe_analog_quantized );
 					xui::slider_float( "smoothness##strafe", mov.airstrafe_smoothness, 0.0f, 100.0f, "%.0f%%" );
 					xui::checkbox( "slide on ramp##strafe", mov.airstrafe_ramp_slide );
 					if ( mov.airstrafe_ramp_slide.value )
@@ -318,6 +340,11 @@ namespace rendering {
 						detail::draw_custom_sound_picker( impacts.custom_hit_sound, "sound##hs", "preview##hs",
 														  impacts.hit_sound_volume.value );
 					}
+					else if ( xui::button( "preview##hs", xui::layout::avail( ).first, 22.f ) )
+					{
+						( void )features::misc::impacts::play_sound( int( impacts.hit_sound_type.value ),
+							impacts.hit_sound_volume.value, { } );
+					}
 					xui::end_popup( );
 				}
 
@@ -331,6 +358,41 @@ namespace rendering {
 					{
 						detail::draw_custom_sound_picker( impacts.custom_death_sound, "sound##ds", "preview##ds",
 														  impacts.death_sound_volume.value );
+					}
+					else if ( xui::button( "preview##ds", xui::layout::avail( ).first, 22.f ) )
+					{
+						( void )features::misc::impacts::play_sound( int( impacts.death_sound_type.value ),
+							impacts.death_sound_volume.value, { } );
+					}
+					xui::end_popup( );
+				}
+
+				xui::checkbox( "weapon lightning", impacts.weapon_lightning );
+				if ( xui::begin_popup( "##weapon_lightning", 225.f ) )
+				{
+					xui::combo( "tone##weapon", impacts.weapon_tone.value, settings::effect_tones::names, settings::effect_tones::count );
+					if ( !impacts.weapon_tone.value ) xui::color_picker( "color##weapon", impacts.weapon_color );
+					xui::slider_float( "duration##weapon", impacts.weapon_duration, .2f, 3.f, "%.2fs" );
+					xui::end_popup( );
+				}
+
+				xui::checkbox( "kill lightning", impacts.kill_lightning );
+				if ( xui::begin_popup( "##lightning_popup", 220.0f ) )
+				{
+					xui::combo( "tone##lightning", impacts.lightning_tone.value, settings::effect_tones::names, settings::effect_tones::count );
+					if ( !impacts.lightning_tone.value ) xui::color_picker( "color##lightning", impacts.lightning_color );
+					xui::checkbox( "hide floor ring", impacts.hide_ring );
+					if ( !impacts.hide_ring.value )
+						xui::slider_float( "ring radius", impacts.ring_radius, 18.f, 110.f, "%.0f" );
+					xui::checkbox( "mute thunder", impacts.mute_thunder );
+					if ( !impacts.mute_thunder.value )
+					{
+						xui::slider_float( "thunder volume", impacts.thunder_volume, 1.f, 100.f, "%.0f%%" );
+						if ( xui::button( "preview thunder", xui::layout::avail( ).first, 22.f ) )
+						{
+							( void )features::misc::impacts::play_sound( int( settings::misc::impacts::sound_type::thunder ),
+								impacts.thunder_volume.value, { } );
+						}
 					}
 					xui::end_popup( );
 				}

@@ -12,6 +12,20 @@
 
 namespace settings {
 
+	namespace effect_tones {
+		inline constexpr const char* names[]{ "custom", "green", "pink", "sky blue", "violet", "gold", "white" };
+		inline constexpr xdraw::color colors[]{
+			{ }, { 71, 255, 139 }, { 255, 89, 180 }, { 87, 198, 255 },
+			{ 173, 114, 255 }, { 255, 186, 58 }, { 255, 255, 255 }
+		};
+		inline constexpr int count = int( std::size( names ) );
+		static_assert( std::size( colors ) == count );
+		[[nodiscard]] inline xdraw::color resolve( int tone, xdraw::color custom )
+		{
+			return tone > 0 && tone < count ? colors[ tone ].alpha( custom.a ) : custom;
+		}
+	}
+
 	struct combat {
 		struct ragebot {
 			static constexpr auto k_group_count{ 6u };
@@ -126,9 +140,13 @@ namespace settings {
 			struct weapon_group {
 				xui::setting aimbot{ false, { input_keys::mouse_x2, xui::bind_mode::hold_on }, "aimbot", "legitbot" };
 				config::val<float> fov{ 5.0f };
+				config::val<int> fov_mode{ 0 }; // 0 = crosshair, 1 = hitbox surface
 				config::val<int> smooth{ 5 };
 				config::bools<5> hitboxes{ { true, false, false, false, false } };
 				config::val<int> priority_group{ 0 }; // Closest, then the groups in hitboxes order.
+
+				xui::setting anti_preaim{ false, { }, "anti-preaim", "legitbot" };
+				config::val<int> anti_preaim_delay{ 110 };
 
 				xui::setting rcs{ false, { }, "standalone rcs", "legitbot" };
 				xui::setting standalone_rcs{ false, { }, "independent rcs", "legitbot" };
@@ -152,6 +170,7 @@ namespace settings {
 					const auto s = std::string( cat );
 
 					this->aimbot.category = s;
+					this->anti_preaim.category = s;
 					this->rcs.category = s;
 					this->standalone_rcs.category = s;
 					this->triggerbot.category = s;
@@ -161,7 +180,9 @@ namespace settings {
 					this->visualize_fov.category = s;
 
 					this->fov.reg( s, "fov" );
+					this->fov_mode.reg( s, "fov mode" );
 					this->smooth.reg( s, "smooth" );
+					this->anti_preaim_delay.reg( s, "anti preaim delay" );
 					this->hitboxes.reg( s, "hitboxes" );
 					this->priority_group.reg( s, "priority group" );
 					this->trigger_delay.reg( s, "trigger delay" );
@@ -1306,6 +1327,9 @@ namespace settings {
 
 	struct misc {
 		config::val<int> menu_theme{ 0, "menu", "theme" };
+		config::val<float> menu_opacity{ 0.88f, "menu", "opacity" };
+		config::col menu_accent{ { 168, 128, 255, 255 }, "menu", "accent" };
+		config::val<bool> menu_accent_custom{ false, "menu", "accent custom" };
 		xui::setting menu_backdrop_blur{ false, { }, "menu backdrop blur", "misc" };
 		xui::setting menu_snow{ false, { }, "menu snow", "misc" };
 		struct scoreboard_weapons {
@@ -1314,6 +1338,10 @@ namespace settings {
 
 		struct name_changer {
 			xui::setting clantag{ false, { }, "clantag", "name changer" };
+			config::str clantag_text{ "velocity", "name changer", "clantag text" };
+			config::val<int> clantag_anim{ 1, "name changer", "clantag anim" };
+			config::val<float> clantag_speed{ 1.0f, "name changer", "clantag speed" };
+			xui::setting clantag_brackets{ true, { }, "clantag brackets", "name changer" };
 			xui::setting override_name{ false, { }, "override name", "name changer" };
 			config::str name{ "Player", "name changer", "name" };
 		} m_name_changer{ };
@@ -1344,7 +1372,11 @@ namespace settings {
 				item_drop,
 				popcan,
 				key_press,
-				custom
+				custom,
+				koch,
+				bratan,
+				golda,
+				thunder
 			};
 			enum class marker_type : int {
 				classic,
@@ -1366,12 +1398,12 @@ namespace settings {
 			config::val<float> miss_log_duration{ 4.5f, "impacts", "miss log duration" };
 
 			xui::setting hit_sound{ true, { }, "hit sound", "impacts" };
-			config::enm<sound_type> hit_sound_type{ sound_type::killcard, "impacts", "hit sound type" };
+			config::enm<sound_type> hit_sound_type{ sound_type::koch, "impacts", "hit sound type" };
 			config::val<float> hit_sound_volume{ 25.0f, "impacts", "hit sound volume" };
 			config::str custom_hit_sound{ "hit.wav", "impacts", "custom hit sound" };
 
 			xui::setting death_sound{ true, { }, "death sound", "impacts" };
-			config::enm<sound_type> death_sound_type{ sound_type::bell, "impacts", "death sound type" };
+			config::enm<sound_type> death_sound_type{ sound_type::bratan, "impacts", "death sound type" };
 			config::val<float> death_sound_volume{ 20.0f, "impacts", "death sound volume" };
 			config::str custom_death_sound{ "kill.wav", "impacts", "custom death sound" };
 
@@ -1379,6 +1411,19 @@ namespace settings {
 			config::col hit_effect_color{ { 173, 192, 255, 255 }, "impacts", "hit effect color" };
 			config::val<float> hit_effect_duration{ 0.75f, "impacts", "hit effect duration" };
 			config::val<float> hit_effect_strength{ 60.0f, "impacts", "hit effect strength" };
+
+			xui::setting weapon_lightning{ false, { }, "weapon lightning", "impacts" };
+			config::val<int> weapon_tone{ 0, "impacts", "weapon lightning tone" };
+			config::col weapon_color{ { 109, 166, 255, 255 }, "impacts", "weapon lightning color" };
+			config::val<float> weapon_duration{ .85f, "impacts", "weapon lightning duration" };
+
+			config::val<int> lightning_tone{ 0, "impacts", "lightning tone" };
+			config::val<float> ring_radius{ 54.f, "impacts", "floor ring radius" };
+			xui::setting hide_ring{ false, { }, "hide floor ring", "impacts" };
+			xui::setting kill_lightning{ true, { }, "kill lightning", "impacts" };
+			config::col lightning_color{ { 109, 166, 255, 255 }, "impacts", "lightning color" };
+			xui::setting mute_thunder{ false, { }, "mute thunder", "impacts" };
+			config::val<float> thunder_volume{ 15.0f, "impacts", "thunder volume" };
 
 			xui::setting death_effect{ true, { }, "kill effect", "impacts" };
 			config::val<int> death_effect_style{ 1, "impacts", "death effect style" };
@@ -1663,6 +1708,11 @@ namespace settings {
 			xui::setting show_velocity{ true, { }, "show velocity", "watermark" };
 		} m_watermark{ };
 
+		struct spotify_cfg {
+			xui::setting enabled{ true, { }, "spotify player", "hud" };
+			xui::setting show_controls{ true, { }, "show controls", "hud" };
+		} m_spotify{ };
+
 		struct fps_boost_cfg {
 			xui::setting enabled{ false, { }, "fps boost (multithread)", "misc" };
 			xui::setting pin_threads{ true, { }, "pin threads to cores", "fps boost" };
@@ -1712,6 +1762,7 @@ namespace settings {
 		xui::setting bhop{ true, { }, "bhop", "movement" };
 		xui::setting airstrafe{ false, { }, "airstrafe", "movement" };
 		xui::setting airstrafe_fully_directional{ false, { }, "fully directional", "movement - airstrafe" };
+		xui::setting airstrafe_analog_quantized{ true, { }, "analog on quantize 1", "movement - airstrafe" };
 		config::val<float> airstrafe_smoothness{ 70.0f, "movement", "airstrafe smoothness" };
 		xui::setting airstrafe_ramp_slide{ true, { }, "slide on ramp", "movement - airstrafe" };
 		config::val<float> airstrafe_ramp_strength{ 85.0f, "movement", "ramp slide strength" };
@@ -1761,7 +1812,6 @@ namespace settings {
 			config::val<float> density{ 1.0f, "weather", "density" };
 			config::val<float> particle_size{ 1.0f, "weather", "particle size" };
 			config::val<float> fall_speed{ 1.0f, "weather", "fall speed" };
-			xui::setting storm_flash{ true, { }, "storm lightning", "weather" };
 
 			xui::setting fog_enabled{ false, { }, "fog", "weather" };
 			config::val<float> fog_density{ 0.28f, "weather", "fog density" };

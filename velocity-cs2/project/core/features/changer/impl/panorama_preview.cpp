@@ -349,7 +349,7 @@ namespace features::changer {
 			"if(!mapName.endsWith('_vanity'))mapName=mapName+'_vanity';"
 			"var c=$.CreatePanel('Panel',root,'velocity_p3d_container',{"
 			"hittest:false,"
-			"style:'position: 0px 0px 0px; align: start start; width: 640px; height: 256px; opacity: 0.01; brightness: 0.0; wash-color: #00000000; z-index: -99999;'"
+			"style:'position: 0px 0px 0px; align: start start; width: 1280px; height: 512px; opacity: 0.02; z-index: -99999;'"
 			"});"
 			"if(!c)return;"
 			"c.hittest=false;c.hittestchildren=false;"
@@ -371,8 +371,12 @@ namespace features::changer {
 			"try{p.SetActiveItem(0);p.SetItemItemId(id,'');"
 			"p.SetRotation(%.2f,%.2f,0.0);p.FireEntityInput('item','SetAngles','%.2f %.2f 0');"
 			"p.SetReadyForDisplay(true);}catch(e){$.Msg('[p3d] err: '+e);}"
-			"try{for(var i=0;i<=10;i++){var sf=i===0?'':String(i);if(i!==0){p.FireEntityInput('light_item'+sf,'Disable');p.FireEntityInput('light_item_new'+sf,'Disable');}else{p.FireEntityInput('light_item_new','Disable');}}}catch(e){}"
 			"try{if(typeof p.TransitionToCamera==='function')p.TransitionToCamera('cam_'+getWeaponCam(id),0);}catch(e){}"
+			"try{$.Schedule(0.25,function(){try{if(!p||!p.IsValid())return;"
+			"p.SetHideStaticGeometry(true);p.SetHideParticles(true);p.SetTransparentBackground(true);"
+			"p.SetItemItemId(id,'');p.SetReadyForDisplay(true);"
+			"if(typeof p.TransitionToCamera==='function')p.TransitionToCamera('cam_'+getWeaponCam(id),0);"
+			"}catch(e){}});}catch(e){}"
 			"}catch(e){}})();",
 			static_cast<int>( def_index ), std::max( 0, paint_kit_id ),
 			yaw, pitch, pitch, yaw,

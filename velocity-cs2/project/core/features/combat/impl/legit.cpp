@@ -16,14 +16,17 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <numbers>
+#include <unordered_map>
 
 namespace features::combat {
 	namespace {
 		using namespace velocity::game;
 		struct weapon_options {
-			bool aim{}, recoil_control{}, standalone{}, trigger{}, head_only{}, seed{}, autowall{};
+			bool aim{}, recoil_control{}, standalone{}, trigger{}, head_only{}, seed{}, autowall{}, anti_preaim{};
 			unsigned hitgroups{}, priority_hitgroup{};
-			float fov{}, smooth{};
+			int fov_mode{};
+			float fov{}, smooth{}, anti_preaim_delay{};
 			float delay{}, hitchance{}, min_damage{};
 		};
 		struct legit_options {
@@ -113,6 +116,7 @@ namespace features::combat {
 			std::uint32_t pending_target{};
 			float pending_since{};
 			recoil_state recoil{};
+			std::unordered_map<std::uint32_t, float> visible_since{};
 		};
 	}
 
@@ -141,6 +145,9 @@ namespace features::combat {
 				if ( priority > 0 && priority <= hitgroup_count )
 					out.priority_hitgroup = 1u << (priority - 1);
 				out.fov = out.aim ? std::clamp(in.fov.value, .5f, 30.f) : 0.f;
+				out.fov_mode = std::clamp(in.fov_mode.value, 0, 1);
+				out.anti_preaim = in.anti_preaim.value;
+				out.anti_preaim_delay = std::clamp(in.anti_preaim_delay.value, 0, 300) / 1000.f;
 				out.smooth = std::clamp(in.smooth.value, 0, 100);
 				out.delay = std::clamp(in.trigger_delay.value, 0, 250) / 1000.f;
 				out.hitchance = std::clamp(in.trigger_hitchance.value, 0, 100) / 100.f;
@@ -307,6 +314,8 @@ namespace features::combat {
 			const auto context = g_shared.pen().prepare_target(enemy->object, &record);
 			if ( aim )
 			{
+				bool any_visible_this_tick = false;
+				const float now_t = local.current_time.value_or(0.f);
 				for ( const auto& hitbox : context.hitboxes )
 				{
 					const auto group = hitgroup_mask(hitgroup_from_hitbox(hitbox.index));
@@ -318,16 +327,39 @@ namespace features::combat {
 					const auto point = pose.position + (hitbox.translation_only ? center : pose.rotation.rotate_vector(center));
 					if ( !finite(point) ) continue;
 					const auto angle = math::helpers::calculate_angle(eye, point);
-					const auto fov = angle_delta(angle, aim_reference).length_2d();
+					float fov = angle_delta(angle, aim_reference).length_2d();
+					if ( config.fov_mode == 1 )
+					{
+						// Hitbox-surface FOV: subtract capsule angular radius so close hitboxes don't get skipped
+						const float dist = (point - eye).length();
+						const float hb_rad = std::max( hitbox.radius, (hitbox.maxs - hitbox.mins).length() * 0.25f );
+						if ( dist > 1.0f && std::isfinite(hb_rad) && hb_rad > 0.0f )
+						{
+							const float ang_rad = std::atan2(hb_rad, dist) * (180.0f / std::numbers::pi_v<float>);
+							fov = std::max(0.0f, fov - ang_rad);
+						}
+					}
 					auto& best = priority ? best_priority_fov : best_fov;
 					if ( !std::isfinite(fov) || fov >= best ) continue;
 					shared::penetration::result result;
 					if ( !g_shared.pen().run(eye, point, context, pawn.object, local.team, result) ||
 						 !permitted_hit(result, config) ) continue;
+					if ( config.anti_preaim && result.penetrated ) continue;
+					if ( !result.penetrated ) any_visible_this_tick = true;
 					const auto allowed = priority ? config.priority_hitgroup : config.hitgroups;
 					if ( !(allowed & hitgroup_mask(result.hitgroup)) ) continue;
+					if ( config.anti_preaim )
+					{
+						auto& first_vis = state.visible_since[enemy->handle];
+						if ( first_vis <= 0.f || now_t < first_vis ) first_vis = now_t;
+						if ( now_t - first_vis < config.anti_preaim_delay ) continue;
+					}
 					best = fov;
 					(priority ? priority_aim : desired_aim) = angle;
+				}
+				if ( config.anti_preaim && !any_visible_this_tick )
+				{
+					state.visible_since.erase(enemy->handle);
 				}
 			}
 			if ( trigger && ( ( config.seed && config.delay > 0.f ) || ( revolver && !secondary ) ) )

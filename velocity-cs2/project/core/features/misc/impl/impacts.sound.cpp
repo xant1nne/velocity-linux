@@ -7,6 +7,8 @@
 
 #include <core/features/misc/impacts.hpp>
 #include <core/systems/sound.hpp>
+#include <core/settings.hpp>
+#include <impact_audio.hpp>
 #include <external/config.hpp>
 #include <utilities/threadpool/threadpool.hpp>
 #include <SDL3/SDL.h>
@@ -37,6 +39,70 @@ namespace features::misc {
 		std::map<std::string, std::shared_ptr<sample>, std::less<>> cache;
 		std::uint64_t touched{ };
 		bool audio_ready{ };
+		using sound_type = settings::misc::impacts::sound_type;
+
+		bool open_stream( sample& data )
+		{
+			const auto now = std::chrono::steady_clock::now( );
+			if ( !data.stream && now >= data.next_open )
+			{
+				data.next_open = now + std::chrono::seconds( 1 );
+				if ( !audio_ready )
+				{
+					audio_ready = SDL_InitSubSystem( SDL_INIT_AUDIO );
+				}
+				if ( audio_ready )
+				{
+					data.stream =
+						SDL_OpenAudioDeviceStream( SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &data.spec, nullptr, nullptr );
+				}
+				if ( data.stream && !SDL_ResumeAudioStreamDevice( data.stream ) )
+				{
+					SDL_DestroyAudioStream( data.stream );
+					data.stream = nullptr;
+				}
+			}
+
+			return data.stream != nullptr;
+		}
+
+		// The embedded clips are independent of the custom file cache.
+		sample* embedded_sample( int type )
+		{
+			static sample koch, bratan, thunder, golda;
+			sample* data{ };
+			std::span<const Uint8> wav;
+			switch ( static_cast<sound_type>( type ) )
+			{
+			case sound_type::koch:
+				data = &koch;
+				wav = impact_audio::koch;
+				break;
+			case sound_type::bratan:
+				data = &bratan;
+				wav = impact_audio::bratan;
+				break;
+			case sound_type::golda:
+				data = &golda;
+				wav = impact_audio::golda;
+				break;
+			case sound_type::thunder:
+				data = &thunder;
+				wav = impact_audio::thunder;
+				break;
+			default:
+				return nullptr;
+			}
+			if ( !data->bytes )
+			{
+				auto* input = SDL_IOFromConstMem( wav.data( ), wav.size( ) );
+				if ( !input || !SDL_LoadWAV_IO( input, true, &data->spec, &data->bytes, &data->length ) )
+				{
+					return nullptr;
+				}
+			}
+			return data->length && open_stream( *data ) ? data : nullptr;
+		}
 	} // namespace
 	std::filesystem::path impacts::custom_sounds_directory( )
 	{
@@ -158,27 +224,18 @@ namespace features::misc {
 		auto& data = *found->second;
 		data.touched = ++touched;
 		const bool decoded = data.loading.complete( ) && data.bytes && data.length;
-		const auto now = std::chrono::steady_clock::now( );
-		if ( decoded && !data.stream && now >= data.next_open )
+		return decoded && open_stream( data );
+	}
+	void impacts::prepare_sound( int type, std::string_view name )
+	{
+		if ( type == int( sound_type::custom ) )
 		{
-			data.next_open = now + std::chrono::seconds( 1 );
-			if ( !audio_ready )
-			{
-				audio_ready = SDL_InitSubSystem( SDL_INIT_AUDIO );
-			}
-			if ( audio_ready )
-			{
-				data.stream =
-					SDL_OpenAudioDeviceStream( SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &data.spec, nullptr, nullptr );
-			}
-			if ( data.stream && !SDL_ResumeAudioStreamDevice( data.stream ) )
-			{
-				SDL_DestroyAudioStream( data.stream );
-				data.stream = nullptr;
-			}
+			( void )prepare_custom_sound( name );
 		}
-
-		return decoded && data.stream;
+		else
+		{
+			( void )embedded_sample( type );
+		}
 	}
 	bool impacts::play_sound( int type, float volume, std::string_view name )
 	{
@@ -186,16 +243,28 @@ namespace features::misc {
 		{
 			return false;
 		}
-		if ( type != 9 )
+		if ( type < int( sound_type::custom ) )
 		{
 			return systems::sound::play( type, volume );
 		}
-		const auto found = cache.find( name );
-		if ( found == cache.end( ) || !found->second->loading.complete( ) || !found->second->stream )
+		sample* selected{ };
+		if ( type == int( sound_type::custom ) )
+		{
+			const auto found = cache.find( name );
+			if ( found != cache.end( ) && found->second->loading.complete( ) )
+			{
+				selected = found->second.get( );
+			}
+		}
+		else
+		{
+			selected = embedded_sample( type );
+		}
+		if ( !selected )
 		{
 			return false;
 		}
-		auto& data = *found->second;
+		auto& data = *selected;
 
 		if ( !data.stream || !SDL_ClearAudioStream( data.stream ) ||
 			 !SDL_SetAudioStreamGain( data.stream, volume / 100.f ) ||
