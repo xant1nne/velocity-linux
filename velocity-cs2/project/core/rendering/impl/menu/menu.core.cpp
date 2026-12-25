@@ -504,7 +504,7 @@ namespace rendering {
 		}
 
 		float cursor_x = std::floor( cx - total_w * 0.5f );
-		const float base_y = std::floor( cy - glyph_h * 0.68f );
+		const float base_y = std::floor( cy - glyph_h * 0.5f );
 
 		// Helper for per-letter smooth Fatality-style purple/accent gradient + staggered slide-up
 		auto letter_color = [ & ]( float frac, std::uint8_t a ) -> xdraw::color {
@@ -562,35 +562,6 @@ namespace rendering {
 			cursor_x += letter_w[ i ] + tracking;
 		}
 		xdraw::pop_font( );
-
-		// Subtitle "LINUX" centered below like "WIN" under "FATALITY"
-		{
-			const float sp = xui::ease::out_cubic( std::clamp( ( t - 0.82f ) / 0.48f, 0.0f, 1.0f ) );
-			const float sa_f = sp * bg_out;
-			const auto sub_a = static_cast<std::uint8_t>( 235.0f * sa_f );
-			if ( sub_a > 2 )
-			{
-				xdraw::push_font( rendering::g_fonts.inter_bold[ rendering::fonts::size::normal ] );
-				constexpr std::array<const char*, 5> sub_letters{ "L", "I", "N", "U", "X" };
-				const float sub_track = 5.0f + ( 1.0f - sp ) * 9.0f;
-				std::array<float, 5> sw_arr{ };
-				float sub_total = 0.0f;
-				for ( std::size_t i = 0; i < sub_letters.size( ); ++i )
-				{
-					sw_arr[ i ] = xdraw::measure_text( sub_letters[ i ] ).first;
-					sub_total += sw_arr[ i ] + ( i + 1 < sub_letters.size( ) ? sub_track : 0.0f );
-				}
-				float sx = std::floor( cx - sub_total * 0.5f );
-				const float sy = std::floor( base_y + glyph_h + 6.0f + ( 1.0f - sp ) * 8.0f );
-				for ( std::size_t i = 0; i < sub_letters.size( ); ++i )
-				{
-					glow.text( sx, sy, sub_letters[ i ], xdraw::color{ 235, 240, 255, static_cast<std::uint8_t>( 95.0f * sa_f ) } );
-					dl.text( sx, sy, sub_letters[ i ], xdraw::color{ 238, 240, 248, sub_a } );
-					sx += sw_arr[ i ] + sub_track;
-				}
-				xdraw::pop_font( );
-			}
-		}
 
 		return true;
 	}
