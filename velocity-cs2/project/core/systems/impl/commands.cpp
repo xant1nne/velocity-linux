@@ -2173,7 +2173,7 @@ namespace velocity::game {
 				if ( pre )
 				{
 					const float hspeed = std::hypot( pre->networked_velocity.x, pre->networked_velocity.y );
-					if ( hspeed > 12.0f && hspeed < 600.0f )
+					if ( hspeed > 18.0f && hspeed < 600.0f )
 					{
 						auto& cmd = *reinterpret_cast<native_command*>( expected );
 						if ( cmd.message.m_base )
@@ -2182,36 +2182,39 @@ namespace velocity::game {
 							const float view_yaw = frame->angles.y * ( std::numbers::pi_v<float> / 180.0f );
 							const float vel_yaw = std::atan2( pre->networked_velocity.y, pre->networked_velocity.x );
 							const float rel = vel_yaw - view_yaw;
-							// Scale counter-strafe smoothly near zero so we don't overshoot
-							const float brake = std::clamp( hspeed / 65.0f, 0.25f, 1.0f );
+							// Opposite direction in CS2 (+leftmove = left = +90 deg, so braking is -sin(rel))
+							const float brake = std::clamp( hspeed / 70.0f, 0.25f, 1.0f );
 							cmd_base.m_forwardmove = -std::cos( rel ) * brake;
-							cmd_base.m_leftmove = std::sin( rel ) * brake;
+							cmd_base.m_leftmove = -std::sin( rel ) * brake;
 						}
 					}
 				}
 			}
-			if ( settings::g_movement.fireman.value && expected && ( *type == 2 || *type == 9 ) &&
+			if ( settings::g_movement.fireman.value && expected && *type == 9 &&
 				 !( memory::safe_read<std::uint32_t>( pawn->object + flags ).value_or( 0 ) & 1u ) &&
 				 !( physical_buttons & ( 1ull | 2048ull ) ) )
 			{
 				const auto movement = memory::safe_read<std::uintptr_t>( pawn->object + movement_services ).value_or( 0 );
 				const auto pre = movement ? systems::prediction::capture_prestate( pawn->object, movement ) : std::nullopt;
-				if ( pre && pre->networked_velocity.z <= -50.0f )
+				if ( pre && pre->networked_velocity.z <= -35.0f )
 				{
 					auto& cmd = *reinterpret_cast<native_command*>( expected );
 					if ( cmd.message.m_base )
 					{
 						auto& cmd_base = *proto::impl_ptr<proto::base_usercmd_pb>( cmd.message.m_base );
-						if ( *type == 9 ) // MOVETYPE_LADDER while falling: hold IN_JUMP to keep falling speed & slide cleanly
+						if ( auto* btn = command_button_message( cmd_base, native_layout( base ), native_functions( base ) ) )
 						{
-							if ( auto* btn = command_button_message( cmd_base, native_layout( base ), native_functions( base ) ) )
-							{
-								cmd.buttons.value |= 2ull;
-								cmd.buttons.changed |= 2ull;
-								btn->set_buttonstate1( cmd.buttons.value );
-								btn->set_buttonstate2( cmd.buttons.changed );
-								cmd_base.m_has_bits.bits[ 0 ] |= 2;
-							}
+							std::array<proto::subtick_move_step, 1> jstep{ };
+							jstep[ 0 ].set_button( 2ull );
+							jstep[ 0 ].set_pressed( true );
+							jstep[ 0 ].set_when( 0.001f );
+							( void )replace_command_steps( cmd_base, native_layout( base ), native_functions( base ), 2ull, 0,
+														   std::span{ jstep.data( ), 1 } );
+							cmd.buttons.value |= 2ull;
+							cmd.buttons.changed |= 2ull;
+							btn->set_buttonstate1( cmd.buttons.value );
+							btn->set_buttonstate2( cmd.buttons.changed );
+							cmd_base.m_has_bits.bits[ 0 ] |= 2;
 						}
 					}
 				}
