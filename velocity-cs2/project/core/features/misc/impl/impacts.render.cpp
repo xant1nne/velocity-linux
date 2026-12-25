@@ -6,6 +6,9 @@
 #include <core/features/misc/impacts.hpp>
 #include <core/features/misc/shot_logs.hpp>
 #include <core/systems/particles.hpp>
+#include <core/systems/entities.hpp>
+#include <core/systems/player_discovery.hpp>
+#include <utilities/memory/memory.hpp>
 #include <core/features/esp/visuals.hpp>
 #include <core/settings.hpp>
 #include <utilities/addresses/visual_data.hpp>
@@ -270,8 +273,35 @@ namespace features::misc {
 					}
 					else
 					{
+						math::vector3 feet_pos = pending.position;
+						bool got_feet = false;
+						if ( pending.victim_pawn )
+						{
+							const auto ents = velocity::game::runtime_entities( );
+							const auto* pl = velocity::game::current_player_bindings( );
+							if ( ents && pl && pl->scene && pl->origin )
+							{
+								if ( const auto vrec = ents->by_handle( pending.victim_pawn ) )
+								{
+									const auto node = memory::safe_read<std::uintptr_t>( vrec->object + pl->scene ).value_or( 0 );
+									if ( node )
+									{
+										if ( const auto orig = memory::safe_read<math::vector3>( node + pl->origin );
+											 orig && std::isfinite( orig->x ) && std::isfinite( orig->y ) && std::isfinite( orig->z ) )
+										{
+											feet_pos = *orig;
+											got_feet = true;
+										}
+									}
+								}
+							}
+						}
+						if ( !got_feet )
+						{
+							feet_pos.z -= ( pending.data.hitgroup == 1 ) ? 60.0f : 42.0f;
+						}
 						if ( death_fx_list.size( ) >= 16 ) death_fx_list.erase( death_fx_list.begin( ) );
-						death_fx_list.push_back( { pending.position, time, dstyle, color,
+						death_fx_list.push_back( { feet_pos, time, dstyle, color,
 												   static_cast<std::uint32_t>( pending.victim_pawn * 2654435761u ) ^
 													   static_cast<std::uint32_t>( time * 1000.0f ) } );
 					}
