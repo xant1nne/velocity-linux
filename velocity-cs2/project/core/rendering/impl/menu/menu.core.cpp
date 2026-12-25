@@ -110,7 +110,8 @@ namespace rendering {
 				return { 3, 0 };
 			}
 			if ( category_lower.find( "scene" ) != std::string::npos ||
-				 category_lower.find( "post process" ) != std::string::npos )
+				 category_lower.find( "post process" ) != std::string::npos ||
+				 category_lower.find( "ambience" ) != std::string::npos )
 			{
 				return { 3, 1 };
 			}
@@ -558,6 +559,15 @@ namespace rendering {
 				return;
 			}
 
+			const auto [ vp_w, vp_h ] = xdraw::viewport_size( );
+			if ( vp_w > 100.0f && vp_h > 100.0f )
+			{
+				const float max_x = std::max( 8.0f, vp_w - this->m_w - 8.0f );
+				const float max_y = std::max( 8.0f, vp_h - this->m_h - 8.0f );
+				this->m_x = std::clamp( this->m_x, 8.0f, max_x );
+				this->m_y = std::clamp( this->m_y, 8.0f, max_y );
+			}
+
 			const auto eased = this->m_open ? xui::ease::out_cubic( this->m_open_anim )
 											: ( this->m_open_anim * this->m_open_anim );
 			const auto slide_y = ( 1.0f - eased ) * 16.0f;
@@ -575,7 +585,7 @@ namespace rendering {
 			xdraw::push_font( rendering::g_fonts.inter_bold[ rendering::fonts::size::normal ] );
 			auto& dl = xui::draw::current( );
 			const auto wx = this->m_x;
-			const auto wy = this->m_y;
+			const auto wy = anim_y;
 			const auto ww = this->m_w;
 			const auto wh = this->m_h;
 

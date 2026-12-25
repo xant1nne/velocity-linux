@@ -370,7 +370,7 @@ namespace rendering {
 
 				if ( xui::begin_popup( "##slowwalk_popup", 220.0f ) )
 				{
-					xui::slider_float( "speed", mov.slowwalk_speed, 1.0f, 100.0f, "%.2fs" );
+					xui::slider_float( "speed", mov.slowwalk_speed, 1.0f, 100.0f, "%.0f%%" );
 					xui::end_popup( );
 				}
 				xui::checkbox( "pixel surf", mov.pixel_surf );
