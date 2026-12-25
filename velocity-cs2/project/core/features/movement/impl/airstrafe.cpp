@@ -571,13 +571,13 @@ namespace features::movement {
 							predicted -= contact->normal * predicted.dot( contact->normal );
 						}
 						if ( !adaptive_yaw && !ctx.fixed_antiaim && !on_landing &&
-							 predicted.length_2d( ) < simulated.length_2d( ) )
+							 predicted.length_2d( ) + 1.5f < simulated.length_2d( ) )
 						{
 							continue;
 						}
 						if ( adaptive_yaw && !on_landing && !on_ramp &&
 							 simulated.length_2d( ) >= sv_air_max_wishspeed &&
-							 predicted.length_2d( ) + 0.001f < simulated.length_2d( ) )
+							 predicted.length_2d( ) + 1.5f < simulated.length_2d( ) )
 						{
 							continue;
 						}

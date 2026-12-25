@@ -1372,20 +1372,26 @@ namespace features::combat {
 
 				if ( can_kill )
 				{
-					score += 100000.0f + hc * 10000.0f;
+					score += 100000.0f + hc * 15000.0f;
+					// NL-style lethal body preference: guaranteed high-HC lethal body kills beat risky head shots
+					if ( h.hitbox_index >= 2 && h.hitbox_index <= 6 && passes_hitchance &&
+						 ( hc >= needed_hc + 0.06f || h.is_center ) )
+					{
+						score += 6500.0f;
+					}
 				}
 				else
 				{
-					score += h.damage * hc * 100.0f + h.damage * 5.0f;
+					score += h.damage * hc * 115.0f + h.damage * 6.0f;
+					if ( h.hitbox_index == 0 && passes_hitchance )
+					{
+						score += 5500.0f;
+					}
 				}
 
-				if ( h.hitbox_index == 0 && passes_hitchance )
-				{
-					score += 3500.0f;
-				}
-				score += h.penetrated ? 0.0f : 250.0f;
-				score += h.is_center ? 50.0f : 0.0f;
-				score += static_cast<float>( hitgroup_priority( h.hitbox_index ) ) * 2.0f;
+				score += h.penetrated ? 0.0f : 350.0f;
+				score += h.is_center ? 120.0f : 0.0f;
+				score += static_cast<float>( hitgroup_priority( h.hitbox_index ) ) * 4.0f;
 				score -= h.fov * 0.1f;
 
 				evaluated.push_back( evaluated_hit{ idx, hc, score } );
@@ -2292,11 +2298,16 @@ namespace features::combat {
 		switch ( hitbox.index )
 		{
 		case 0:
-			out.reserve( 4 );
+			out.reserve( 6 );
 			out.push_back( scaled_surface( right ) );
 			out.push_back( scaled_surface( -right ) );
 			out.push_back( scaled_surface( up ) );
 			out.push_back( scaled_surface( -up ) );
+			if ( scale > 0.2f )
+			{
+				out.push_back( scaled_surface( ( up + right ).normalized( ) ) );
+				out.push_back( scaled_surface( ( up - right ).normalized( ) ) );
+			}
 			break;
 		case 2: case 3:
 			out.reserve( 2 );

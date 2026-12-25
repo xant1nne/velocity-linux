@@ -773,12 +773,36 @@ namespace velocity::game {
 			{
 				return;
 			}
+			auto& base = *proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
+			// sv_quantize_movement_input 1 fix: sync discrete WASD button bits to match the strafer's
+			// chosen forward/left direction so the server never overrides our strafe with raw WASD keys.
+			if ( quantized_movement.load( std::memory_order_relaxed ) )
+			{
+				constexpr std::uint64_t k_wasd_mask = 8ull | 16ull | 512ull | 1024ull;
+				std::uint64_t new_wasd = 0;
+				if ( plan->forward > 0.25f ) new_wasd |= 8ull;
+				else if ( plan->forward < -0.25f ) new_wasd |= 16ull;
+				if ( plan->left > 0.25f ) new_wasd |= 512ull;
+				else if ( plan->left < -0.25f ) new_wasd |= 1024ull;
+				const auto prev_wasd = command.buttons.value & k_wasd_mask;
+				if ( prev_wasd != new_wasd )
+				{
+					command.buttons.changed |= ( prev_wasd ^ new_wasd );
+					command.buttons.value = ( command.buttons.value & ~k_wasd_mask ) | new_wasd;
+					if ( auto* btns = command_button_message( base, native_layout( client ), functions ) )
+					{
+						btns->set_buttonstate1( command.buttons.value );
+						btns->set_buttonstate2( command.buttons.changed );
+					}
+				}
+			}
 			auto outgoing = frame;
 			outgoing.angles = plan->angles;
+			outgoing.forward = plan->forward;
+			outgoing.left = plan->left;
 			outgoing.protobuf_buttons = command.buttons.value;
 			outgoing.protobuf_changed = command.buttons.changed;
 			outgoing.protobuf_scroll = command.buttons.scroll;
-			auto& base = *proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
 			if ( !assign_command_crc( base, outgoing, functions ) )
 			{
 				return;

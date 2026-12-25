@@ -1015,52 +1015,51 @@ namespace velocity::game {
 		const float length = cfg.line_length * this->m_scope_anim;
 		const float thick = std::max( 0.5f, cfg.thickness.value );
 
-		// Style 0: Crosshair Lines — classic razor-sharp edge-to-edge CS scope lines, NO black borders, NO spread blur
+		// Style 0: Crosshair Lines — 1:1 vanilla CS2 black scope lines, instant, NO black borders, NO spread blur
 		if ( style == 0 )
 		{
-			const float a_f = this->m_scope_anim;
+			if ( !is_scoped ) return;
 			const auto col = cfg.classic_black.value
-								 ? xdraw::color{ 0, 0, 0, static_cast<std::uint8_t>( 255.0f * a_f ) }
-								 : xdraw::color{ cfg.color.value.r, cfg.color.value.g, cfg.color.value.b,
-												 static_cast<std::uint8_t>( cfg.color.value.a * a_f ) };
-			const float px = std::floor( cx ) + 0.5f;
-			const float py = std::floor( cy ) + 0.5f;
-			const float half_t = std::max( 0.5f, thick * 0.5f );
+								 ? xdraw::color{ 0, 0, 0, 255 }
+								 : cfg.color.value;
+			const float px = std::floor( cx );
+			const float py = std::floor( cy );
+			const float t = std::max( 1.0f, std::round( thick ) );
+			const float half_t = std::floor( t * 0.5f );
 
 			if ( cfg.outline.value && !cfg.classic_black.value )
 			{
-				const auto oc = xdraw::color{ 0, 0, 0, static_cast<std::uint8_t>( 195.0f * a_f ) };
+				const auto oc = xdraw::color{ 0, 0, 0, 210 };
 				if ( gap <= 0.5f )
 				{
-					draw_list.rect_filled( 0.0f, py - half_t - 1.0f, vp_w, thick + 2.0f, oc );
-					draw_list.rect_filled( px - half_t - 1.0f, 0.0f, thick + 2.0f, vp_h, oc );
+					draw_list.rect_filled( 0.0f, py - half_t - 1.0f, vp_w, t + 2.0f, oc );
+					draw_list.rect_filled( px - half_t - 1.0f, 0.0f, t + 2.0f, vp_h, oc );
 				}
 				else
 				{
-					draw_list.rect_filled( 0.0f, py - half_t - 1.0f, std::max( 0.0f, px - gap ), thick + 2.0f, oc );
-					draw_list.rect_filled( px + gap, py - half_t - 1.0f, std::max( 0.0f, vp_w - ( px + gap ) ), thick + 2.0f, oc );
-					draw_list.rect_filled( px - half_t - 1.0f, 0.0f, thick + 2.0f, std::max( 0.0f, py - gap ), oc );
-					draw_list.rect_filled( px - half_t - 1.0f, py + gap, thick + 2.0f, std::max( 0.0f, vp_h - ( py + gap ) ), oc );
+					draw_list.rect_filled( 0.0f, py - half_t - 1.0f, std::max( 0.0f, px - gap ), t + 2.0f, oc );
+					draw_list.rect_filled( px + gap, py - half_t - 1.0f, std::max( 0.0f, vp_w - ( px + gap ) ), t + 2.0f, oc );
+					draw_list.rect_filled( px - half_t - 1.0f, 0.0f, t + 2.0f, std::max( 0.0f, py - gap ), oc );
+					draw_list.rect_filled( px - half_t - 1.0f, py + gap, t + 2.0f, std::max( 0.0f, vp_h - ( py + gap ) ), oc );
 				}
 			}
 
 			if ( gap <= 0.5f )
 			{
-				draw_list.rect_filled( 0.0f, py - half_t, vp_w, thick, col );
-				draw_list.rect_filled( px - half_t, 0.0f, thick, vp_h, col );
+				draw_list.rect_filled( 0.0f, py - half_t, vp_w, t, col );
+				draw_list.rect_filled( px - half_t, 0.0f, t, vp_h, col );
 			}
 			else
 			{
-				draw_list.rect_filled( 0.0f, py - half_t, std::max( 0.0f, px - gap ), thick, col );
-				draw_list.rect_filled( px + gap, py - half_t, std::max( 0.0f, vp_w - ( px + gap ) ), thick, col );
-				draw_list.rect_filled( px - half_t, 0.0f, thick, std::max( 0.0f, py - gap ), col );
-				draw_list.rect_filled( px - half_t, py + gap, thick, std::max( 0.0f, vp_h - ( py + gap ) ), col );
+				draw_list.rect_filled( 0.0f, py - half_t, std::max( 0.0f, px - gap ), t, col );
+				draw_list.rect_filled( px + gap, py - half_t, std::max( 0.0f, vp_w - ( px + gap ) ), t, col );
+				draw_list.rect_filled( px - half_t, 0.0f, t, std::max( 0.0f, py - gap ), col );
+				draw_list.rect_filled( px - half_t, py + gap, t, std::max( 0.0f, vp_h - ( py + gap ) ), col );
 			}
 
 			if ( cfg.center_dot.value )
 			{
-				const float dr = std::max( 1.2f, thick * 0.9f );
-				draw_list.circle_filled( px, py, dr, col );
+				draw_list.rect_filled( px - half_t - 1.0f, py - half_t - 1.0f, t + 2.0f, t + 2.0f, col );
 			}
 			return;
 		}

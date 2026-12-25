@@ -1473,7 +1473,7 @@ namespace settings {
 				xui::setting outline{ false, { }, "outline", "scope overlay" };
 				xui::setting center_dot{ false, { }, "center dot", "scope overlay" };
 				config::val<float> line_length{ 125.0f, "scope overlay", "line length" };
-				config::val<float> gap{ 8.0f, "scope overlay", "gap" };
+				config::val<float> gap{ 0.0f, "scope overlay", "gap" };
 				config::val<float> thickness{ 1.0f, "scope overlay", "thickness" };
 				config::val<float> anim_speed{ 10.0f, "scope overlay", "anim speed" };
 				config::col color{ { 173, 192, 255, 255 }, "scope overlay", "color" };
