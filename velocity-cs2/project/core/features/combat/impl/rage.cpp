@@ -584,7 +584,7 @@ namespace features::combat {
 
 		if ( autostop_enabled && !shot_viable && this->should_stop_movement( ctx ) )
 		{
-			const auto stop = this->predict_stop( ctx, primary_eye, local );
+			const auto stop = config.autostop_early.value ? this->predict_stop( ctx, primary_eye, local ) : std::nullopt;
 			if ( stop )
 			{
 				const auto future_offset = stop->eye - primary_eye;
@@ -2357,75 +2357,77 @@ namespace features::combat {
 			return speed_2d * inaccuracy_move > inaccuracy_stand;
 		}
 
-		if ( shared_ctx.weapon_type != cstypes::weapon_type::sniper )
+		const auto& cfg_group = settings::g_combat.m_ragebot.get_group( shared_ctx.weapon_type );
+		if ( !cfg_group.autostop_air.value )
 		{
 			return false;
 		}
 
-		if ( velocity.z > 140.0f )
+		// Smart Air-Stop: works for jumpscout / snipers and accurate mid-air weapons (deagle/revolver)
+		const bool air_capable = shared_ctx.weapon_type == cstypes::weapon_type::sniper ||
+								 shared_ctx.item_def_idx == 1 || shared_ctx.item_def_idx == 64;
+		if ( !air_capable )
+		{
+			return false;
+		}
+
+		// Never kill jump momentum right at takeoff — wait until approaching apex
+		if ( velocity.z > 175.0f )
+		{
+			return false;
+		}
+
+		const auto speed_2d = velocity.length_2d( );
+		if ( speed_2d <= 6.0f )
 		{
 			return false;
 		}
 
 		const auto& cv = velocity::game::latest_convars( );
 		const auto sv_gravity = cv.gravity.value_or( 800.0f );
-		const auto sv_friction = cv.friction.value_or( 5.2f );
-		const auto sv_stopspeed = cv.stop_speed.value_or( 80.0f );
+		const auto air_accel = cv.air_acceleration.value_or( 12.0f );
 
 		const auto inac_jump_initial = memory::safe_read<float>( shared_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flInaccuracyJumpInitial" } ) ).value_or( 0.0f );
 		const auto inac_jump_apex = memory::safe_read<float>( shared_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flInaccuracyJumpApex" } ) ).value_or( 0.0f );
-		const auto shootable_threshold = inac_jump_apex + 0.001f;
-		const auto early_threshold = inac_jump_initial * 0.55f + inac_jump_apex * 0.45f;
+		const auto shootable_threshold = inac_jump_apex + 0.002f;
 		const auto air_inaccuracy = g_shared.get_air_inaccuracy( velocity.z, inac_jump_initial, inac_jump_apex );
 
-		if ( air_inaccuracy <= shootable_threshold || air_inaccuracy <= early_threshold )
+		// Already inside the apex accuracy window: brake smoothly to keep zero horizontal drift
+		if ( air_inaccuracy <= shootable_threshold || std::abs( velocity.z ) <= 75.0f )
 		{
 			return true;
 		}
 
+		// Compute exact ticks until jump apex / shootable air inaccuracy window
 		auto sim_vz = velocity.z;
 		auto ticks_to_shootable{ 0 };
-
-		for ( auto i = 1; i <= 32; ++i )
+		for ( auto i = 1; i <= 28; ++i )
 		{
 			sim_vz -= sv_gravity * cstypes::tick_interval;
-			if ( g_shared.get_air_inaccuracy( sim_vz, inac_jump_initial, inac_jump_apex ) <= shootable_threshold )
+			if ( g_shared.get_air_inaccuracy( sim_vz, inac_jump_initial, inac_jump_apex ) <= shootable_threshold ||
+				 std::abs( sim_vz ) <= 65.0f )
 			{
 				ticks_to_shootable = i;
 				break;
 			}
 		}
-
 		if ( ticks_to_shootable == 0 )
 		{
 			return false;
 		}
 
-		const auto speed_2d = velocity.length_2d( );
-		const auto max_speed = memory::safe_read<float>( shared_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flMaxSpeed" } ) ).value_or( 250.0f );
-		const auto accurate_threshold = max_speed * 0.34f;
-
-		if ( speed_2d <= accurate_threshold )
+		// Source 2 air deceleration per tick (sv_airaccelerate * 30u air wishspeed cap)
+		const float decel_per_tick = std::clamp( air_accel * 30.0f * cstypes::tick_interval, 3.5f, 18.0f );
+		const float max_speed = memory::safe_read<float>( shared_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flMaxSpeed" } ) ).value_or( 250.0f );
+		const float target_air_speed = ( shared_ctx.weapon_type == cstypes::weapon_type::sniper ) ? 12.0f : ( max_speed * 0.30f );
+		if ( speed_2d <= target_air_speed )
 		{
-			return true;
+			return false;
 		}
+		const int ticks_to_brake = static_cast<int>( std::ceil( ( speed_2d - target_air_speed ) / decel_per_tick ) );
 
-		auto sim_speed = speed_2d;
-		auto ticks_to_stop{ 32 };
-
-		for ( auto i = 1; i <= 32; ++i )
-		{
-			const auto drop = std::fmaxf( sim_speed, sv_stopspeed ) * sv_friction * cstypes::tick_interval;
-			sim_speed -= drop;
-
-			if ( sim_speed <= accurate_threshold )
-			{
-				ticks_to_stop = i;
-				break;
-			}
-		}
-
-		return ticks_to_shootable <= ticks_to_stop + 2;
+		// Start braking right on time so we hit target_air_speed exactly at the apex window
+		return ticks_to_shootable <= ticks_to_brake + 1;
 	}
 
 	float rage::get_min_damage( const settings::combat::ragebot::weapon_group& config, int target_health, bool override_active ) const

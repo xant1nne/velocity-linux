@@ -78,6 +78,13 @@ namespace rendering {
 			xui::checkbox( "nospread", wg.no_spread );
 
 			xui::checkbox( "autostop", wg.autostop );
+			if ( xui::begin_popup( "##autostop_popup", 220.0f ) )
+			{
+				xui::checkbox( "smart air stop##as", wg.autostop_air );
+				xui::checkbox( "early stop##as", wg.autostop_early );
+				xui::checkbox( "slide accuracy##as", wg.autostop_slide );
+				xui::end_popup( );
+			}
 			if ( this->m_subtab == 4 )
 			{
 				xui::checkbox( "autoscope", autos.scope );

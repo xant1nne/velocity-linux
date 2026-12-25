@@ -1819,10 +1819,27 @@ namespace velocity::game {
 						math::vector3 forward{},left{}; math::helpers::angle_vectors_2d(frame->angles.y,forward,left);
 						last_assists.world_movement=forward*peek.movement->x+left*peek.movement->y;
 					}
-					if (!firing && on_ground && features::combat::g_rage.should_stop()) {
-						const auto speed=pre->networked_velocity.length_2d();
-						if (std::isfinite(speed) && speed>1.f && weapon.weapon_max_speed>1.f)
-							last_assists.world_movement=pre->networked_velocity*(-std::clamp(speed/weapon.weapon_max_speed,0.f,1.f)/speed);
+					if (!firing && pre && features::combat::g_rage.should_stop()) {
+						const auto speed = pre->networked_velocity.length_2d();
+						if (std::isfinite(speed) && speed > 1.f && weapon.weapon_max_speed > 1.f) {
+							const math::vector3 vel_2d{ pre->networked_velocity.x, pre->networked_velocity.y, 0.f };
+							if (on_ground) {
+								const auto& wg = settings::g_combat.m_ragebot.get_group(weapon.weapon_type);
+								const bool slide_acc = wg.autostop_slide.value && !(weapon.weapon_type == cstypes::weapon_type::sniper && weapon.is_scoped);
+								const float target_speed = slide_acc ? (weapon.weapon_max_speed * 0.32f) : 0.f;
+								if (speed > target_speed + 2.f) {
+									const float brake_ratio = std::clamp((speed - target_speed) / (weapon.weapon_max_speed * 0.45f), 0.25f, 1.f);
+									last_assists.world_movement = vel_2d * (-brake_ratio / speed);
+								} else if (slide_acc) {
+									// Maintain smooth accurate cruise speed instead of freezing dead
+									last_assists.world_movement = vel_2d * (0.28f / speed);
+								}
+							} else {
+								// Smart Air-Stop: proportional counter-air-strafe right into the jump apex (never overshoots backward)
+								const float air_brake = std::clamp(speed / 30.f, 0.f, 1.f);
+								last_assists.world_movement = vel_2d * (-air_brake / speed);
+							}
+						}
 					}
 					const bool assists_applied=apply_combat_assists(command,last_assists);
 

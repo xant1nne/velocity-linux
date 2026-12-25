@@ -36,6 +36,9 @@ namespace settings {
 				xui::setting force_shot_air{ false, { }, "force shot in air", "ragebot" };
 				xui::setting force_shot{ false, { .mode = xui::bind_mode::hold_on }, "force shot on ground", "ragebot" };
 				xui::setting autostop{ true, { }, "autostop", "ragebot" };
+				xui::setting autostop_air{ true, { }, "smart air stop", "ragebot" };
+				xui::setting autostop_early{ true, { }, "early stop", "ragebot" };
+				xui::setting autostop_slide{ true, { }, "slide accuracy", "ragebot" };
 
 				config::val<float> max_fov{ 180.0f };
 
@@ -64,6 +67,9 @@ namespace settings {
 					this->force_shot_air.category = s;
 					this->force_shot.category = s;
 					this->autostop.category = s;
+					this->autostop_air.category = s;
+					this->autostop_early.category = s;
+					this->autostop_slide.category = s;
 					this->min_damage_override.category = s;
 					this->hitchance_override.category = s;
 					this->dynamic_pointscale.category = s;
