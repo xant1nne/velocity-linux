@@ -932,7 +932,9 @@ namespace features::combat {
 			if ( is_capsule )
 			{
 				float fraction = 1.0f;
-				hit = ray_vs_capsule( shoot_position, ray_end, capsule_start, capsule_end, hitbox.radius, fraction );
+				// Evaluate hitchance against a slightly inset capsule so grazing rim rays don't inflate HC
+				const float eval_radius = std::max( hitbox.radius * 0.70f, hitbox.radius * 0.90f - 0.25f );
+				hit = ray_vs_capsule( shoot_position, ray_end, capsule_start, capsule_end, eval_radius, fraction );
 			}
 			else
 			{

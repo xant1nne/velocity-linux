@@ -1389,8 +1389,8 @@ namespace features::combat {
 					}
 				}
 
-				score += h.penetrated ? 0.0f : 350.0f;
-				score += h.is_center ? 120.0f : 0.0f;
+				score += h.penetrated ? 0.0f : 650.0f;
+				score += h.is_center ? 1400.0f : 0.0f;
 				score += static_cast<float>( hitgroup_priority( h.hitbox_index ) ) * 4.0f;
 				score -= h.fov * 0.1f;
 
@@ -2219,7 +2219,12 @@ namespace features::combat {
 	{
 		std::vector<math::vector3> out;
 
-		auto scale = std::clamp( pointscale / 100.0f, 0.0f, 1.0f );
+		const bool is_head = ( hitbox.index == 0 );
+		const bool is_limb = ( hitbox.index >= 7 && hitbox.index <= 18 );
+		// Never place multipoints on the raw outer 100% capsule skin: server-side
+		// animation/interp jitter turns razor-edge shots into occlusion/unknown misses.
+		const float max_safe_scale = is_head ? 0.80f : is_limb ? 0.72f : 0.84f;
+		auto scale = std::clamp( pointscale / 100.0f, 0.0f, 1.0f ) * max_safe_scale;
 		if ( scale <= 0.01f )
 		{
 			return out;
@@ -2229,15 +2234,21 @@ namespace features::combat {
 		const auto capsule_a = center + bone_rot.rotate_vector( hitbox.mins - hb_mid );
 		const auto capsule_b = center + bone_rot.rotate_vector( hitbox.maxs - hb_mid );
 
+		// Inset the working capsule radius by a server-safe margin so multipoints stay inside hittable geometry
+		const float safe_radius = hitbox.radius > 0.001f
+									  ? std::max( hitbox.radius * 0.55f,
+												  hitbox.radius * ( is_head ? 0.86f : 0.90f ) - 0.35f )
+									  : 0.0f;
+
 		const auto& config = settings::g_combat.m_ragebot.get_group( g_shared.ctx( ).weapon_type );
-		if ( config.dynamic_pointscale.value && hitbox.radius > 0.001f )
+		if ( config.dynamic_pointscale.value && safe_radius > 0.001f )
 		{
 			const auto cone = std::max( inaccuracy + g_shared.ctx( ).spread, 0.0f );
 			const auto cone_radius = std::tanf( cone ) * ( center - shoot_pos ).length( );
-			const auto automatic_scale = std::clamp( 0.9f - cone_radius / hitbox.radius, 0.0f, 1.0f );
+			const auto automatic_scale = std::clamp( max_safe_scale - ( cone_radius * 1.25f ) / safe_radius, 0.0f, max_safe_scale );
 			scale = std::min( scale, automatic_scale );
 
-			if ( scale <= 0.01f )
+			if ( scale <= 0.02f )
 			{
 				return out;
 			}
@@ -2253,14 +2264,14 @@ namespace features::combat {
 		const auto surface_point = [ & ]( const math::vector3& direction ) -> math::vector3 {
 			const auto dir = direction.normalized( );
 
-			if ( hitbox.radius > 0.001f )
+			if ( safe_radius > 0.001f )
 			{
-				const auto reach = ( capsule_b - capsule_a ).length( ) + hitbox.radius * 2.0f + 1.0f;
+				const auto reach = ( capsule_b - capsule_a ).length( ) + safe_radius * 2.0f + 1.0f;
 				const auto origin = center + dir * reach;
 				const auto delta = dir * ( reach * -2.0f );
 				auto fraction{ 1.0f };
 
-				if ( g_shared.ray_vs_capsule( origin, delta, capsule_a, capsule_b, hitbox.radius, fraction ) )
+				if ( g_shared.ray_vs_capsule( origin, delta, capsule_a, capsule_b, safe_radius, fraction ) )
 				{
 					return origin + delta * fraction;
 				}
@@ -2272,7 +2283,7 @@ namespace features::combat {
 				inverse.y = -inverse.y;
 				inverse.z = -inverse.z;
 				const auto local_dir = inverse.rotate_vector( dir );
-				const auto extents = ( hitbox.maxs - hitbox.mins ) * 0.5f;
+				const auto extents = ( hitbox.maxs - hitbox.mins ) * 0.44f;
 				auto distance = 8192.0f;
 
 				if ( std::fabs( local_dir.x ) > 1.0e-6f ) distance = std::min( distance, std::fabs( extents.x / local_dir.x ) );
@@ -2288,54 +2299,65 @@ namespace features::combat {
 			return center;
 		};
 
-		const auto scaled_point = [ & ]( const math::vector3& point ) {
-			return center + ( point - center ) * scale;
+		const auto scaled_point = [ & ]( const math::vector3& point, float s ) {
+			return center + ( point - center ) * s;
 		};
-		const auto scaled_surface = [ & ]( const math::vector3& direction ) {
-			return scaled_point( surface_point( direction ) );
+		const auto scaled_surface = [ & ]( const math::vector3& direction, float s ) {
+			return scaled_point( surface_point( direction ), s );
 		};
 
 		switch ( hitbox.index )
 		{
 		case 0:
 			out.reserve( 6 );
-			out.push_back( scaled_surface( right ) );
-			out.push_back( scaled_surface( -right ) );
-			out.push_back( scaled_surface( up ) );
-			out.push_back( scaled_surface( -up ) );
-			if ( scale > 0.2f )
+			out.push_back( scaled_surface( right, scale ) );
+			out.push_back( scaled_surface( -right, scale ) );
+			out.push_back( scaled_surface( up, scale * 0.92f ) );
+			out.push_back( scaled_surface( -up, scale * 0.85f ) );
+			if ( scale > 0.25f )
 			{
-				out.push_back( scaled_surface( ( up + right ).normalized( ) ) );
-				out.push_back( scaled_surface( ( up - right ).normalized( ) ) );
+				out.push_back( scaled_surface( ( up + right ).normalized( ), scale * 0.82f ) );
+				out.push_back( scaled_surface( ( up - right ).normalized( ), scale * 0.82f ) );
 			}
 			break;
 		case 2: case 3:
-			out.reserve( 2 );
-			out.push_back( scaled_surface( right ) );
-			out.push_back( scaled_surface( -right ) );
+			out.reserve( 4 );
+			out.push_back( scaled_surface( right, scale ) );
+			out.push_back( scaled_surface( -right, scale ) );
+			if ( scale > 0.48f )
+			{
+				// Safe inner ring: clears walls without grazing outer capsule edge
+				out.push_back( scaled_surface( right, scale * 0.58f ) );
+				out.push_back( scaled_surface( -right, scale * 0.58f ) );
+			}
 			break;
 		case 4: case 5: case 6:
-			out.reserve( 3 );
-			out.push_back( scaled_surface( right ) );
-			out.push_back( scaled_surface( -right ) );
+			out.reserve( 5 );
+			out.push_back( scaled_surface( right, scale ) );
+			out.push_back( scaled_surface( -right, scale ) );
+			if ( scale > 0.48f )
+			{
+				out.push_back( scaled_surface( right, scale * 0.58f ) );
+				out.push_back( scaled_surface( -right, scale * 0.58f ) );
+			}
 			if ( hitbox.index == 6 )
 			{
-				out.push_back( scaled_surface( up ) );
+				out.push_back( scaled_surface( up, scale * 0.85f ) );
 			}
 			break;
 		case 7: case 8: case 9: case 10: case 11: case 12:
 			out.reserve( 2 );
-			out.push_back( scaled_point( capsule_a ) );
-			out.push_back( scaled_point( capsule_b ) );
+			out.push_back( scaled_point( capsule_a, scale ) );
+			out.push_back( scaled_point( capsule_b, scale ) );
 			break;
 		case 13: case 14: case 15: case 16: case 17: case 18:
 			out.reserve( 1 );
-			out.push_back( scaled_point( capsule_b ) );
+			out.push_back( scaled_point( capsule_b, scale ) );
 			break;
 		default:
 			out.reserve( 2 );
-			out.push_back( scaled_surface( right ) );
-			out.push_back( scaled_surface( -right ) );
+			out.push_back( scaled_surface( right, scale ) );
+			out.push_back( scaled_surface( -right, scale ) );
 			break;
 		}
 
