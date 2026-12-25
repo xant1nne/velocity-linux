@@ -1,467 +1,250 @@
-
 // ================================================================================
-// Bot: @imguisource_bot
-// Channel #1: @ImGui_Source_FIXNEY | ImGui Source
-// Channel #2: @il2cpp_src | shit src 🧨
+// Velocity CS2 Chams Material Definitions
+// All base materials are 100% color-tintable via mesh_primitive::color.
+// Occluded (through-walls / ignorez) twins are generated automatically in
+// systems::materials::poll().
 // ================================================================================
 
 #pragma once
 #include <array>
 #include <string_view>
+
 namespace systems::materials::detail {
-	inline constexpr char liquid[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-            {
-				shader = "csgo_complex.vfx"
 
-				F_SELF_ILLUM = 1
-				F_RENDER_BACKFACES = 1
-				F_TRANSLUCENT = 1
-
-				g_vColorTint = [0.0, 0.0, 0.0]
-				g_flModelTintAmount = 1.0
-				g_flOpacityScale = 0.8
-
-				g_flSelfIllumBrightness = 3.0
-				g_flSelfIllumScale = 1.5
-				g_vSelfIllumTint = [0.4, 0.7, 1.0]
-				g_flSelfIllumAlbedoFactor = 0.3
-				g_vSelfIllumScrollSpeed = [0.05, 0.03]
-
-				g_vTexCoordScrollSpeed = [0.01, 0.005]
-
-				g_bFogEnabled = 0
-
-				g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-				g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-				g_tSelfIllumMask = resource:"materials/dev/water_waves.vtex"
-				g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-				g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-            })#";
-	// Use neutral inputs for a solid, tintable metallic surface. Water waves
-	// are color data, not a normal or metalness map for the character shader.
-	inline constexpr char metallic[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-            {
-                shader = "csgo_character.vfx"
-
-                F_IRIDESCENCE = 0
-                F_CLOTH_SHADING = 0
-                F_RENDER_BACKFACES = 0
-                F_TRANSLUCENT = 0
-                F_ADDITIVE_BLEND = 0
-
-                g_vColorTint = [1.0, 1.0, 1.0]
-                g_flModelTintAmount = 1.0
-                g_flOpacityScale = 1.0
-
-                g_fTextureRoughnessBrightness = 0.2
-
-                g_fContrast = 0.5
-                g_fBrightness = 1.5
-                g_fSaturation = 1.5
-
-                g_flAmbientOcclusionMasking = 0.0
-                g_bFogEnabled = 0
-
-                g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-                g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-                g_tMetalness = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-                g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-                g_tTintMask = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-                g_tIridescentThickness_Mask = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-            })#";
+	// 0: matte — clean diffuse lit surface, 100% tintable
 	inline constexpr char matte[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-            {
-                shader = "generic.vfx"
+format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+{
+	shader = "csgo_complex.vfx"
 
-                g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+	g_vColorTint = [1.0, 1.0, 1.0]
+	g_flModelTintAmount = 1.0
+	g_flMetalness = 0.0
+	g_flAmbientOcclusionMasking = 0.25
+	g_bFogEnabled = 0
 
-                g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-                g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-            })#";
+	g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
+	g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
+	g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tTintMask = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
+})#";
+
+	// 1: flat — pure vibrant unlit solid color, 100% color-accurate
 	inline constexpr char flat[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-            {
-                shader = "csgo_unlitgeneric.vfx"
+format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+{
+	shader = "solidcolor.vfx"
 
-                F_RENDER_BACKFACES = 0
-                F_DISABLE_Z_BUFFERING = 0
-                F_PAINT_VERTEX_COLORS = 1
-                F_TRANSLUCENT = 1
-                F_BLEND_MODE = 1
+	F_DISABLE_Z_WRITE = 0
 
-                g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+	g_vColorTint = [1.0, 1.0, 1.0]
+})#";
 
-                g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-                g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-            })#";
-	inline constexpr char bloom[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-            {
-                shader = "solidcolor.vfx"
+	// 2: metallic — true glossy chrome/metal PBR surface, 100% tintable
+	inline constexpr char metallic[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+{
+	shader = "csgo_complex.vfx"
 
-                F_DISABLE_Z_WRITE = 0
+	F_SPECULAR = 1
+	F_METALNESS_TEXTURE = 1
 
-                g_vColorTint = [8.0, 8.0, 8.0]
-            })#";
-	inline constexpr char outlines[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-            {
-                shader = "csgo_effects.vfx"
+	g_vColorTint = [1.0, 1.0, 1.0]
+	g_flModelTintAmount = 1.0
+	g_flMetalness = 0.96
+	g_flAmbientOcclusionMasking = 0.0
+	g_bFogEnabled = 0
 
-                F_ADDITIVE_BLEND = 1
-                F_BLEND_MODE = 1
-                F_TRANSLUCENT = 1
+	g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
+	g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
+	g_tMetalness = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
+	g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tTintMask = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
+})#";
 
-                g_vColorTint = [1.0, 1.0, 1.0, 0.0]
-                g_flOpacityScale = 0.45
-                g_flFresnelExponent = 0.75
-                g_flFresnelFalloff = 1.0
-                g_flFresnelMax = 0.0
-                g_flFresnelMin = 1.0
-				g_flColorBoost = 2.25
-                g_flToolsVisCubemapReflectionRoughness = 1.0
-                g_flBeginMixingRoughness = 1.0
+	// 3: latex — sleek glossy rubber/vinyl sheen with tight specular highlights, 100% tintable
+	inline constexpr char latex[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+{
+	shader = "csgo_complex.vfx"
 
-                g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-                g_tMask1 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-                g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-                g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-                g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-            })#";
+	F_SPECULAR = 1
+	F_TINT_MASK = 1
+
+	g_vColorTint = [1.0, 1.0, 1.0]
+	g_flModelTintAmount = 1.0
+	g_flMetalness = 0.08
+	g_flSpecularScale = 2.8
+	g_flAmbientOcclusionMasking = 0.65
+	g_bFogEnabled = 0
+
+	g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
+	g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
+	g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tTintMask = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
+})#";
+
+	// 4: glow — real neon Fresnel rim glow (additive), 100% tintable
 	inline constexpr char glow[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-            {
-                shader = "csgo_effects.vfx"
+format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+{
+	shader = "csgo_effects.vfx"
 
-                F_ADDITIVE_BLEND = 1
-                F_BLEND_MODE = 1
-                F_TRANSLUCENT = 1
-                F_IGNOREZ = 0
-                F_DISABLE_Z_BUFFERING = 0
-                F_RENDER_BACKFACES = 0
+	F_ADDITIVE_BLEND = 1
+	F_BLEND_MODE = 1
+	F_TRANSLUCENT = 1
+	F_RENDER_BACKFACES = 0
 
-                g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-				g_flFresnelExponent = 1.5
-				g_flFresnelFalloff = 5.0
-				g_flFresnelMax = 0.0
-				g_flFresnelMin = 1.0
-				g_flColorBoost = 20.0
-				g_flOpacityScale = 0.6
+	g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+	g_flFresnelExponent = 2.2
+	g_flFresnelFalloff = 1.0
+	g_flFresnelMax = 0.0
+	g_flFresnelMin = 1.0
+	g_flColorBoost = 8.5
+	g_flOpacityScale = 0.95
+	g_flToolsVisCubemapReflectionRoughness = 1.0
+	g_flBeginMixingRoughness = 1.0
 
-                g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-                g_tMask1 = resource:"materials/default/default_mask_tga_344101f8.vtex"
-                g_tMask2 = resource:"materials/default/default_mask_tga_344101f8.vtex"
-                g_tMask3 = resource:"materials/default/default_mask_tga_344101f8.vtex"
-            })#";
+	g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
+	g_tMask1 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+})#";
+
+	// 5: bloom — HDR overbright emissive solid, 100% tintable
+	inline constexpr char bloom[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+{
+	shader = "solidcolor.vfx"
+
+	F_DISABLE_Z_WRITE = 0
+
+	g_vColorTint = [5.5, 5.5, 5.5]
+})#";
+
+	// 6: outlines — crisp sharp silhouette contour rim, 100% tintable
+	inline constexpr char outlines[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+{
+	shader = "csgo_effects.vfx"
+
+	F_ADDITIVE_BLEND = 1
+	F_BLEND_MODE = 1
+	F_TRANSLUCENT = 1
+
+	g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+	g_flOpacityScale = 0.65
+	g_flFresnelExponent = 0.85
+	g_flFresnelFalloff = 1.0
+	g_flFresnelMax = 0.0
+	g_flFresnelMin = 1.0
+	g_flColorBoost = 3.2
+	g_flToolsVisCubemapReflectionRoughness = 1.0
+	g_flBeginMixingRoughness = 1.0
+
+	g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
+	g_tMask1 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+})#";
+
+	// 7: liquid — animated flowing water waves, 100% tintable
+	inline constexpr char liquid[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
+format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+{
+	shader = "csgo_effects.vfx"
+
+	F_ADDITIVE_BLEND = 1
+	F_BLEND_MODE = 1
+	F_TRANSLUCENT = 1
+	F_RENDER_BACKFACES = 1
+
+	g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+	g_flOpacityScale = 0.88
+	g_flFresnelExponent = 1.25
+	g_flFresnelFalloff = 1.5
+	g_flFresnelMax = 0.35
+	g_flFresnelMin = 1.0
+	g_flColorBoost = 4.5
+	g_vTexCoordScrollSpeed = [0.045, 0.03]
+	g_vTexCoordScale = [2.2, 2.2]
+	g_flToolsVisCubemapReflectionRoughness = 1.0
+	g_flBeginMixingRoughness = 1.0
+
+	g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
+	g_tMask1 = resource:"materials/dev/water_waves.vtex"
+	g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+})#";
+
+	// 8: electric — animated lightning arcs, 100% tintable
 	inline constexpr char electric[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-			format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-			{
-				shader = "csgo_effects.vfx"
+format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+{
+	shader = "csgo_effects.vfx"
 
-				F_ADDITIVE_BLEND = 1
-				F_BLEND_MODE = 1
-				F_RENDER_BACKFACES = 1
-				F_TRANSLUCENT = 1
+	F_ADDITIVE_BLEND = 1
+	F_BLEND_MODE = 1
+	F_RENDER_BACKFACES = 1
+	F_TRANSLUCENT = 1
 
-				g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-				g_flOpacityScale = 0.8
+	g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+	g_flOpacityScale = 0.95
+	g_flFresnelExponent = 1.0
+	g_flFresnelFalloff = 1.0
+	g_flFresnelMin = 1.0
+	g_flFresnelMax = 1.0
+	g_flColorBoost = 6.5
+	g_vTexCoordScrollSpeed = [0.05, -0.07]
+	g_vTexCoordScale = [2.2, 2.2]
+	g_bFogEnabled = 0
 
-				g_flColorBoost = 3.0
+	g_tColor = resource:"materials/particle/electrical/electrical_cracks.vtex"
+	g_tMask1 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+})#";
 
-				g_vTexCoordScrollSpeed = [0.03, 0.02]
-				g_vTexCoordScale = [2.0, 2.0]
-
-				g_bFogEnabled = 0
-
-				g_tColor = resource:"materials/particle/electrical/electrical_cracks.vtex"
-				g_tMask1 = resource:"materials/default/default_mask_tga_344101f8.vtex"
-				g_tMask2 = resource:"materials/default/default_mask_tga_344101f8.vtex"
-				g_tMask3 = resource:"materials/default/default_mask_tga_344101f8.vtex"
-			})#";
-	inline constexpr char distortion[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-			format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-			{
-				shader = "csgo_effects.vfx"
-
-				F_ADDITIVE_BLEND = 1
-				F_BLEND_MODE = 1
-				F_TRANSLUCENT = 1
-				F_RENDER_BACKFACES = 1
-
-				g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-				g_flOpacityScale = 0.85
-				g_flFresnelExponent = 1.25
-				g_flFresnelFalloff = 2.25
-				g_flFresnelMax = 0.32
-				g_flFresnelMin = 1.0
-				g_flColorBoost = 14.0
-				g_vTexCoordScrollSpeed = [0.24, 0.17]
-				g_vTexCoordScale = [2.75, 2.75]
-				g_flToolsVisCubemapReflectionRoughness = 1.0
-				g_flBeginMixingRoughness = 1.0
-
-				g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-				g_tMask1 = resource:"materials/dev/water_waves.vtex"
-				g_tMask2 = resource:"materials/default/default_mask_tga_344101f8.vtex"
-				g_tMask3 = resource:"materials/default/default_mask_tga_344101f8.vtex"
-				g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			})#";
+	// 9: hologram — animated scanline hologram with Fresnel rim, 100% tintable
 	inline constexpr char hologram[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-			format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-			{
-				shader = "csgo_complex.vfx"
+format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
+{
+	shader = "csgo_effects.vfx"
 
-				F_SELF_ILLUM = 1
-				F_RENDER_BACKFACES = 1
-				F_TRANSLUCENT = 1
+	F_ADDITIVE_BLEND = 1
+	F_BLEND_MODE = 1
+	F_TRANSLUCENT = 1
+	F_RENDER_BACKFACES = 1
 
-				g_vColorTint = [0.0, 0.0, 0.0]
-				g_flModelTintAmount = 1.0
-				g_flOpacityScale = 0.6
+	g_vColorTint = [1.0, 1.0, 1.0, 1.0]
+	g_flOpacityScale = 0.85
+	g_flFresnelExponent = 1.5
+	g_flFresnelFalloff = 2.0
+	g_flFresnelMin = 1.0
+	g_flFresnelMax = 0.35
+	g_flColorBoost = 5.5
+	g_vTexCoordScrollSpeed = [0.0, -0.18]
+	g_vTexCoordScale = [1.0, 2.5]
+	g_flToolsVisCubemapReflectionRoughness = 1.0
+	g_flBeginMixingRoughness = 1.0
 
-				g_flSelfIllumBrightness = 4.5
-				g_flSelfIllumScale = 2.0
-				g_vSelfIllumTint = [0.45, 0.85, 1.0]
-				g_flSelfIllumAlbedoFactor = 0.55
-				g_vSelfIllumScrollSpeed = [0.0, 0.35]
+	g_tColor = resource:"materials/particle/scan_lines.vtex"
+	g_tMask1 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+	g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
+})#";
 
-				g_vTexCoordScale = [0.75, 9.0]
+	inline constexpr std::size_t k_base_count = 10;
+	inline constexpr std::size_t k_total_count = k_base_count * 2;
+	inline constexpr std::array<std::string_view, k_base_count> names{
+		"matte", "flat", "metallic", "latex", "glow", "bloom", "outlines", "liquid", "electric", "hologram"
+	};
+	inline constexpr std::array<const char*, k_base_count> sources{
+		matte, flat, metallic, latex, glow, bloom, outlines, liquid, electric, hologram
+	};
 
-				g_bFogEnabled = 0
-
-				g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-				g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-				g_tSelfIllumMask = resource:"materials/dev/water_waves.vtex"
-				g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-				g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			})#";
-	inline constexpr char pearl[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-			format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-			{
-				shader = "csgo_character.vfx"
-
-				F_IRIDESCENCE = 1
-				F_CLOTH_SHADING = 1
-				F_RENDER_BACKFACES = 1
-				F_DISABLE_Z_PREPASS = 1
-
-				g_vColorTint = [1.0, 1.0, 1.0]
-				g_flModelTintAmount = 1.0
-				g_flOpacityScale = 1.0
-
-				g_vTexCoordScale = [1.0, 1.0]
-
-				g_flIridescentStrength = 3.5
-				g_flIridescentFresnelStrength = 4.0
-				g_flIridescentHueShift = 1.0
-
-				g_flSheenScale = 6.0
-				g_flSheenTintColor = [1.0, 1.0, 1.0]
-
-				g_fContrast = 0.35
-				g_fBrightness = 1.25
-				g_fSaturation = 1.6
-
-				g_flAmbientOcclusionMasking = 0.0
-				g_bFogEnabled = 0
-
-				g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-				g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-				g_tMetalness = resource:"materials/default/default_mask_tga_344101f8.vtex"
-				g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-				g_tIridescentThickness_Mask = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-			})#";
-	inline constexpr char liquid_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-			format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-			{
-				shader = "csgo_complex.vfx"
-
-				F_SELF_ILLUM = 1
-				F_RENDER_BACKFACES = 1
-				F_TRANSLUCENT = 1
-				F_DISABLE_Z_BUFFERING = 1
-
-				g_vColorTint = [1.0, 1.0, 1.0]
-				g_flModelTintAmount = 1.0
-				g_flOpacityScale = 0.8
-
-				g_flSelfIllumBrightness = 3.0
-				g_flSelfIllumScale = 1.5
-				g_vSelfIllumTint = [0.4, 0.7, 1.0]
-				g_flSelfIllumAlbedoFactor = 0.3
-				g_vSelfIllumScrollSpeed = [0.05, 0.03]
-
-				g_vTexCoordScrollSpeed = [0.01, 0.005]
-
-				g_bFogEnabled = 0
-
-				g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-				g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-				g_tSelfIllumMask = resource:"materials/dev/water_waves.vtex"
-				g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-				g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			})#";
-	inline constexpr char matte_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-            {
-                shader = "csgo_complex.vfx"
-
-                F_DISABLE_Z_BUFFERING = 1
-                F_DISABLE_Z_WRITE = 1
-                F_TRANSLUCENT = 1
-
-                g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-                g_flModelTintAmount = 1.0
-                g_flAmbientOcclusionMasking = 0.0
-
-                g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-                g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-                g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-                g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-            })#";
-	inline constexpr char flat_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-            {
-                shader = "csgo_unlitgeneric.vfx"
-
-                F_RENDER_BACKFACES = 0
-                F_DISABLE_Z_BUFFERING = 1
-                F_DISABLE_Z_WRITE = 1
-                F_PAINT_VERTEX_COLORS = 1
-                F_TRANSLUCENT = 1
-                F_BLEND_MODE = 1
-
-                g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-
-                g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-                g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-            })#";
-	inline constexpr char bloom_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-            {
-                shader = "solidcolor.vfx"
-
-                F_IGNOREZ = 1
-                F_DISABLE_Z_WRITE = 1
-
-                g_vColorTint = [5.0, 5.0, 5.0]
-            })#";
-	inline constexpr char outlines_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-            {
-                shader = "csgo_effects.vfx"
-
-                F_ADDITIVE_BLEND = 1
-                F_BLEND_MODE = 1
-                F_TRANSLUCENT = 1
-                F_DISABLE_Z_BUFFERING = 1
-                F_DISABLE_Z_WRITE = 1
-
-                g_vColorTint = [1.0, 1.0, 1.0, 0.0]
-                g_flOpacityScale = 0.45
-                g_flFresnelExponent = 0.75
-                g_flFresnelFalloff = 1.0
-                g_flFresnelMax = 0.0
-                g_flFresnelMin = 1.0
-				g_flColorBoost = 2.25
-                g_flToolsVisCubemapReflectionRoughness = 1.0
-                g_flBeginMixingRoughness = 1.0
-
-                g_tColor = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-                g_tMask1 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-                g_tMask2 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-                g_tMask3 = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-                g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-            })#";
-	inline constexpr char glow_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-            format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-            {
-                shader = "csgo_effects.vfx"
-
-                F_ADDITIVE_BLEND = 1
-                F_BLEND_MODE = 1
-                F_TRANSLUCENT = 1
-                F_IGNOREZ = 1
-                F_DISABLE_Z_BUFFERING = 1
-                F_DISABLE_Z_WRITE = 1
-                F_RENDER_BACKFACES = 0
-
-                g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-				g_flFresnelExponent = 1.5
-				g_flFresnelFalloff = 5.0
-				g_flFresnelMax = 0.0
-				g_flFresnelMin = 1.0
-				g_flColorBoost = 20.0
-				g_flOpacityScale = 0.6
-
-                g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-                g_tMask1 = resource:"materials/default/default_mask_tga_344101f8.vtex"
-                g_tMask2 = resource:"materials/default/default_mask_tga_344101f8.vtex"
-                g_tMask3 = resource:"materials/default/default_mask_tga_344101f8.vtex"
-            })#";
-	inline constexpr char distortion_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-			format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-			{
-				shader = "csgo_effects.vfx"
-
-				F_ADDITIVE_BLEND = 1
-				F_BLEND_MODE = 1
-				F_TRANSLUCENT = 1
-				F_RENDER_BACKFACES = 1
-				F_DISABLE_Z_BUFFERING = 1
-				F_DISABLE_Z_WRITE = 1
-
-				g_vColorTint = [1.0, 1.0, 1.0, 1.0]
-				g_flOpacityScale = 0.85
-				g_flFresnelExponent = 1.25
-				g_flFresnelFalloff = 2.25
-				g_flFresnelMax = 0.32
-				g_flFresnelMin = 1.0
-				g_flColorBoost = 14.0
-				g_vTexCoordScrollSpeed = [0.24, 0.17]
-				g_vTexCoordScale = [2.75, 2.75]
-				g_flToolsVisCubemapReflectionRoughness = 1.0
-				g_flBeginMixingRoughness = 1.0
-
-				g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-				g_tMask1 = resource:"materials/dev/water_waves.vtex"
-				g_tMask2 = resource:"materials/default/default_mask_tga_344101f8.vtex"
-				g_tMask3 = resource:"materials/default/default_mask_tga_344101f8.vtex"
-				g_tSceneDepth = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			})#";
-	inline constexpr char hologram_ignorez[] = R"#(<!-- kv3 encoding:text:version{e21c7f3c-8a33-41c5-9977-a76d3a32aa0d}
-			format:generic:version{7412167c-06e9-4698-aff2-e63eb59037e7} -->
-			{
-				shader = "csgo_complex.vfx"
-
-				F_SELF_ILLUM = 1
-				F_RENDER_BACKFACES = 1
-				F_TRANSLUCENT = 1
-				F_DISABLE_Z_BUFFERING = 1
-
-				g_vColorTint = [0.0, 0.0, 0.0]
-				g_flModelTintAmount = 1.0
-				g_flOpacityScale = 0.6
-
-				g_flSelfIllumBrightness = 4.5
-				g_flSelfIllumScale = 2.0
-				g_vSelfIllumTint = [0.45, 0.85, 1.0]
-				g_flSelfIllumAlbedoFactor = 0.55
-				g_vSelfIllumScrollSpeed = [0.0, 0.35]
-
-				g_vTexCoordScale = [0.75, 9.0]
-
-				g_bFogEnabled = 0
-
-				g_tColor = resource:"materials/dev/primary_white_color_tga_21186c76.vtex"
-				g_tNormal = resource:"materials/default/default_normal_tga_7652cb.vtex"
-				g_tSelfIllumMask = resource:"materials/dev/water_waves.vtex"
-				g_tAmbientOcclusion = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-				g_tTintMask = resource:"materials/default/default_mask_tga_fde710a5.vtex"
-			})#";
-	inline constexpr std::array<std::string_view, 19> names{ "liquid", "metallic", "matte", "flat", "bloom", "outlines", "glow", "electric", "distortion", "hologram", "pearl", "liquid_ignorez", "matte_ignorez", "flat_ignorez", "bloom_ignorez", "outlines_ignorez", "glow_ignorez", "distortion_ignorez", "hologram_ignorez" };
-	inline constexpr std::array<const char*, 19> sources{ liquid, metallic, matte, flat, bloom, outlines, glow, electric, distortion, hologram, pearl, liquid_ignorez, matte_ignorez, flat_ignorez, bloom_ignorez, outlines_ignorez, glow_ignorez, distortion_ignorez, hologram_ignorez };
-}
+} // namespace systems::materials::detail

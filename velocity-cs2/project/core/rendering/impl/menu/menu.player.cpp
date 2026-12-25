@@ -13,11 +13,8 @@ namespace rendering {
 
 	namespace detail {
 
-		constexpr const char* k_cham_material_names[]{ "liquid",	 "metallic",		"matte",		"flat",
-													   "bloom",		 "outlines",		"glow",			"electric",
-													   "distortion", "hologram",		"pearl",		"liquid (iz)",
-													   "matte (iz)", "flat (iz)",		"bloom (iz)",	"outlines (iz)",
-													   "glow (iz)",	 "distortion (iz)", "hologram (iz)" };
+		constexpr const char* k_cham_material_names[]{ "matte",	   "flat",	   "metallic", "latex",	   "glow",
+													   "bloom",	   "outlines", "liquid",   "electric", "hologram" };
 		constexpr auto k_cham_material_count = static_cast<int>( settings::esp::cham_ids::count );
 
 		inline static void draw_chams_layer( const char* label, const char* popup_id,
@@ -27,6 +24,7 @@ namespace rendering {
 			if ( xui::begin_popup( popup_id, 220.0f ) )
 			{
 				xui::combo( "material", layer.material.value, k_cham_material_names, k_cham_material_count );
+				xui::checkbox( "through walls", layer.ignorez );
 				xui::color_picker( "color", layer.color );
 				xui::end_popup( );
 			}

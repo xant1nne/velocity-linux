@@ -279,25 +279,16 @@ namespace settings {
 
 	struct esp {
 		enum class cham_ids : std::uint8_t {
-			liquid,
-			metallic,
 			matte,
 			flat,
+			metallic,
+			latex,
+			glow,
 			bloom,
 			outlines,
-			glow,
+			liquid,
 			electric,
-			distortion,
 			hologram,
-			pearl,
-			liquid_ignorez,
-			matte_ignorez,
-			flat_ignorez,
-			bloom_ignorez,
-			outlines_ignorez,
-			glow_ignorez,
-			distortion_ignorez,
-			hologram_ignorez,
 			count
 		};
 
@@ -305,6 +296,7 @@ namespace settings {
 			xui::setting enabled{ false, { }, "chams layer", "chams" };
 			config::col color{ { 255, 255, 255, 255 } };
 			config::enm<cham_ids> material{ cham_ids::matte };
+			xui::setting ignorez{ false, { }, "through walls", "chams" };
 
 			void init( std::string_view cat, std::string_view layer_name )
 			{
@@ -313,6 +305,8 @@ namespace settings {
 				this->enabled.category = s;
 				this->color.reg( s, std::string( layer_name ) + " color" );
 				this->material.reg( s, std::string( layer_name ) + " material" );
+				this->ignorez.name = std::string( layer_name ) + " through walls";
+				this->ignorez.category = s;
 			}
 		};
 
@@ -631,7 +625,8 @@ namespace settings {
 								 .material = { cham_ids::flat, "chams enemy", "primary material" } },
 					.secondary = { .enabled = { true, { }, "secondary layer", "chams enemy" },
 								   .color = { { 255, 208, 243, 118 }, "chams enemy", "secondary color" },
-								   .material = { cham_ids::flat_ignorez, "chams enemy", "secondary material" } },
+								   .material = { cham_ids::flat, "chams enemy", "secondary material" },
+								   .ignorez = { true, { }, "secondary through walls", "chams enemy" } },
 					.overlay = { .enabled = { false, { }, "overlay layer", "chams enemy" },
 								 .color = { { 255, 255, 255, 255 }, "chams enemy", "overlay color" },
 								 .material = { cham_ids::matte, "chams enemy", "overlay material" } }
@@ -715,7 +710,8 @@ namespace settings {
 								 .material = { cham_ids::flat, "chams onshot", "primary material" } },
 					.secondary = { .enabled = { false, { }, "secondary layer", "chams onshot" },
 								   .color = { { 255, 100, 100, 100 }, "chams onshot", "secondary color" },
-								   .material = { cham_ids::flat_ignorez, "chams onshot", "secondary material" } },
+								   .material = { cham_ids::flat, "chams onshot", "secondary material" },
+								   .ignorez = { true, { }, "secondary through walls", "chams onshot" } },
 					.overlay = { .enabled = { false, { }, "overlay layer", "chams onshot" },
 								 .color = { { 255, 100, 100, 255 }, "chams onshot", "overlay color" },
 								 .material = { cham_ids::outlines, "chams onshot", "overlay material" } }

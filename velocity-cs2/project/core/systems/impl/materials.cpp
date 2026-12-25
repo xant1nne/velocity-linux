@@ -26,8 +26,8 @@
 #include <vector>
 namespace systems::materials {
 	namespace {
-		std::array<std::atomic<std::uintptr_t>, 19> loaded;
-		std::array<std::uintptr_t, 19> bindings;
+		std::array<std::atomic<std::uintptr_t>, detail::k_total_count> loaded;
+		std::array<std::uintptr_t, detail::k_total_count> bindings;
 		std::atomic<bool> requested{};
 		std::atomic<int> requested_sky{};
 		constexpr std::size_t max_skyboxes = 128;
@@ -244,13 +244,42 @@ namespace systems::materials {
 		if ( chams )
 		{
 			chams_attempted = true;
-			for ( std::size_t i = 0; i < loaded.size(); ++i )
+			const auto make_ignorez_source = []( const char* src ) {
+				std::string s( src );
+				// Replace any explicit F_DISABLE_Z_WRITE = 0 so occluded pass never writes Z
+				if ( const auto pos = s.find( "F_DISABLE_Z_WRITE = 0" ); pos != std::string::npos )
+					s.replace( pos, 21, "F_DISABLE_Z_WRITE = 1" );
+				// Inject ignorez flags right after shader line
+				if ( const auto pos = s.find( "shader = " ); pos != std::string::npos )
+				{
+					if ( const auto nl = s.find( '\n', pos ); nl != std::string::npos )
+					{
+						s.insert( nl + 1,
+							"\tF_DISABLE_Z_BUFFERING = 1\n"
+							"\tF_DISABLE_Z_WRITE = 1\n"
+							"\tF_IGNOREZ = 1\n" );
+					}
+				}
+				return s;
+			};
+
+			for ( std::size_t i = 0; i < detail::k_base_count; ++i )
 			{
-				const auto name = "materials/velocity/" + std::string(detail::names[i]) + ".vmat";
-				const auto binding = creator->load( detail::sources[i], name.c_str() );
-				if ( !binding ) continue;
-				bindings[i] = binding;
-				loaded[i].store( memory::read<std::uintptr_t>(binding), std::memory_order_release );
+				const auto vis_name = "materials/velocity/" + std::string( detail::names[ i ] ) + ".vmat";
+				if ( const auto binding = creator->load( detail::sources[ i ], vis_name.c_str() ) )
+				{
+					bindings[ i ] = binding;
+					loaded[ i ].store( memory::read<std::uintptr_t>( binding ), std::memory_order_release );
+				}
+
+				const auto iz_idx = i + detail::k_base_count;
+				const auto iz_name = "materials/velocity/" + std::string( detail::names[ i ] ) + "_iz.vmat";
+				const auto iz_src = make_ignorez_source( detail::sources[ i ] );
+				if ( const auto binding = creator->load( iz_src.c_str(), iz_name.c_str() ) )
+				{
+					bindings[ iz_idx ] = binding;
+					loaded[ iz_idx ].store( memory::read<std::uintptr_t>( binding ), std::memory_order_release );
+				}
 			}
 		}
 		if ( load_sky )

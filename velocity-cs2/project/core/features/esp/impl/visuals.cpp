@@ -470,6 +470,11 @@ namespace velocity::game {
 		const auto& item_glow = settings::g_esp.m_item.m_glow;
 		for ( unsigned i = 0; i < item_glow.groups.size( ); ++i ) glow.targets[ 6 + i ] = { item_glow.is_active( i ), std::uint32_t( item_glow.groups[ i ].color.value ) };
 		features::esp::update_glow( glow );
+		const auto pack_chams_layer = []( const settings::esp::chams_layer& l ) -> features::esp::player::chams_layer {
+			const int base = std::clamp( int( l.material.value ), 0, int( settings::esp::cham_ids::count ) - 1 );
+			const int mat_slot = base + ( l.ignorez.value ? int( settings::esp::cham_ids::count ) : 0 );
+			return { l.enabled.value, mat_slot, std::uint32_t( l.color.value ) };
+		};
 		const auto& chams = settings::g_esp.m_player.m_chams;
 		const std::array<const settings::esp::chams_config*, 8> chams_configs{ &chams.enemy, &chams.team, &chams.local, &chams.enemy_ragdoll, &chams.team_ragdoll, &chams.local_ragdoll, &settings::g_esp.m_viewmodel.arms, &settings::g_esp.m_viewmodel.weapon };
 		for ( unsigned t = 0; t < chams_configs.size( ); ++t )
@@ -478,16 +483,16 @@ namespace velocity::game {
 			auto& target = chams_options.targets[ t ];
 			target.enabled = source.enabled.value;
 			const std::array layers{ &source.primary, &source.secondary, &source.overlay };
-			for ( unsigned i = 0; i < layers.size( ); ++i ) target.layers[ i ] = { layers[ i ]->enabled.value, int( layers[ i ]->material.value ), std::uint32_t( layers[ i ]->color.value ) };
+			for ( unsigned i = 0; i < layers.size( ); ++i ) target.layers[ i ] = pack_chams_layer( *layers[ i ] );
 		}
-				for ( const auto [target_id, source] : std::array{
+		for ( const auto [target_id, source] : std::array{
 			std::pair{ features::esp::player::chams_target::backtrack, &chams.backtrack },
 			std::pair{ features::esp::player::chams_target::onshot, &chams.onshot } } )
 		{
 			auto& target = chams_options.targets[ int( target_id ) ];
 			target.enabled = source->enabled.value;
 			const std::array layers{ &source->primary, &source->secondary, &source->overlay };
-			for ( unsigned i = 0; i < layers.size( ); ++i ) target.layers[ i ] = { layers[ i ]->enabled.value, int( layers[ i ]->material.value ), std::uint32_t( layers[ i ]->color.value ) };
+			for ( unsigned i = 0; i < layers.size( ); ++i ) target.layers[ i ] = pack_chams_layer( *layers[ i ] );
 		}
 		chams_options.onshot_fade = chams.onshot_fade_time.value;
 		const auto& item_chams = settings::g_esp.m_item.m_chams;
@@ -497,7 +502,7 @@ namespace velocity::game {
 			auto& target = chams_options.targets[ int( features::esp::player::chams_target::item_pistol ) + group ];
 			target.enabled = item_chams.is_active( group );
 			const std::array layers{ &source.primary, &source.secondary };
-			for ( unsigned i = 0; i < layers.size( ); ++i ) target.layers[ i ] = { layers[ i ]->enabled.value, int( layers[ i ]->material.value ), std::uint32_t( layers[ i ]->color.value ) };
+			for ( unsigned i = 0; i < layers.size( ); ++i ) target.layers[ i ] = pack_chams_layer( *layers[ i ] );
 		}
 		features::esp::player::update_chams( chams_options );
 

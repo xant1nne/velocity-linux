@@ -20,15 +20,21 @@ namespace features::esp::player {
 		std::array<chams_config, int( chams_target::count )> targets;
 		bool operator==( const chams_options& ) const = default;
 	};
+	inline constexpr int k_cham_material_slots = 20;
+	[[nodiscard]] inline bool is_additive_cham( int material ) noexcept
+	{
+		const int base = material % 10;
+		return base == 4 || base == 6 || base == 8; // glow, outlines, electric
+	}
 	[[nodiscard]] inline std::array<int, 4> plan_chams( const chams_config& config, std::uint32_t materials )
 	{
 		std::array<int, 4> result{ -2, -2, -2, -2 };
 		int count=0;
-		const auto available=[&](int i) { const auto& layer=config.layers[i]; return config.enabled && layer.enabled && layer.material>=0 && layer.material<19 && (materials & (1u<<layer.material)); };
-		const bool base=(available(0) && config.layers[0].material!=7) || (available(1) && config.layers[1].material!=7);
+		const auto available=[&](int i) { const auto& layer=config.layers[i]; return config.enabled && layer.enabled && layer.material>=0 && layer.material<k_cham_material_slots && (materials & (1u<<layer.material)); };
+		const bool base=(available(0) && !is_additive_cham(config.layers[0].material)) || (available(1) && !is_additive_cham(config.layers[1].material));
 		if (!base) result[count++]=-1;
-		for (int i:{1,0}) if (available(i) && config.layers[i].material!=7) result[count++]=i;
-		for (int i:{1,0}) if (available(i) && config.layers[i].material==7) result[count++]=i;
+		for (int i:{1,0}) if (available(i) && !is_additive_cham(config.layers[i].material)) result[count++]=i;
+		for (int i:{1,0}) if (available(i) && is_additive_cham(config.layers[i].material)) result[count++]=i;
 		if (available(2)) result[count++]=2;
 		return result;
 	}

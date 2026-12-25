@@ -629,19 +629,32 @@ namespace rendering {
 			const auto wh = this->m_h;
 
 			// Theme backdrop effects (clipped to menu bounds):
-			// Theme 0: Obsidian Cyber (tactical dot grid + violet accents)
-			// Theme 1: Frost Glacier (top ice sheen gradient + falling snow)
-			// Theme 2: Fatality Crimson (diagonal cyber stripes + breathing cyber-fox mascot)
+			// Theme 0: Obsidian Violet (ambient violet top wash + tactical dot grid)
+			// Theme 1: Frost Glacier (arctic cyan sheen + falling snow + sculpted snowdrift cap)
+			// Theme 2: Fatality Crimson (velvet crimson top wash + cyber stripes + breathing mascot)
 			{
 				dl.push_clip( wx, wy, ww, wh );
 				const auto accent = tokens::col_accent;
-				dl.rect_filled( wx + 1.0f, wy + 1.0f, ww - 2.0f, 2.0f, accent.alpha( 205 ) );
-				xdraw::get_glow( ).rect_filled( wx + 12.0f, wy + 1.0f, ww - 24.0f, 2.5f, accent.alpha( 130 ) );
+				const auto accent_alt = this->m_theme_preset == 0   ? xdraw::color{ 105, 190, 255, 220 }
+										: this->m_theme_preset == 1 ? xdraw::color{ 195, 240, 255, 230 }
+																	: xdraw::color{ 255, 110, 165, 225 };
+				// Soft ambient top glow wash tinted by active theme
+				dl.rect_filled_gradient( wx, wy, ww, 115.0f,
+										 accent.alpha( 26 ), accent_alt.alpha( 18 ),
+										 accent.alpha( 0 ), accent_alt.alpha( 0 ) );
+				// Gradient top accent bar with soft neon bloom
+				dl.rect_filled_gradient( wx + 1.0f, wy + 1.0f, ww - 2.0f, 2.5f,
+										 accent.alpha( 235 ), accent_alt.alpha( 235 ),
+										 accent.alpha( 190 ), accent_alt.alpha( 190 ) );
+				xdraw::get_glow( ).rect_filled( wx + 10.0f, wy + 1.0f, ww - 20.0f, 3.0f, accent.alpha( 145 ) );
 
 				if ( this->m_theme_preset == 0 )
 				{
-					// Subtle tactical dot-grid across Obsidian background
-					const auto dot_col = accent.alpha( 16 );
+					// Subtle tactical dot-grid + bottom ambient glow across Obsidian Violet background
+					dl.rect_filled_gradient( wx, wy + wh - 90.0f, ww, 90.0f,
+											 accent.alpha( 0 ), accent_alt.alpha( 0 ),
+											 accent_alt.alpha( 14 ), accent.alpha( 18 ) );
+					const auto dot_col = accent.alpha( 18 );
 					for ( float gy = wy + 18.0f; gy < wy + wh - 12.0f; gy += 22.0f )
 					{
 						for ( float gx = wx + 18.0f; gx < wx + ww - 12.0f; gx += 22.0f )
@@ -652,12 +665,15 @@ namespace rendering {
 				}
 				else if ( this->m_theme_preset == 2 )
 				{
-					// Bottom-left diagonal crimson cyber stripes
+					// Bottom-left diagonal crimson cyber stripes + warm bottom glow
+					dl.rect_filled_gradient( wx, wy + wh - 95.0f, ww, 95.0f,
+											 accent.alpha( 0 ), accent.alpha( 0 ),
+											 accent.alpha( 22 ), accent.alpha( 10 ) );
 					for ( int s_i = 0; s_i < 6; ++s_i )
 					{
 						const float sx = wx + 10.0f + s_i * 11.0f;
 						const float sy = wy + wh - 34.0f;
-						dl.line( sx, sy, sx + 12.0f, sy - 16.0f, accent.alpha( 30 ), 2.0f );
+						dl.line( sx, sy, sx + 12.0f, sy - 16.0f, accent.alpha( 42 ), 2.0f );
 					}
 					// Subtle breathing cyber-fox geometric mascot emblem in bottom-right corner.
 					static float mascot_t{ 0.0f };
@@ -772,8 +788,10 @@ namespace rendering {
 			const auto body_h = content_h - tokens::subtab_bar_h - tokens::gap;
 			const auto col_w = ( content_w - tokens::gap ) * 0.5f;
 
-			dl.rect( wx, wy, ww, wh, tokens::col_accent.alpha( 45 ),
-					 xdraw::corner_radius{ tokens::card_rounding }, 1.0f );
+			xdraw::get_glow( ).rect( wx, wy, ww, wh, tokens::col_accent.alpha( 65 ),
+									 xdraw::corner_radius{ 4.0f }, 1.5f );
+			dl.rect( wx, wy, ww, wh, tokens::col_accent.alpha( 75 ),
+					 xdraw::corner_radius{ 4.0f }, 1.0f );
 
 			this->m_body_x = content_x;
 			this->m_body_y = body_y;
@@ -1052,29 +1070,29 @@ namespace rendering {
 		switch ( this->m_theme_preset )
 		{
 		default:
-		case 0: // Default — Electric Violet on Obsidian
-			tokens::col_accent = xdraw::color{ 160, 126, 255, 255 };
-			tokens::col_dark = xdraw::color{ 7, 7, 10, 255 };
-			tokens::col_text = xdraw::color{ 238, 234, 255, 244 };
-			tokens::col_text_dim = xdraw::color{ 168, 152, 220, 120 };
-			tokens::col_card = xdraw::color{ 12, 11, 16, 220 };
-			tokens::col_elevated = xdraw::color{ 20, 18, 28, 240 };
+		case 0: // Obsidian Violet — Electric Violet + Midnight Indigo
+			tokens::col_accent = xdraw::color{ 168, 128, 255, 255 };
+			tokens::col_dark = xdraw::color{ 8, 8, 13, 255 };
+			tokens::col_text = xdraw::color{ 242, 238, 255, 248 };
+			tokens::col_text_dim = xdraw::color{ 176, 162, 228, 132 };
+			tokens::col_card = xdraw::color{ 14, 13, 21, 226 };
+			tokens::col_elevated = xdraw::color{ 23, 21, 34, 244 };
 			break;
-		case 1: // Winter Snow — Frost Cyan
-			tokens::col_accent = xdraw::color{ 130, 225, 255, 255 };
-			tokens::col_dark = xdraw::color{ 6, 9, 13, 255 };
-			tokens::col_text = xdraw::color{ 230, 246, 255, 244 };
-			tokens::col_text_dim = xdraw::color{ 130, 225, 255, 102 };
-			tokens::col_card = xdraw::color{ 9, 13, 19, 212 };
-			tokens::col_elevated = xdraw::color{ 15, 22, 31, 235 };
+		case 1: // Frost Glacier — Arctic Ice Cyan
+			tokens::col_accent = xdraw::color{ 118, 224, 255, 255 };
+			tokens::col_dark = xdraw::color{ 6, 10, 16, 255 };
+			tokens::col_text = xdraw::color{ 236, 248, 255, 248 };
+			tokens::col_text_dim = xdraw::color{ 138, 218, 250, 126 };
+			tokens::col_card = xdraw::color{ 10, 16, 24, 222 };
+			tokens::col_elevated = xdraw::color{ 17, 26, 38, 244 };
 			break;
-		case 2: // Crimson Mascot — Fatality Crimson
-			tokens::col_accent = xdraw::color{ 255, 58, 108, 255 };
-			tokens::col_dark = xdraw::color{ 10, 6, 8, 255 };
-			tokens::col_text = xdraw::color{ 252, 234, 240, 244 };
-			tokens::col_text_dim = xdraw::color{ 255, 90, 132, 105 };
-			tokens::col_card = xdraw::color{ 15, 9, 12, 215 };
-			tokens::col_elevated = xdraw::color{ 24, 14, 19, 238 };
+		case 2: // Fatality Crimson — Velvet Neon Rose
+			tokens::col_accent = xdraw::color{ 255, 54, 108, 255 };
+			tokens::col_dark = xdraw::color{ 12, 6, 10, 255 };
+			tokens::col_text = xdraw::color{ 255, 236, 242, 248 };
+			tokens::col_text_dim = xdraw::color{ 255, 112, 148, 126 };
+			tokens::col_card = xdraw::color{ 18, 10, 15, 224 };
+			tokens::col_elevated = xdraw::color{ 29, 16, 23, 244 };
 			break;
 		}
 		this->sync_theme_style( );
