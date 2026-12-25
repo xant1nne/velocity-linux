@@ -5,6 +5,7 @@
 // ================================================================================
 
 #include <core/features/movement/movement.hpp>
+#include <core/settings.hpp>
 #include <utilities/cstypes.hpp>
 #include <algorithm>
 #include <cmath>
@@ -823,15 +824,32 @@ namespace features::movement {
 			const auto entry_side = ( this->m_substep_counter & 1 ) == 0;
 			auto wishdir_yaw = compute_wish_yaw( sim_vx, sim_vy, target_yaw, sub_frame, entry_side, slice_wishspeed,
 												 sv_airaccelerate, sv_air_max_wishspeed, surface_friction );
+			// Apply Fatality/NL-style smoothness (0% = instant snap, 100% = ultra-smooth curve)
+			const float smooth_pct = std::clamp( settings::g_movement.airstrafe_smoothness.value, 0.0f, 100.0f ) * 0.01f;
+			if ( smooth_pct > 0.01f && std::hypot( sim_vx, sim_vy ) > 20.0f )
+			{
+				const float vel_yaw = std::atan2( sim_vy, sim_vx ) * ( 180.0f / std::numbers::pi_v<float> );
+				float delta = wishdir_yaw - vel_yaw;
+				math::helpers::normalize_angle( delta );
+				// Dampen aggressive turn spikes while preserving optimal acceleration angle
+				const float blend = 1.0f - smooth_pct * 0.45f;
+				wishdir_yaw = vel_yaw + delta * blend;
+				math::helpers::normalize_angle( wishdir_yaw );
+			}
 			if ( landing && ( ordinary_landing ? interval_start >= *landing : interval_end >= *landing ) )
 			{
 				wishdir_yaw = std::atan2( sim_vy, sim_vx ) * ( 180.0f / std::numbers::pi_v<float> );
 			}
-			if ( ramp_active )
+			if ( ramp_active && settings::g_movement.airstrafe_ramp_slide.value )
 			{
-				wishdir_yaw = ramp_wish_yaw( { sim_vx, sim_vy, sim_vz }, contact->normal, wishdir_yaw, target_yaw,
-											 sub_frame, surface_friction, slice_wishspeed, sv_airaccelerate,
-											 sv_air_max_wishspeed );
+				const float ramp_yaw = ramp_wish_yaw( { sim_vx, sim_vy, sim_vz }, contact->normal, wishdir_yaw, target_yaw,
+													  sub_frame, surface_friction, slice_wishspeed, sv_airaccelerate,
+													  sv_air_max_wishspeed );
+				const float r_str = std::clamp( settings::g_movement.airstrafe_ramp_strength.value, 10.0f, 100.0f ) * 0.01f;
+				float r_delta = ramp_yaw - wishdir_yaw;
+				math::helpers::normalize_angle( r_delta );
+				wishdir_yaw = wishdir_yaw + r_delta * r_str;
+				math::helpers::normalize_angle( wishdir_yaw );
 			}
 
 			if ( i == 0 )

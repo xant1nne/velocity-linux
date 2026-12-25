@@ -339,11 +339,19 @@ namespace rendering {
 				xui::checkbox( "bhop", mov.bhop );
 
 				xui::checkbox( "autostrafe", mov.airstrafe );
-				if ( xui::begin_popup( "##autostrafe_popup", 220.0f ) )
+				if ( xui::begin_popup( "##autostrafe_popup", 240.0f ) )
 				{
 					xui::checkbox( "fully directional##strafe", mov.airstrafe_fully_directional );
+					xui::slider_float( "smoothness##strafe", mov.airstrafe_smoothness, 0.0f, 100.0f, "%.0f%%" );
+					xui::checkbox( "slide on ramp##strafe", mov.airstrafe_ramp_slide );
+					if ( mov.airstrafe_ramp_slide.value )
+					{
+						xui::slider_float( "ramp strength##strafe", mov.airstrafe_ramp_strength, 10.0f, 100.0f, "%.0f%%" );
+					}
 					xui::end_popup( );
 				}
+				xui::checkbox( "fast stop", mov.fast_stop );
+				xui::checkbox( "fireman", mov.fireman );
 				xui::checkbox( "jumpbug", mov.jumpbug );
 				xui::checkbox( "fastladder", mov.fastladder );
 				xui::checkbox( "edgejump", mov.edgejump );

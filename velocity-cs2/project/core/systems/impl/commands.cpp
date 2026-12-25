@@ -2043,7 +2043,8 @@ namespace velocity::game {
 			const auto strafe = (strafe_options & 3) ? strafe_options : 0;
 			if ( ( speed <= 0 && !bunnyhop && !fastladder && !edgejump && !edgestop &&
 				   !jumpbug && !edgebug && !strafe &&
-				   !settings::g_movement.pixel_surf.value && !settings::g_movement.slidewalk.value ) ||
+				   !settings::g_movement.pixel_surf.value && !settings::g_movement.slidewalk.value &&
+				   !settings::g_movement.fast_stop.value && !settings::g_movement.fireman.value ) ||
 				 slot != 0 )
 			{
 				return;
@@ -2162,6 +2163,58 @@ namespace velocity::game {
 			{
 				apply_strafe( base, *entities, *pawn, *reinterpret_cast<native_command*>( expected ), *frame,
 							  physical_buttons, strafe );
+			}
+			if ( settings::g_movement.fast_stop.value && expected && *type == 2 &&
+				 ( memory::safe_read<std::uint32_t>( pawn->object + flags ).value_or( 0 ) & 1u ) &&
+				 !( physical_buttons & ( 2ull | 8ull | 16ull | 512ull | 1024ull ) ) )
+			{
+				const auto movement = memory::safe_read<std::uintptr_t>( pawn->object + movement_services ).value_or( 0 );
+				const auto pre = movement ? systems::prediction::capture_prestate( pawn->object, movement ) : std::nullopt;
+				if ( pre )
+				{
+					const float hspeed = std::hypot( pre->networked_velocity.x, pre->networked_velocity.y );
+					if ( hspeed > 12.0f && hspeed < 600.0f )
+					{
+						auto& cmd = *reinterpret_cast<native_command*>( expected );
+						if ( cmd.message.m_base )
+						{
+							auto& cmd_base = *proto::impl_ptr<proto::base_usercmd_pb>( cmd.message.m_base );
+							const float view_yaw = frame->angles.y * ( std::numbers::pi_v<float> / 180.0f );
+							const float vel_yaw = std::atan2( pre->networked_velocity.y, pre->networked_velocity.x );
+							const float rel = vel_yaw - view_yaw;
+							// Scale counter-strafe smoothly near zero so we don't overshoot
+							const float brake = std::clamp( hspeed / 65.0f, 0.25f, 1.0f );
+							cmd_base.m_forwardmove = -std::cos( rel ) * brake;
+							cmd_base.m_leftmove = std::sin( rel ) * brake;
+						}
+					}
+				}
+			}
+			if ( settings::g_movement.fireman.value && expected && ( *type == 2 || *type == 9 ) &&
+				 !( memory::safe_read<std::uint32_t>( pawn->object + flags ).value_or( 0 ) & 1u ) &&
+				 !( physical_buttons & ( 1ull | 2048ull ) ) )
+			{
+				const auto movement = memory::safe_read<std::uintptr_t>( pawn->object + movement_services ).value_or( 0 );
+				const auto pre = movement ? systems::prediction::capture_prestate( pawn->object, movement ) : std::nullopt;
+				if ( pre && pre->networked_velocity.z <= -50.0f )
+				{
+					auto& cmd = *reinterpret_cast<native_command*>( expected );
+					if ( cmd.message.m_base )
+					{
+						auto& cmd_base = *proto::impl_ptr<proto::base_usercmd_pb>( cmd.message.m_base );
+						if ( *type == 9 ) // MOVETYPE_LADDER while falling: hold IN_JUMP to keep falling speed & slide cleanly
+						{
+							if ( auto* btn = command_button_message( cmd_base, native_layout( base ), native_functions( base ) ) )
+							{
+								cmd.buttons.value |= 2ull;
+								cmd.buttons.changed |= 2ull;
+								btn->set_buttonstate1( cmd.buttons.value );
+								btn->set_buttonstate2( cmd.buttons.changed );
+								cmd_base.m_has_bits.bits[ 0 ] |= 2;
+							}
+						}
+					}
+				}
 			}
 			if ( settings::g_movement.slidewalk.value && expected && *type == 2 &&
 				 ( memory::safe_read<std::uint32_t>( pawn->object + flags ).value_or( 0 ) & 1u ) )

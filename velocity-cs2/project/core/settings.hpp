@@ -1700,6 +1700,11 @@ namespace settings {
 		xui::setting bhop{ true, { }, "bhop", "movement" };
 		xui::setting airstrafe{ false, { }, "airstrafe", "movement" };
 		xui::setting airstrafe_fully_directional{ false, { }, "fully directional", "movement - airstrafe" };
+		config::val<float> airstrafe_smoothness{ 70.0f, "movement", "airstrafe smoothness" };
+		xui::setting airstrafe_ramp_slide{ true, { }, "slide on ramp", "movement - airstrafe" };
+		config::val<float> airstrafe_ramp_strength{ 85.0f, "movement", "ramp slide strength" };
+		xui::setting fast_stop{ false, { }, "fast stop", "movement" };
+		xui::setting fireman{ false, { }, "fireman", "movement" };
 		xui::setting jumpbug{ true, { }, "jumpbug", "movement" };
 		xui::setting fastladder{ true, { }, "fastladder", "movement" };
 		xui::setting edgejump{ false, { SDL_SCANCODE_E, xui::bind_mode::hold_on }, "edgejump", "movement" };
