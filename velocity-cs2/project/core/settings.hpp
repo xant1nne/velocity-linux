@@ -279,13 +279,13 @@ namespace settings {
 
 	struct esp {
 		enum class cham_ids : std::uint8_t {
-			matte,
 			flat,
 			metallic,
 			latex,
 			glow,
 			bloom,
 			outlines,
+			wireframe,
 			liquid,
 			electric,
 			hologram,
@@ -295,7 +295,7 @@ namespace settings {
 		struct chams_layer {
 			xui::setting enabled{ false, { }, "chams layer", "chams" };
 			config::col color{ { 255, 255, 255, 255 } };
-			config::enm<cham_ids> material{ cham_ids::matte };
+			config::enm<cham_ids> material{ cham_ids::latex };
 			xui::setting ignorez{ false, { }, "through walls", "chams" };
 
 			void init( std::string_view cat, std::string_view layer_name )
@@ -629,50 +629,50 @@ namespace settings {
 								   .ignorez = { true, { }, "secondary through walls", "chams enemy" } },
 					.overlay = { .enabled = { false, { }, "overlay layer", "chams enemy" },
 								 .color = { { 255, 255, 255, 255 }, "chams enemy", "overlay color" },
-								 .material = { cham_ids::matte, "chams enemy", "overlay material" } }
+								 .material = { cham_ids::latex, "chams enemy", "overlay material" } }
 				};
 				chams_config enemy_ragdoll{
 					.enabled = { false, { }, "ragdoll chams", "chams enemy ragdoll" },
 					.primary = { .enabled = { false, { }, "primary layer", "chams enemy ragdoll" },
 								 .color = { { 255, 255, 255, 255 }, "chams enemy ragdoll", "primary color" },
-								 .material = { cham_ids::matte, "chams enemy ragdoll", "primary material" } },
+								 .material = { cham_ids::latex, "chams enemy ragdoll", "primary material" } },
 					.secondary = { .enabled = { false, { }, "secondary layer", "chams enemy ragdoll" },
 								   .color = { { 255, 255, 255, 255 }, "chams enemy ragdoll", "secondary color" },
-								   .material = { cham_ids::matte, "chams enemy ragdoll", "secondary material" } },
+								   .material = { cham_ids::latex, "chams enemy ragdoll", "secondary material" } },
 					.overlay = { .enabled = { false, { }, "overlay layer", "chams enemy ragdoll" },
 								 .color = { { 255, 255, 255, 255 }, "chams enemy ragdoll", "overlay color" },
-								 .material = { cham_ids::matte, "chams enemy ragdoll", "overlay material" } }
+								 .material = { cham_ids::latex, "chams enemy ragdoll", "overlay material" } }
 				};
 				chams_config team{ .enabled = { false, { }, "chams", "chams team" },
 								   .primary = { .enabled = { false, { }, "primary layer", "chams team" },
 												.color = { { 255, 255, 255, 255 }, "chams team", "primary color" },
-												.material = { cham_ids::matte, "chams team", "primary material" } },
+												.material = { cham_ids::latex, "chams team", "primary material" } },
 								   .secondary = { .enabled = { false, { }, "secondary layer", "chams team" },
 												  .color = { { 255, 255, 255, 255 }, "chams team", "secondary color" },
-												  .material = { cham_ids::matte, "chams team", "secondary material" } },
+												  .material = { cham_ids::latex, "chams team", "secondary material" } },
 								   .overlay = { .enabled = { false, { }, "overlay layer", "chams team" },
 												.color = { { 255, 255, 255, 255 }, "chams team", "overlay color" },
-												.material = { cham_ids::matte, "chams team", "overlay material" } } };
+												.material = { cham_ids::latex, "chams team", "overlay material" } } };
 				chams_config team_ragdoll{
 					.enabled = { false, { }, "ragdoll chams", "chams team ragdoll" },
 					.primary = { .enabled = { false, { }, "primary layer", "chams team ragdoll" },
 								 .color = { { 255, 255, 255, 255 }, "chams team ragdoll", "primary color" },
-								 .material = { cham_ids::matte, "chams team ragdoll", "primary material" } },
+								 .material = { cham_ids::latex, "chams team ragdoll", "primary material" } },
 					.secondary = { .enabled = { false, { }, "secondary layer", "chams team ragdoll" },
 								   .color = { { 255, 255, 255, 255 }, "chams team ragdoll", "secondary color" },
-								   .material = { cham_ids::matte, "chams team ragdoll", "secondary material" } },
+								   .material = { cham_ids::latex, "chams team ragdoll", "secondary material" } },
 					.overlay = { .enabled = { false, { }, "overlay layer", "chams team ragdoll" },
 								 .color = { { 255, 255, 255, 255 }, "chams team ragdoll", "overlay color" },
-								 .material = { cham_ids::matte, "chams team ragdoll", "overlay material" } }
+								 .material = { cham_ids::latex, "chams team ragdoll", "overlay material" } }
 				};
 				chams_config local{
 					.enabled = { true, { }, "chams", "chams local" },
 					.primary = { .enabled = { false, { }, "primary layer", "chams local" },
 								 .color = { { 255, 255, 255, 255 }, "chams local", "primary color" },
-								 .material = { cham_ids::matte, "chams local", "primary material" } },
+								 .material = { cham_ids::latex, "chams local", "primary material" } },
 					.secondary = { .enabled = { false, { }, "secondary layer", "chams local" },
 								   .color = { { 255, 255, 255, 255 }, "chams local", "secondary color" },
-								   .material = { cham_ids::matte, "chams local", "secondary material" } },
+								   .material = { cham_ids::latex, "chams local", "secondary material" } },
 					.overlay = { .enabled = { true, { }, "overlay layer", "chams local" },
 								 .color = { { 173, 192, 255, 175 }, "chams local", "overlay color" },
 								 .material = { cham_ids::outlines, "chams local", "overlay material" } }
@@ -681,13 +681,13 @@ namespace settings {
 					.enabled = { false, { }, "ragdoll chams", "chams local ragdoll" },
 					.primary = { .enabled = { false, { }, "primary layer", "chams local ragdoll" },
 								 .color = { { 255, 255, 255, 255 }, "chams local ragdoll", "primary color" },
-								 .material = { cham_ids::matte, "chams local ragdoll", "primary material" } },
+								 .material = { cham_ids::latex, "chams local ragdoll", "primary material" } },
 					.secondary = { .enabled = { false, { }, "secondary layer", "chams local ragdoll" },
 								   .color = { { 255, 255, 255, 255 }, "chams local ragdoll", "secondary color" },
-								   .material = { cham_ids::matte, "chams local ragdoll", "secondary material" } },
+								   .material = { cham_ids::latex, "chams local ragdoll", "secondary material" } },
 					.overlay = { .enabled = { false, { }, "overlay layer", "chams local ragdoll" },
 								 .color = { { 255, 255, 255, 255 }, "chams local ragdoll", "overlay color" },
-								 .material = { cham_ids::matte, "chams local ragdoll", "overlay material" } }
+								 .material = { cham_ids::latex, "chams local ragdoll", "overlay material" } }
 				};
 
 				chams_config backtrack{
@@ -700,7 +700,7 @@ namespace settings {
 								   .material = { cham_ids::outlines, "chams backtrack", "secondary material" } },
 					.overlay = { .enabled = { false, { }, "overlay layer", "chams backtrack" },
 								 .color = { { 255, 255, 255, 255 }, "chams backtrack", "overlay color" },
-								 .material = { cham_ids::matte, "chams backtrack", "overlay material" } }
+								 .material = { cham_ids::latex, "chams backtrack", "overlay material" } }
 				};
 
 				chams_config onshot{
@@ -741,10 +741,10 @@ namespace settings {
 				.enabled = { true, { }, "weapon chams", "viewmodel" },
 				.primary = { .enabled = { false, { }, "primary layer", "viewmodel weapon" },
 							 .color = { { 255, 255, 255, 255 }, "viewmodel weapon", "primary color" },
-							 .material = { cham_ids::matte, "viewmodel weapon", "primary material" } },
+							 .material = { cham_ids::latex, "viewmodel weapon", "primary material" } },
 				.secondary = { .enabled = { false, { }, "secondary layer", "viewmodel weapon" },
 							   .color = { { 255, 255, 255, 255 }, "viewmodel weapon", "secondary color" },
-							   .material = { cham_ids::matte, "viewmodel weapon", "secondary material" } },
+							   .material = { cham_ids::latex, "viewmodel weapon", "secondary material" } },
 				.overlay = { .enabled = { true, { }, "overlay layer", "viewmodel weapon" },
 							 .color = { { 217, 173, 202, 175 }, "viewmodel weapon", "overlay color" },
 							 .material = { cham_ids::glow, "viewmodel weapon", "overlay material" } }
@@ -755,7 +755,7 @@ namespace settings {
 											.material = { cham_ids::outlines, "viewmodel arms", "primary material" } },
 							   .secondary = { .enabled = { false, { }, "secondary layer", "viewmodel arms" },
 											  .color = { { 255, 255, 255, 255 }, "viewmodel arms", "secondary color" },
-											  .material = { cham_ids::matte, "viewmodel arms", "secondary material" } },
+											  .material = { cham_ids::latex, "viewmodel arms", "secondary material" } },
 							   .overlay = {
 								   .enabled = { true, { }, "overlay layer", "viewmodel arms" },
 								   .color = { { 173, 192, 255, 255 }, "viewmodel arms", "overlay color" },

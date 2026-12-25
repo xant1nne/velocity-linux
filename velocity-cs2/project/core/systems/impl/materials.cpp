@@ -24,10 +24,17 @@
 #include <memory>
 #include <string_view>
 #include <vector>
+#include <mutex>
+#include <unordered_map>
+#include <cstdio>
 namespace systems::materials {
 	namespace {
 		std::array<std::atomic<std::uintptr_t>, detail::k_total_count> loaded;
 		std::array<std::uintptr_t, detail::k_total_count> bindings;
+		std::mutex wire_mutex;
+		std::unordered_map<std::uint64_t, std::uintptr_t> wire_cache;
+		std::vector<std::uint64_t> wire_pending;
+		std::atomic<bool> wire_has_pending{};
 		std::atomic<bool> requested{};
 		std::atomic<int> requested_sky{};
 		constexpr std::size_t max_skyboxes = 128;
@@ -84,6 +91,25 @@ namespace systems::materials {
 	std::uintptr_t find( int id )
 	{
 		return id >= 0 && id < int( loaded.size( ) ) ? loaded[ id ].load( std::memory_order_acquire ) : 0;
+	}
+	std::uintptr_t find_colored( int id, std::uint32_t color )
+	{
+		const bool is_wire = ( id == detail::k_wireframe_base || id == detail::k_wireframe_base + int( detail::k_base_count ) );
+		if ( !is_wire ) return find( id );
+		const bool iz = id >= int( detail::k_base_count );
+		const std::uint64_t key = std::uint64_t( color ) | ( std::uint64_t( iz ? 1u : 0u ) << 32 );
+		{
+			std::lock_guard lock( wire_mutex );
+			if ( const auto it = wire_cache.find( key ); it != wire_cache.end( ) )
+				return it->second;
+			if ( wire_cache.size( ) < 512 && wire_pending.size( ) < 32 &&
+				 std::ranges::find( wire_pending, key ) == wire_pending.end( ) )
+			{
+				wire_pending.push_back( key );
+				wire_has_pending.store( true, std::memory_order_release );
+			}
+		}
+		return find( id );
 	}
 	void request_skybox( int id ) { requested_sky.store( id, std::memory_order_release ); }
 	std::span<const char* const> skybox_names() { return skyboxes().names; }
@@ -228,9 +254,10 @@ namespace systems::materials {
 		static bool chams_attempted{};
 		static std::chrono::steady_clock::time_point next_sky_attempt{};
 		const bool chams = !chams_attempted && requested.load( std::memory_order_acquire );
+		const bool pending_wire = wire_has_pending.load( std::memory_order_acquire );
 		const bool load_sky = sky > 0 && sky < int(sky_bindings.size()) && !sky_bindings[sky].load(std::memory_order_relaxed) &&
 			std::chrono::steady_clock::now() >= next_sky_attempt;
-		if ( !chams && !load_sky ) return;
+		if ( !chams && !pending_wire && !load_sky ) return;
 		static std::optional<material_creator> creator;
 		static auto retry = std::chrono::steady_clock::time_point{};
 		if ( !creator )
@@ -246,18 +273,31 @@ namespace systems::materials {
 			chams_attempted = true;
 			const auto make_ignorez_source = []( const char* src ) {
 				std::string s( src );
-				// Replace any explicit F_DISABLE_Z_WRITE = 0 so occluded pass never writes Z
+				if ( s.find( "tools_wireframe.vfx" ) != std::string::npos )
+				{
+					if ( const auto pos = s.find( "F_NO_ZTEST = 0" ); pos != std::string::npos )
+						s.replace( pos, 14, "F_NO_ZTEST = 1" );
+					return s;
+				}
+				if ( s.find( "solidcolor.vfx" ) != std::string::npos )
+				{
+					if ( const auto pos = s.find( "F_DISABLE_Z_WRITE = 0" ); pos != std::string::npos )
+						s.replace( pos, 21, "F_IGNOREZ = 1\n\tF_DISABLE_Z_WRITE = 1" );
+					return s;
+				}
+				// csgo_character.vfx and csgo_effects.vfx: F_DISABLE_Z_BUFFERING + F_DISABLE_Z_WRITE (keep F_IGNOREZ = 0)
+				if ( const auto pos = s.find( "F_DISABLE_Z_BUFFERING = 0" ); pos != std::string::npos )
+					s.replace( pos, 25, "F_DISABLE_Z_BUFFERING = 1" );
 				if ( const auto pos = s.find( "F_DISABLE_Z_WRITE = 0" ); pos != std::string::npos )
 					s.replace( pos, 21, "F_DISABLE_Z_WRITE = 1" );
-				// Inject ignorez flags right after shader line
-				if ( const auto pos = s.find( "shader = " ); pos != std::string::npos )
+				if ( s.find( "F_DISABLE_Z_BUFFERING = 1" ) == std::string::npos )
 				{
-					if ( const auto nl = s.find( '\n', pos ); nl != std::string::npos )
+					if ( const auto pos = s.find( "shader = " ); pos != std::string::npos )
 					{
-						s.insert( nl + 1,
-							"\tF_DISABLE_Z_BUFFERING = 1\n"
-							"\tF_DISABLE_Z_WRITE = 1\n"
-							"\tF_IGNOREZ = 1\n" );
+						if ( const auto nl = s.find( '\n', pos ); nl != std::string::npos )
+						{
+							s.insert( nl + 1, "\tF_DISABLE_Z_BUFFERING = 1\n\tF_DISABLE_Z_WRITE = 1\n" );
+						}
 					}
 				}
 				return s;
@@ -279,6 +319,46 @@ namespace systems::materials {
 				{
 					bindings[ iz_idx ] = binding;
 					loaded[ iz_idx ].store( memory::read<std::uintptr_t>( binding ), std::memory_order_release );
+				}
+			}
+		}
+		if ( pending_wire )
+		{
+			std::vector<std::uint64_t> batch;
+			{
+				std::lock_guard lock( wire_mutex );
+				batch.swap( wire_pending );
+				wire_has_pending.store( false, std::memory_order_release );
+			}
+			for ( const auto key : batch )
+			{
+				const std::uint32_t col = std::uint32_t( key & 0xffffffffu );
+				const bool iz = ( key >> 32 ) != 0;
+				const float r = float( col & 0xffu ) / 255.0f;
+				const float g = float( ( col >> 8 ) & 0xffu ) / 255.0f;
+				const float b = float( ( col >> 16 ) & 0xffu ) / 255.0f;
+				const float a = float( ( col >> 24 ) & 0xffu ) / 255.0f;
+
+				std::string src( detail::wireframe );
+				if ( iz )
+				{
+					if ( const auto pos = src.find( "F_NO_ZTEST = 0" ); pos != std::string::npos )
+						src.replace( pos, 14, "F_NO_ZTEST = 1" );
+				}
+				char rgba_buf[ 96 ]{};
+				std::snprintf( rgba_buf, sizeof( rgba_buf ), "g_vOverrideColor = [%.4f, %.4f, %.4f, %.4f]", r, g, b, a );
+				if ( const auto pos = src.find( "g_vOverrideColor = " ); pos != std::string::npos )
+				{
+					if ( const auto end = src.find( ']', pos ); end != std::string::npos )
+						src.replace( pos, end - pos + 1, rgba_buf );
+				}
+				char name_buf[ 96 ]{};
+				std::snprintf( name_buf, sizeof( name_buf ), "materials/velocity/wire_%08x_%d.vmat", col, iz ? 1 : 0 );
+				if ( const auto binding = creator->load( src.c_str(), name_buf ) )
+				{
+					const auto mat = memory::read<std::uintptr_t>( binding );
+					std::lock_guard lock( wire_mutex );
+					wire_cache.emplace( key, mat );
 				}
 			}
 		}

@@ -15,4 +15,5 @@ namespace systems::materials {
 	[[nodiscard]] std::span<const char* const> skybox_names();
 	[[nodiscard]] std::uintptr_t skybox_binding( int id );
 	[[nodiscard]] std::uintptr_t find( int id );
+	[[nodiscard]] std::uintptr_t find_colored( int id, std::uint32_t color );
 }

@@ -13,8 +13,8 @@ namespace rendering {
 
 	namespace detail {
 
-		constexpr const char* k_cham_material_names[]{ "matte",	   "flat",	   "metallic", "latex",	   "glow",
-													   "bloom",	   "outlines", "liquid",   "electric", "hologram" };
+		constexpr const char* k_cham_material_names[]{ "flat",	   "metallic",	"latex",	"glow",		"bloom",
+													   "outlines", "wireframe", "liquid",	"electric", "hologram" };
 		constexpr auto k_cham_material_count = static_cast<int>( settings::esp::cham_ids::count );
 
 		inline static void draw_chams_layer( const char* label, const char* popup_id,

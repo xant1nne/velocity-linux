@@ -35,7 +35,7 @@ namespace rendering {
 
 			constexpr const char* display_types[]{ "text", "icon", "text + icon" };
 			constexpr const char* cham_material_names[]{
-				"matte", "flat", "metallic", "latex", "glow", "bloom", "outlines", "liquid", "electric", "hologram"
+				"flat", "metallic", "latex", "glow", "bloom", "outlines", "wireframe", "liquid", "electric", "hologram"
 			};
 			constexpr auto cham_material_count = static_cast<int>( settings::esp::cham_ids::count );
 

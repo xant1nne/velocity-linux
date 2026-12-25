@@ -148,7 +148,7 @@ namespace features::esp::player {
 				if ( count <= 0 || count > entry.count || count > 128 || !matrices ||
 					 !memory::copy_write( matrices, entry.matrices.data( ), count * sizeof( history_matrix ) ) ) continue;
 				chams_config config; config.enabled = true;
-				std::array<std::uintptr_t, k_cham_material_slots> materials{ };
+				std::array<std::uintptr_t, 3> layer_materials{ };
 				std::uint32_t available = 0;
 				float fade = 1.f;
 				if ( kind )
@@ -163,7 +163,7 @@ namespace features::esp::player {
 					color = ( color & 0x00ffffffu ) | ( std::uint32_t( float( color >> 24 ) * fade ) << 24 );
 					config.layers[ i ] = { bool( word & 1 ), int( ( word >> 1 ) & 31 ), color };
 					const auto material = config.layers[ i ].material;
-					if ( config.layers[ i ].enabled && material < k_cham_material_slots && ( materials[ material ] = systems::materials::find( material ) ) ) available |= 1u << material;
+					if ( config.layers[ i ].enabled && material < k_cham_material_slots && ( layer_materials[ i ] = systems::materials::find_colored( material, color ) ) ) available |= 1u << material;
 				}
 				for ( const int pass : plan_chams( config, available ) )
 				{
@@ -176,7 +176,7 @@ namespace features::esp::player {
 					for ( int i = before->count( ); i < after->count( ); ++i )
 					{
 						const auto primitive = after->at( i );
-						( void )detail::replace_primitive( primitive, materials[ config.layers[ pass ].material ], config.layers[ pass ].color );
+						( void )detail::replace_primitive( primitive, layer_materials[ pass ], config.layers[ pass ].color );
 						if ( auto value = memory::safe_read<detail::mesh_primitive>( primitive ) )
 						{
 							if ( kind ) {
@@ -252,7 +252,7 @@ namespace features::esp::player {
 			if ( target < 0 || !( mask & ( 1u << target ) ) ) { fallback( ); return; }
 			chams_config config;
 			config.enabled = true;
-			std::array<std::uintptr_t, k_cham_material_slots> materials{ };
+			std::array<std::uintptr_t, 3> layer_materials{ };
 			std::uint32_t available = 0;
 			for ( unsigned i = 0; i < 3; ++i )
 			{
@@ -261,8 +261,8 @@ namespace features::esp::player {
 				layer = { bool( word & 1 ), int( ( word >> 1 ) & 31 ), std::uint32_t( word >> 8 ) };
 				if ( layer.enabled && layer.material < k_cham_material_slots )
 				{
-					materials[ layer.material ] = systems::materials::find( layer.material );
-					if ( materials[ layer.material ] ) available |= 1u << layer.material;
+					layer_materials[ i ] = systems::materials::find_colored( layer.material, layer.color );
+					if ( layer_materials[ i ] ) available |= 1u << layer.material;
 				}
 			}
 			const auto current_entities = velocity::game::runtime_entities( );
@@ -285,7 +285,7 @@ namespace features::esp::player {
 				const auto after = detail::read_primitive_buffer( output );
 				if ( !after || after->count( ) < before->count( ) ) return;
 				const auto& layer = config.layers[ pass ];
-				for ( int i = before->count( ); i < after->count( ); ++i ) ( void )detail::replace_primitive( after->at( i ), materials[ layer.material ], layer.color, target==int(chams_target::local) );
+				for ( int i = before->count( ); i < after->count( ); ++i ) ( void )detail::replace_primitive( after->at( i ), layer_materials[ pass ], layer.color, target==int(chams_target::local) );
 			}
 		}
 		void sort_primitives( std::uintptr_t layer, std::uintptr_t entries, unsigned count )
@@ -303,8 +303,9 @@ namespace features::esp::player {
 				{
 					const auto word = layers[ t ][ i ].load( std::memory_order_relaxed );
 					const int mat_id = int( ( word >> 1 ) & 31 );
-					const auto material = systems::materials::find( mat_id );
-					if ( ( word & 1 ) && material ) styles[ style_count++ ] = { material, std::uint32_t( word >> 8 ), is_additive_cham( mat_id ) ? 3 : i == 1 ? 1 : i == 0 ? 2 : 3, t==unsigned(chams_target::local) };
+					const auto col = std::uint32_t( word >> 8 );
+					const auto material = systems::materials::find_colored( mat_id, col );
+					if ( ( word & 1 ) && material ) styles[ style_count++ ] = { material, col, is_additive_cham( mat_id ) ? 3 : i == 1 ? 1 : i == 0 ? 2 : 3, t==unsigned(chams_target::local) };
 				}
 			}
 			std::atomic_thread_fence( std::memory_order_acquire );
@@ -569,9 +570,9 @@ namespace features::esp::player {
 					const auto& layer = config.layers[ i ];
 					const bool valid = layer.material >= 0 && layer.material < k_cham_material_slots;
 					const int base_mat = valid ? ( layer.material % 10 ) : 0;
-					// Opaque PBR surfaces (matte, metallic, latex): partial primitive alpha
+					// Metallic (chrome) is an opaque surface; partial primitive alpha
 					// can cause dither artifacts in the engine's opaque pass.
-					const bool opaque_pbr = ( base_mat == 0 || base_mat == 2 || base_mat == 3 );
+					const bool opaque_pbr = ( base_mat == 1 );
 					const auto color = opaque_pbr ? ( layer.color | 0xff000000u ) : layer.color;
 					layers[ t ][ i ].store( ( std::uint64_t( color ) << 8 ) | ( std::uint64_t( valid ? layer.material : 0 ) << 1 ) | ( layer.enabled && valid ), std::memory_order_relaxed );
 				}

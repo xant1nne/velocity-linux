@@ -24,7 +24,7 @@ namespace features::esp::player {
 	[[nodiscard]] inline bool is_additive_cham( int material ) noexcept
 	{
 		const int base = material % 10;
-		return base == 4 || base == 6 || base == 8; // glow, outlines, electric
+		return base == 3 || base == 5 || base == 6 || base == 8; // glow, outlines, wireframe, electric
 	}
 	[[nodiscard]] inline std::array<int, 4> plan_chams( const chams_config& config, std::uint32_t materials )
 	{
