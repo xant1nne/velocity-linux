@@ -1,14 +1,21 @@
 # Velocity Linux — Roadmap
 
 ## Priority 0 (Current Blockers)
-- [ ] **3D Panorama Skin Inspect Fix** — verify live 3D skin rendering with transparent background (`amphs` `*_vanity` + `SetTransparentBackground` + Vulkan barrier) in both Main Menu and in-game (`panorama_preview.cpp`).
+- [x] **3D Panorama Skin Inspect Fix** — fixed RT capture (`+0x98` color binding vs empty `+0xA0` pp target), Vulkan sRGB → UNORM view aliasing (`vulkan_renderer.cpp`), `de_mirage_vanity` lighting, `RemoveItemModel()` same-weapon skin respawn, `1920x768` + `antialias`, and knife/glove slots (`7`/`8`) + agent close (`e39f850`, `f1c5fbb`, `b248ba2`).
 - [ ] **Real Multithread FPS Boost** — move beyond OS affinity/ConVars into genuine Source 2 `CThreadPool` worker/spin-wait & main/render sync optimizations in `libtier0.so` / `libengine2.so` / `libscenesystem.so` for measurable average FPS gains.
+- [ ] **Patch Resilience (Drop Hardcoded RVAs)** — replace hardcoded `build_10955` RVAs in `panorama_preview.cpp` with signature/xref resolution and add a unified startup diagnostic report (module Build IDs, resolved hooks/offsets, explicit failure reasons).
 
-## Priority 1 (QA & Menu Stabilization)
-- [ ] **Bug Hunt & Menu Polish** — full pass over menu layout, popups, color pickers, keybinds, clipping, DPI/4:3 stretched scaling, scroll/hover/focus edge cases, and general stability fixes before touching combat.
+## Priority 1 (QA, Vulkan & Menu Stabilization)
+- [ ] **Bug Hunt & Menu Polish** — full pass over menu layout, popups, color pickers, keybinds, clipping, DPI/4:3 stretched scaling, scroll/hover/focus edge cases, drag-and-drop HUD layout, and general stability fixes.
+- [ ] **Vulkan Validation & Performance Audit** — verify external `VkImage` layout/sync barriers (`panorama_preview`, `model_preview`, `blur`, `glow`) and swapchain resize/recreate paths under `VK_LAYER_KHRONOS_validation`, plus GPU/CPU overlay profiling.
 
-## Priority 2 (Core Overhauls — Neverlose Reference)
+## Priority 2 (Core Overhauls & Feature Parity)
 - [ ] **Ragebot Overhaul (port from `nl src`)** — full parity with Neverlose's rage pipeline: target selection, multipoint scaling, hitchance/spread accuracy, autostop (`auto_stop.cpp`), doubletap, and backtrack/extrapolation consistency (especially scout/awp).
+- [ ] **Full Inventory & Changer Parity** — wear, pattern seed, StatTrak, nametags, stickers & keychains in live game and 3D inspect preview; music kits & medals/pins; seamless `CSGOMainMenu` ↔ `CSGOHud` context handoff.
+- [ ] **Scripting API (Lua / LuaJIT)** — embedded scripting runtime with hot-reload, custom UI widgets, `xdraw` draw callbacks, game event hooks, and config persistence.
+- [ ] **Visuals & Utility Parity** — custom `.vmat` chams material editor (metallic/pearlescent/glow/animated), per-map grenade lineup helper (JSON import/export), stream-proof / capture-bypass mode, and hit/kill sound pack manager.
+- [ ] **Config & Theme Ecosystem** — versioned config schema with migration, clipboard/base64 shareable presets, per-map/per-weapon auto-profiles, and hot-reloadable theme packs.
+- [ ] **Loader & Engineering Hygiene** — `velocity-loader` build-freshness check and one-click debug log bundle; zero-warning `development` and `release` builds; `ctest` coverage for pure logic (VPK/`items_game` parsers, config serializer, pattern scanner, projection math).
 - [x] **Movement & Airstrafe Suite** — fixed landing dead-stop, added subtick `smoothness`, `slide on ramp` + strength, `fast stop`, `fireman`, `pixel surf`, `slidewalk`, and 3D `player trail` (needs live tuning & `m_ModernJump` bhop pass).
 - [x] **Weather & World Polish** — `de_train` volumetric rain (`particles/rain_fx/rain_volume.vpcf`), global world wetness shader params, crystalline snow, stars + shooting stars, 3D branching lightning + `thunder.wav`, and animated skyboxes (`Topo Plasma`, `Electric Storm`).
 
