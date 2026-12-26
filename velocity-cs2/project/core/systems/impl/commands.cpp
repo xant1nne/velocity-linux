@@ -1891,12 +1891,23 @@ namespace velocity::game {
 						 apply_legit_recoil(command, legit_plan.shot_angles, legit_plan.backtrack_sim_time) &&
 						 legit_plan.shot_angles )
 						last_legit_recoil = legit_plan.shot_angles;
+					bool legit_camera_applied = false;
 					if ( legit_plan.camera && !legit_trigger )
 					{
 						silent_hold = false;
 						saved_input_angles.reset();
 						reinterpret_cast<void ( * )( std::uintptr_t, int, const math::vector3* )>(
 							command_binding.input.setter )( input, 0, &*legit_plan.camera );
+						if ( base )
+						{
+							if ( auto* view = base->mutable_viewangles( ) )
+							{
+								view->set_x( legit_plan.camera->x );
+								view->set_y( legit_plan.camera->y );
+								view->set_z( legit_plan.camera->z );
+								legit_camera_applied = true;
+							}
+						}
 						preserve_input_angles = true;
 					}
 					const auto movement=memory::safe_read<std::uintptr_t>(pawn->object+combat_offset({"C_BasePlayerPawn","m_pMovementServices"})).value_or(0);
@@ -2059,7 +2070,7 @@ namespace velocity::game {
 					// Track the synthetic trigger state every frame, including the release
 					// ticks between shots. Otherwise the next press of a semi-automatic
 					// weapon produces no subtick edge and the server ignores the shot.
-					const bool commit = firing || antiaim_applied || reverted_strafe_aa || assists_applied || command.buttons.value != frame->buttons || command.buttons.changed != frame->changed;
+					const bool commit = firing || legit_camera_applied || antiaim_applied || reverted_strafe_aa || assists_applied || command.buttons.value != frame->buttons || command.buttons.changed != frame->changed;
 					if ( commit )
 					{
 						const auto functions = command_binding.protobuf.functions;

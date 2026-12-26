@@ -71,7 +71,7 @@ namespace rendering {
 			if ( xui::begin_popup( "##antipreaim_popup", 220.0f ) )
 			{
 				xui::slider_int( "visible delay##ap", wg.anti_preaim_delay, 0, 300, "%d ms" );
-				xui::slider_float( "wall repel fov##ap", wg.anti_preaim_fov, 4.0f, 18.0f, "%.1f°" );
+				xui::slider_float( "wall repel fov##ap", wg.anti_preaim_fov, 1.0f, 18.0f, "%.1f°" );
 				xui::end_popup( );
 			}
 

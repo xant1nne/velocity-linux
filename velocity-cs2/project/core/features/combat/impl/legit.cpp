@@ -115,7 +115,9 @@ namespace features::combat {
 			}
 
 			const auto distance = std::clamp( delta_deg / 10.f, 0.f, 1.f );
-			const auto factor = config.smooth > 0.f ? ( 1.f - .7f * distance * distance ) / config.smooth : 1.f;
+			const auto factor = config.smooth > 1.f
+				? std::clamp( ( 0.65f + 0.35f * distance ) / config.smooth, 0.01f, 1.f )
+				: 1.f;
 			math::vector3 step = delta * factor;
 
 			// Organic curve humanization: slight perpendicular arc scaled by sin(pi * distance)
@@ -151,7 +153,18 @@ namespace features::combat {
 			float target_switch_until{};
 			recoil_state recoil{};
 			std::unordered_map<std::uint32_t, float> visible_since{};
+			math::vector3 prev_view{};
+			bool has_prev_view{};
+			std::uint32_t occluded_handle{};
+			float occluded_dwell_since{};
 		};
+
+		float steady_time_sec()
+		{
+			using namespace std::chrono;
+			static const auto start = steady_clock::now();
+			return duration<float>(steady_clock::now() - start).count();
+		}
 	}
 
 	void publish_legit_settings()
@@ -194,7 +207,7 @@ namespace features::combat {
 				out.kill_delay = std::clamp(in.kill_delay.value, 0, 500) / 1000.f;
 				out.anti_preaim = in.anti_preaim.value;
 				out.anti_preaim_delay = std::clamp(in.anti_preaim_delay.value, 0, 300) / 1000.f;
-				out.anti_preaim_fov = std::clamp(in.anti_preaim_fov.value, 4.f, 18.f);
+				out.anti_preaim_fov = std::clamp(in.anti_preaim_fov.value, 1.f, 18.f);
 				out.rcs_pitch = std::clamp(in.rcs_pitch.value, 0, 100) / 100.f;
 				out.rcs_yaw = std::clamp(in.rcs_yaw.value, 0, 100) / 100.f;
 				out.rcs_start_shot = std::clamp(in.rcs_start_shot.value, 1, 5);
@@ -304,10 +317,14 @@ namespace features::combat {
 		const bool scope_blocked = config.scope_only && weapon.weapon_type == cstypes::weapon_type::sniper && !weapon.is_scoped;
 		const bool fire_gate_blocked = config.only_while_firing && !manual_fire;
 
-		const auto reload = config.aim ? memory::safe_read<std::uint8_t>( weapon.weapon + combat_offset( { "C_CSWeaponBase", "m_bInReload" } ) ) : std::nullopt;
-		const auto clip = config.aim ? memory::safe_read<int>( weapon.weapon + combat_offset( { "C_BasePlayerWeapon", "m_iClip1" } ) ) : std::nullopt;
+		const auto reload_off = combat_offset( { "C_CSWeaponBase", "m_bInReload" } );
+		const auto clip_off = combat_offset( { "C_BasePlayerWeapon", "m_iClip1" } );
+		const auto reload = ( config.aim && reload_off ) ? memory::safe_read<std::uint8_t>( weapon.weapon + reload_off ) : std::nullopt;
+		const auto clip = ( config.aim && clip_off ) ? memory::safe_read<int>( weapon.weapon + clip_off ) : std::nullopt;
+		const bool not_reloading = !reload_off || ( reload && !*reload );
+		const bool has_ammo = !clip_off || ( clip && *clip > 0 );
 		const bool aim = config.aim && !air_blocked && !scope_blocked && !fire_gate_blocked &&
-			( config.hitgroups || config.priority_hitgroup ) && reload && !*reload && clip && *clip > 0;
+			( config.hitgroups || config.priority_hitgroup ) && not_reloading && has_ammo;
 		const bool trigger = config.trigger && !air_blocked && !scope_blocked &&
 			shot_view && finite(shot_view->angles) && native_punch && finite(*native_punch) &&
 			local.current_time && std::isfinite(*local.current_time);
@@ -388,11 +405,18 @@ namespace features::combat {
 		std::optional<math::vector3> seed_shot_angles;
 		std::optional<std::uint32_t> delay_target;
 		bool any_nominal_trigger_target = false;
-		const float repel_fov = std::clamp(config.anti_preaim_fov, 4.f, 18.f);
+		const float repel_fov = std::clamp(config.anti_preaim_fov, 1.f, 18.f);
 		bool has_visible_threat = false;
 		float best_occluded_fov = repel_fov;
 		std::optional<math::vector3> occluded_angle;
-		const float now_time = local.current_time.value_or(0.f);
+		std::uint32_t occluded_enemy_handle{};
+		const float clock_now = steady_time_sec();
+		const float now_time = (local.current_time && std::isfinite(*local.current_time) && *local.current_time > 0.f)
+			? *local.current_time
+			: clock_now;
+		const float view_move_deg = state.has_prev_view ? angle_delta(view, state.prev_view).length_2d() : 0.f;
+		state.prev_view = view;
+		state.has_prev_view = true;
 		for ( const auto& slot : entities.player_slots() )
 		{
 			if ( !slot.object || slot.handle == controller.handle ||
@@ -413,10 +437,10 @@ namespace features::combat {
 			const auto context = g_shared.pen().prepare_target(enemy->object, &record);
 			if ( anti_preaim_active && !manual_fire )
 			{
-				math::vector3 best_pt{};
 				float closest_ang = 999.f;
 				math::vector3 closest_angle{};
 				bool found_pt = false;
+				bool any_direct_vis = false;
 				for ( const auto& hitbox : context.hitboxes )
 				{
 					if ( hitbox.bone < 0 || hitbox.bone >= record.bone_count ) continue;
@@ -428,36 +452,40 @@ namespace features::combat {
 					if ( !finite(pt) ) continue;
 					const auto ang = math::helpers::calculate_angle(eye, pt);
 					const float d = angle_delta(ang, view).length_2d();
-					if ( std::isfinite(d) && d < closest_ang )
+					if ( !std::isfinite(d) ) continue;
+					if ( d < closest_ang )
 					{
 						closest_ang = d;
 						closest_angle = ang;
-						best_pt = pt;
 						found_pt = true;
 					}
+					if ( d < std::max(repel_fov + 6.f, 20.f) && !any_direct_vis )
+					{
+						shared::penetration::result vis_res;
+						const bool hit = g_shared.pen().run(eye, pt, context, pawn.object, local.team, vis_res);
+						if ( hit && !vis_res.penetrated )
+						{
+							any_direct_vis = true;
+						}
+					}
 				}
-				if ( found_pt && closest_ang < 25.f )
+				if ( any_direct_vis )
 				{
-					shared::penetration::result vis_res;
-					const bool hit = g_shared.pen().run(eye, best_pt, context, pawn.object, local.team, vis_res);
-					const bool directly_visible = hit && !vis_res.penetrated;
-					if ( directly_visible )
-					{
-						has_visible_threat = true;
-						auto& first_vis = state.visible_since[enemy->handle];
-						if ( first_vis <= 0.f || now_time < first_vis ) first_vis = now_time;
-					}
-					else if ( closest_ang < best_occluded_fov )
-					{
-						best_occluded_fov = closest_ang;
-						occluded_angle = closest_angle;
-					}
+					has_visible_threat = true;
+					auto& first_vis = state.visible_since[enemy->handle];
+					if ( first_vis <= 0.f || now_time < first_vis ) first_vis = now_time;
+				}
+				else if ( found_pt && closest_ang < best_occluded_fov )
+				{
+					best_occluded_fov = closest_ang;
+					occluded_angle = closest_angle;
+					occluded_enemy_handle = enemy->handle;
 				}
 			}
 			if ( aim )
 			{
 				bool any_visible_this_tick = false;
-				const float now_t = local.current_time.value_or(0.f);
+				const float now_t = now_time;
 				for ( const auto& hitbox : context.hitboxes )
 				{
 					const auto group = hitgroup_mask(hitgroup_from_hitbox(hitbox.index));
@@ -715,24 +743,39 @@ namespace features::combat {
 
 		const auto apply_anti_preaim = [&]( legit_plan& plan ) {
 			if ( !anti_preaim_active || has_visible_threat || desired_aim || manual_fire || plan.attack || !occluded_angle )
+			{
+				state.occluded_handle = 0;
+				state.occluded_dwell_since = 0.f;
 				return;
+			}
 			const auto delta = angle_delta(*occluded_angle, view);
 			const float dist = delta.length_2d();
-			if ( !std::isfinite(dist) || dist >= repel_fov ) return;
-			math::vector3 dir{ delta.x * 0.4f, delta.y, 0.f };
-			const float dir_len = dir.length_2d();
-			if ( dir_len > 0.05f )
+			if ( !std::isfinite(dist) || dist >= repel_fov )
 			{
-				dir.x /= dir_len;
-				dir.y /= dir_len;
+				state.occluded_handle = 0;
+				state.occluded_dwell_since = 0.f;
+				return;
 			}
-			else
+			// Do not fight active mouse sweeps; only gently drift off-center when dwelling on an occluded enemy.
+			if ( view_move_deg > 0.35f )
 			{
-				dir = { 0.f, (delta.y >= 0.f ? 1.f : -1.f), 0.f };
+				state.occluded_dwell_since = now_time;
+				return;
 			}
-			const float ratio = std::clamp(1.f - dist / repel_fov, 0.f, 1.f);
-			const float push = std::clamp(ratio * (repel_fov - dist) * 0.35f + ratio * 0.55f, 0.12f, 3.5f);
-			plan.camera = sane_angle(view - dir * push);
+			if ( state.occluded_handle != occluded_enemy_handle || state.occluded_dwell_since <= 0.f || now_time < state.occluded_dwell_since )
+			{
+				state.occluded_handle = occluded_enemy_handle;
+				state.occluded_dwell_since = now_time;
+				return;
+			}
+			if ( now_time - state.occluded_dwell_since < 0.12f )
+				return;
+
+			const float t = std::clamp(1.f - dist / repel_fov, 0.f, 1.f);
+			const float smooth_t = t * t * (3.f - 2.f * t);
+			const float yaw_sign = (delta.y >= 0.f) ? -1.f : 1.f;
+			const float yaw_drift = std::clamp(smooth_t * 0.28f, 0.04f, 0.28f);
+			plan.camera = sane_angle(math::vector3{ view.x, view.y + yaw_sign * yaw_drift, 0.f });
 		};
 
 		if ( target && !seed_mode && !nospread_mode && config.hitchance > 0.f )
