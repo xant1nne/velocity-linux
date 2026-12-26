@@ -307,6 +307,11 @@ namespace features::changer {
 					return;
 				}
 			}
+			if ( def_index != g_last_def )
+			{
+				g_rot_yaw = 0.0f;
+				g_rot_pitch = 0.0f;
+			}
 			g_last_spawn_retry = now + std::chrono::milliseconds( 1500 );
 			g_last_def = def_index;
 			g_last_kit = paint_kit_id;
@@ -338,37 +343,43 @@ namespace features::changer {
 			static_cast<int>( def_index ), std::max( 0, paint_kit_id ), reuse_panel ? 1 : 0,
 			static_cast<unsigned long long>( req_seq ) );
 
-		char js[ 4096 ]{};
+		char js[ 6144 ]{};
 		std::snprintf( js, sizeof( js ),
 			"(function(){try{"
 			"var root=$.GetContextPanel();"
 			"if(!root)return;"
 			"var id=InventoryAPI.GetFauxItemIDFromDefAndPaintIndex(%d,%d);"
 			"if(!id)return;"
-			"function getWeaponCam(itemId){"
-			"var dn='';try{dn=InventoryAPI.GetItemDefinitionName(itemId);}catch(e){}"
+			"function getItemScene(itemId){"
+			"var dn='',cat='';"
+			"try{dn=InventoryAPI.GetItemDefinitionName(itemId);}catch(e){}"
+			"try{cat=InventoryAPI.GetLoadoutCategory(itemId);}catch(e){}"
+			"if(cat==='clothing'||cat==='clothing_hands')return{slot:7,cam:'gloves'};"
+			"if(cat==='melee'||dn.indexOf('weapon_knife')===0||dn==='weapon_bayonet')return{slot:8,cam:'melee'};"
 			"var m={weapon_awp:'7',weapon_aug:'3',weapon_sg556:'4',weapon_ssg08:'6',weapon_ak47:'4',"
 			"weapon_m4a1_silencer:'6',weapon_famas:'4',weapon_g3sg1:'5',weapon_galilar:'3',weapon_m4a1:'4',"
 			"weapon_scar20:'5',weapon_mp5sd:'3',weapon_xm1014:'4',weapon_m249:'6',weapon_ump45:'3',"
 			"weapon_bizon:'3',weapon_mag7:'3',weapon_nova:'5',weapon_sawedoff:'3',weapon_negev:'5',"
 			"weapon_usp_silencer:'2',weapon_elite:'2',weapon_tec9:'2',weapon_revolver:'2',weapon_c4:'3',weapon_taser:'0'};"
-			"if(m[dn]!==undefined)return m[dn];"
-			"if(dn.indexOf('weapon_knife')===0||dn==='weapon_bayonet')return '2';"
-			"var cat='';try{cat=InventoryAPI.GetLoadoutCategory(itemId);}catch(e){}"
-			"if(cat==='clothing'||cat==='clothing_hands')return 'gloves';"
-			"if(cat==='secondary')return '0';if(cat==='smg')return '2';return '3';}"
-			"function setupLights(panel){try{for(var i=1;i<=10;i++){"
-			"panel.FireEntityInput('light_item'+i,'Disable');panel.FireEntityInput('light_item_new'+i,'Disable');}"
-			"panel.FireEntityInput('light_item_new','Disable');"
+			"if(m[dn]!==undefined)return{slot:0,cam:m[dn]};"
+			"if(cat==='secondary')return{slot:0,cam:'0'};"
+			"if(cat==='smg')return{slot:0,cam:'2'};"
+			"return{slot:0,cam:'3'};}"
+			"function setupLights(panel,slotIdx){try{for(var i=0;i<=10;i++){"
+			"var mod=i===0?'':String(i);"
+			"panel.FireEntityInput('light_item'+mod,i===slotIdx?'Enable':'Disable');"
+			"panel.FireEntityInput('light_item_new'+mod,'Disable');}"
 			"panel.FireEntityInput('sun','SetLightBrightness','1.25');}catch(e){}}"
+			"var sc=getItemScene(id);"
 			"var existing=root.FindChildTraverse('velocity_p3d_panel');"
 			"if(existing&&existing.IsValid()){"
-			"try{var prevDef=existing.Data().velDef||0;existing.Data().velSeq=%llu;existing.Data().velItemId=id;existing.Data().velDef=%d;"
+			"try{var prevDef=existing.Data().velDef||0;var prevSlot=existing.Data().velSlot;"
+			"existing.Data().velSeq=%llu;existing.Data().velItemId=id;existing.Data().velDef=%d;existing.Data().velSlot=sc.slot;"
 			"if(typeof existing.RemoveItemModel==='function')existing.RemoveItemModel();"
-			"if(prevDef!==%d)existing.SetActiveItem(0);"
+			"if(prevSlot!==sc.slot){existing.SetActiveItem(sc.slot);setupLights(existing,sc.slot);}"
 			"existing.SetItemItemId(id,'');"
 			"existing.SetRotation(%.2f,%.2f,0.0);"
-			"if(prevDef!==%d&&typeof existing.TransitionToCamera==='function')existing.TransitionToCamera('cam_'+getWeaponCam(id),0);}catch(e){}"
+			"if((prevDef!==%d||prevSlot!==sc.slot)&&typeof existing.TransitionToCamera==='function')existing.TransitionToCamera('cam_'+sc.cam,0);}catch(e){}"
 			"return;}"
 			"var old=root.FindChildTraverse('velocity_p3d_container');"
 			"if(old&&old.IsValid()){try{old.DeleteAsync(0.0);}catch(e){}}"
@@ -385,30 +396,30 @@ namespace features::changer {
 			"'transparent-background':'false',"
 			"'disable-depth-of-field':'true',"
 			"'antialias':'true',"
-			"'pin-fov':'vertical',camera:'cam_default',player:'true',map:mapName,initial_entity:'item',"
+			"'pin-fov':'vertical',camera:'cam_'+sc.cam,player:'true',map:mapName,initial_entity:'item',"
 			"mouse_rotate:'false',panzoom_enabled:'true',rotation_limit_x:'360',rotation_limit_y:'90',auto_recenter:false,"
 			"style:'width: 100%%; height: 100%%; opacity: 1.0;'"
 			"});"
 			"if(!p)return;"
 			"p.hittest=false;p.hittestchildren=false;"
-			"p.Data().velSeq=%llu;p.Data().velItemId=id;p.Data().velDef=%d;"
+			"p.Data().velSeq=%llu;p.Data().velItemId=id;p.Data().velDef=%d;p.Data().velSlot=sc.slot;"
 			"try{if(typeof p.SetRenderInterval==='function')p.SetRenderInterval(1);}catch(e){}"
 			"try{p.SetHideStaticGeometry(true);p.SetHideParticles(true);p.SetTransparentBackground(true);}catch(e){}"
-			"try{p.SetActiveItem(0);p.SetItemItemId(id,'');setupLights(p);"
+			"try{p.SetActiveItem(sc.slot);p.SetItemItemId(id,'');setupLights(p,sc.slot);"
 			"p.SetRotation(%.2f,%.2f,0.0);p.FireEntityInput('item','SetAngles','%.2f %.2f 0');"
 			"p.SetReadyForDisplay(true);}catch(e){$.Msg('[p3d] err: '+e);}"
-			"try{if(typeof p.TransitionToCamera==='function')p.TransitionToCamera('cam_'+getWeaponCam(id),0);}catch(e){}"
+			"try{if(typeof p.TransitionToCamera==='function')p.TransitionToCamera('cam_'+sc.cam,0);}catch(e){}"
 			"function settle(){try{if(!p||!p.IsValid())return;"
-			"var curId=p.Data().velItemId||id;"
+			"var curId=p.Data().velItemId||id;var curSc=getItemScene(curId);"
 			"p.SetHideStaticGeometry(true);p.SetHideParticles(true);p.SetTransparentBackground(true);"
-			"setupLights(p);p.SetReadyForDisplay(true);"
-			"if(typeof p.TransitionToCamera==='function')p.TransitionToCamera('cam_'+getWeaponCam(curId),0);"
+			"setupLights(p,curSc.slot);p.SetReadyForDisplay(true);"
+			"if(typeof p.TransitionToCamera==='function')p.TransitionToCamera('cam_'+curSc.cam,0);"
 			"}catch(e){}}"
 			"try{$.Schedule(0.15,settle);$.Schedule(0.40,settle);}catch(e){}"
 			"}catch(e){}})();",
 			static_cast<int>( def_index ), std::max( 0, paint_kit_id ),
 			static_cast<unsigned long long>( req_seq ),
-			static_cast<int>( def_index ), static_cast<int>( def_index ),
+			static_cast<int>( def_index ),
 			yaw, pitch,
 			static_cast<int>( def_index ),
 			tex_name.c_str( ),

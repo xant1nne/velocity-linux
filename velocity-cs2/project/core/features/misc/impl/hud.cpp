@@ -479,7 +479,6 @@ namespace velocity::game {
 		constexpr auto row_spacing{ 3.0f };
 		constexpr auto row_h{ 21.0f };
 		constexpr auto header_h{ 24.0f };
-		constexpr auto r{ 8.0f };
 		const auto inner_r = ( s.tui_mode || s.theme_mode == 5 ) ? 0.0f : ( s.chamfer > 0.0f ? 2.0f : 5.0f );
 		constexpr auto inner_pad{ 2.0f };
 		constexpr auto text_pad_x{ 8.0f };
@@ -660,7 +659,6 @@ namespace velocity::game {
 		const auto header_w = inner_pad + icon_size + inner_pad + header_tw + text_pad_x * 2.0f + inner_pad;
 		const auto header_inner_h = header_h - inner_pad * 2.0f;
 		const auto inner_h = row_h - inner_pad * 2.0f;
-		const auto master_u8 = static_cast< std::uint8_t >( 255.0f * master_alpha );
 
 		draw_themed_hud_box( draw_list, x, base_ry, header_w, header_h, s, master_alpha );
 		draw_list.rect_filled( x + inner_pad, base_ry + inner_pad + 1.0f, icon_size, header_inner_h - 1.0f,
@@ -701,7 +699,6 @@ namespace velocity::game {
 			const auto row_alpha = anim.alpha.alpha( ) * master_alpha;
 			const auto draw_y = base_ry + anim.offset_y.value( );
 			const auto [nw, nh] = xdraw::measure_text( e.name );
-			const auto row_u8 = static_cast< std::uint8_t >( 255.0f * row_alpha );
 
 			if ( e.has_value_pill )
 			{

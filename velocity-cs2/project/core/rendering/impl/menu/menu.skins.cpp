@@ -144,6 +144,10 @@ namespace rendering {
 				skins_ui.preview_pan_y = 0.0f;
 				skins_ui.preview_zoom = 1.0f;
 				++skins_ui.preview_session;
+				if ( def <= 0 )
+				{
+					features::changer::g_panorama_preview.close( );
+				}
 			}
 			else if ( p == skins_page::grid )
 			{
