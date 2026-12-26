@@ -363,19 +363,19 @@ namespace features::changer {
 			"panel.FireEntityInput('sun','SetLightBrightness','1.25');}catch(e){}}"
 			"var existing=root.FindChildTraverse('velocity_p3d_panel');"
 			"if(existing&&existing.IsValid()){"
-			"try{existing.Data().velSeq=%llu;existing.Data().velItemId=id;"
+			"try{var prevDef=existing.Data().velDef||0;existing.Data().velSeq=%llu;existing.Data().velItemId=id;existing.Data().velDef=%d;"
 			"if(typeof existing.RemoveItemModel==='function')existing.RemoveItemModel();"
-			"existing.SetActiveItem(0);existing.SetItemItemId(id,'');setupLights(existing);"
-			"existing.SetRotation(%.2f,%.2f,0.0);existing.FireEntityInput('item','SetAngles','%.2f %.2f 0');"
-			"existing.SetReadyForDisplay(true);"
-			"if(typeof existing.TransitionToCamera==='function')existing.TransitionToCamera('cam_'+getWeaponCam(id),0);}catch(e){}"
+			"if(prevDef!==%d)existing.SetActiveItem(0);"
+			"existing.SetItemItemId(id,'');"
+			"existing.SetRotation(%.2f,%.2f,0.0);"
+			"if(prevDef!==%d&&typeof existing.TransitionToCamera==='function')existing.TransitionToCamera('cam_'+getWeaponCam(id),0);}catch(e){}"
 			"return;}"
 			"var old=root.FindChildTraverse('velocity_p3d_container');"
 			"if(old&&old.IsValid()){try{old.DeleteAsync(0.0);}catch(e){}}"
 			"var mapName='de_mirage_vanity';"
 			"var c=$.CreatePanel('Panel',root,'velocity_p3d_container',{"
 			"hittest:false,"
-			"style:'position: 0px 0px 0px; horizontal-align: left; vertical-align: top; width: 1280px; height: 512px; opacity: 0.01; z-index: -99999;'"
+			"style:'position: 0px 0px 0px; horizontal-align: left; vertical-align: top; width: 1920px; height: 768px; opacity: 0.01; z-index: -99999;'"
 			"});"
 			"if(!c)return;"
 			"c.hittest=false;c.hittestchildren=false;"
@@ -384,13 +384,14 @@ namespace features::changer {
 			"'composition-layer-texture-name':'%s',"
 			"'transparent-background':'false',"
 			"'disable-depth-of-field':'true',"
+			"'antialias':'true',"
 			"'pin-fov':'vertical',camera:'cam_default',player:'true',map:mapName,initial_entity:'item',"
 			"mouse_rotate:'false',panzoom_enabled:'true',rotation_limit_x:'360',rotation_limit_y:'90',auto_recenter:false,"
 			"style:'width: 100%%; height: 100%%; opacity: 1.0;'"
 			"});"
 			"if(!p)return;"
 			"p.hittest=false;p.hittestchildren=false;"
-			"p.Data().velSeq=%llu;p.Data().velItemId=id;"
+			"p.Data().velSeq=%llu;p.Data().velItemId=id;p.Data().velDef=%d;"
 			"try{if(typeof p.SetRenderInterval==='function')p.SetRenderInterval(1);}catch(e){}"
 			"try{p.SetHideStaticGeometry(true);p.SetHideParticles(true);p.SetTransparentBackground(true);}catch(e){}"
 			"try{p.SetActiveItem(0);p.SetItemItemId(id,'');setupLights(p);"
@@ -407,9 +408,11 @@ namespace features::changer {
 			"}catch(e){}})();",
 			static_cast<int>( def_index ), std::max( 0, paint_kit_id ),
 			static_cast<unsigned long long>( req_seq ),
-			yaw, pitch, pitch, yaw,
+			static_cast<int>( def_index ), static_cast<int>( def_index ),
+			yaw, pitch,
+			static_cast<int>( def_index ),
 			tex_name.c_str( ),
-			static_cast<unsigned long long>( req_seq ),
+			static_cast<unsigned long long>( req_seq ), static_cast<int>( def_index ),
 			yaw, pitch, pitch, yaw );
 
 		velocity::game::panorama_scripts::enqueue_main_menu( js );
