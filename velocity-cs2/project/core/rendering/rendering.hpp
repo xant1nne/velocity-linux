@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <external/xdraw/xui/xui.hpp>
 namespace rendering {
 	class menu {
@@ -87,6 +88,7 @@ namespace rendering {
 		int m_theme_preset{ -1 };
 		float m_user_avatar_retry_delay{ };
 		std::string m_search_query{ };
+		std::optional<std::string> m_filtered_query{ };
 		std::vector<std::size_t> m_search_visible_indices{ };
 
 		struct search_entry {
@@ -133,7 +135,7 @@ namespace rendering {
 			{ { "enemies", "allies", "local" }, 3 },
 			{ { "esp", "ambience" }, 2 },
 			{ { "guns", "knives", "gloves", "agents" }, 4 },
-			{ { "main", "combat & fx", "view & removals", "hud" }, 4 },
+			{ { "general", "feedback", "camera & filters", "hud" }, 4 },
 			{ { "general" }, 1 },
 			{ { "scripts", "console" }, 2 }
 		};

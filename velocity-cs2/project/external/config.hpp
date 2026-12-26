@@ -3,7 +3,9 @@
 #include <pch/platform.hpp>
 #include <utilities/legacy_keys.hpp>
 #include <utilities/utf8_text.hpp>
+#include <charconv>
 #include <cstdio>
+#include <unordered_map>
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
@@ -37,6 +39,7 @@ namespace config {
 		field_type type;
 		void* ptr;
 		std::uint32_t count;
+		std::string key_text{ };
 	};
 
 	struct custom_field {
@@ -49,6 +52,7 @@ namespace config {
 
 		struct config_registry {
 			std::vector<field> fields{ };
+			std::unordered_map<std::uint32_t, std::size_t> index{ };
 			nlohmann::json defaults{ };
 
 			nlohmann::json factory_defaults{ };
@@ -76,7 +80,12 @@ namespace config {
 
 		inline void register_field( field f )
 		{
-			get_registry( ).fields.push_back( f );
+			auto& reg = get_registry( );
+			char key[ 9 ];
+			std::snprintf( key, sizeof( key ), "%08x", f.key );
+			f.key_text = key;
+			reg.index[ f.key ] = reg.fields.size( );
+			reg.fields.push_back( std::move( f ) );
 		}
 
 		inline void unregister_ptr( void* ptr )
@@ -84,6 +93,10 @@ namespace config {
 			auto& v = get_registry( ).fields;
 			v.erase( std::remove_if( v.begin( ), v.end( ), [ ptr ]( const field& f ) { return f.ptr == ptr; } ),
 					 v.end( ) );
+			auto& index = get_registry( ).index;
+			index.clear( );
+			for ( std::size_t i = 0; i < v.size( ); ++i )
+				index[ v[ i ].key ] = i;
 		}
 
 	} // namespace detail
@@ -1009,7 +1022,7 @@ namespace config {
 
 	} // namespace words
 
-	inline constexpr int k_version{ 3 };
+	inline constexpr int k_version{ 4 };
 	inline constexpr int k_delta_blank_baseline_version{ 2 };
 	inline constexpr char k_share_magic[]{ "AC" };
 
@@ -1054,6 +1067,9 @@ namespace config {
 
 	inline void initialize( )
 	{
+		if ( detail::get_registry( ).defaults.is_object( ) )
+			return;
+
 		for ( auto s : xui::binds::all( ) )
 		{
 			if ( !s || s->category.empty( ) || s->name.empty( ) )
@@ -1072,9 +1088,7 @@ namespace config {
 			auto factory_obj = nlohmann::json::object( );
 			for ( const auto& f : reg.fields )
 			{
-				char key_str[ 12 ];
-				std::snprintf( key_str, sizeof( key_str ), "%08x", f.key );
-				factory_obj[ key_str ] = serial::field_to_json( f );
+				factory_obj[ f.key_text ] = serial::field_to_json( f );
 			}
 			reg.factory_defaults = std::move( factory_obj );
 		}
@@ -1085,9 +1099,7 @@ namespace config {
 
 		for ( const auto& f : reg.fields )
 		{
-			char key_str[ 12 ];
-			std::snprintf( key_str, sizeof( key_str ), "%08x", f.key );
-			fields_obj[ key_str ] = serial::field_to_json( f );
+			fields_obj[ f.key_text ] = serial::field_to_json( f );
 		}
 
 		reg.defaults = std::move( fields_obj );
@@ -1100,47 +1112,56 @@ namespace config {
 
 		for ( const auto& f : reg.fields )
 		{
-			char key_str[ 12 ];
-			std::snprintf( key_str, sizeof( key_str ), "%08x", f.key );
-			fields_obj[ key_str ] = serial::field_to_json( f );
+			fields_obj[ f.key_text ] = serial::field_to_json( f );
 		}
 
 		return nlohmann::json{ { "version", k_version }, { "fields", std::move( fields_obj ) } };
 	}
 
+	namespace detail {
+		inline int profile_version( const nlohmann::json& root, const char* key, int fallback )
+		{
+			const auto it = root.find( key );
+			if ( it == root.end( ) ) return fallback;
+			if ( !it->is_number_integer( ) || *it < 1 || *it > k_version ) return 0;
+			return it->get<int>( );
+		}
+
+		inline void load_fields( const nlohmann::json& fields, int version )
+		{
+			// Older profiles retained only the last registered item for each shared key.
+			static const std::unordered_map<std::uint32_t, std::uint32_t> legacy_items{
+				{ make_key( "chams", "chams" ), make_key( "chams items - utility", "chams" ) },
+				{ make_key( "chams", "chams layer" ), make_key( "chams items - utility", "overlay layer" ) },
+				{ make_key( "chams", "through walls" ), make_key( "chams items - utility", "overlay layer through walls" ) },
+				{ make_key( "glow", "glow" ), make_key( "glow items - utility", "glow" ) }
+			};
+			auto& reg = get_registry( );
+			for ( auto it = fields.begin( ); it != fields.end( ); ++it )
+			{
+				const auto& text = it.key( );
+				std::uint32_t key{};
+				const auto end = text.data( ) + text.size( );
+				const auto parsed = std::from_chars( text.data( ), end, key, 16 );
+				if ( parsed.ec != std::errc{} || parsed.ptr != end ) continue;
+				if ( version < 4 )
+				{
+					const auto old = legacy_items.find( key );
+					if ( old != legacy_items.end( ) ) key = old->second;
+				}
+				const auto found = reg.index.find( key );
+				if ( found != reg.index.end( ) )
+					serial::json_to_field( it.value( ), reg.fields[ found->second ], version < 3 );
+			}
+		}
+	}
+
 	inline bool from_json( const nlohmann::json& root )
 	{
-		if ( !root.contains( "version" ) || !root.contains( "fields" ) )
-		{
-			return false;
-		}
-
-		const auto& fields_obj = root[ "fields" ];
-		if ( !fields_obj.is_object( ) )
-		{
-			return false;
-		}
-
-		auto& reg = detail::get_registry( );
-
-		std::unordered_map<std::uint32_t, field*> lookup;
-		lookup.reserve( reg.fields.size( ) );
-
-		for ( auto& f : reg.fields )
-		{
-			lookup[ f.key ] = &f;
-		}
-
-		for ( auto it = fields_obj.begin( ); it != fields_obj.end( ); ++it )
-		{
-			auto found = lookup.find( static_cast<std::uint32_t>( std::strtoul( it.key( ).c_str( ), nullptr, 16 ) ) );
-			if ( found == lookup.end( ) )
-			{
-				continue;
-			}
-
-			serial::json_to_field( it.value( ), *found->second, root.value( "version", 1 ) < 3 );
-		}
+		const int version = detail::profile_version( root, "version", 0 );
+		const auto fields = root.find( "fields" );
+		if ( !version || fields == root.end( ) || !fields->is_object( ) ) return false;
+		detail::load_fields( *fields, version );
 		return true;
 	}
 
@@ -1151,18 +1172,15 @@ namespace config {
 
 		for ( const auto& f : reg.fields )
 		{
-			char key_str[ 12 ];
-			std::snprintf( key_str, sizeof( key_str ), "%08x", f.key );
-
 			auto current = serial::field_to_json( f );
-			auto it = reg.defaults.find( key_str );
+			auto it = reg.defaults.find( f.key_text );
 
 			if ( it != reg.defaults.end( ) && *it == current )
 			{
 				continue;
 			}
 
-			fields_obj[ key_str ] = std::move( current );
+			fields_obj[ f.key_text ] = std::move( current );
 		}
 
 		return nlohmann::json{ { "v", k_version }, { "f", std::move( fields_obj ) } };
@@ -1183,7 +1201,8 @@ namespace config {
 
 		auto& reg = detail::get_registry( );
 
-		const auto delta_ver = root.value( "v", 1 );
+		const int delta_ver = detail::profile_version( root, "v", 1 );
+		if ( !delta_ver ) return false;
 		const nlohmann::json* baseline = &reg.defaults;
 		if ( delta_ver < k_delta_blank_baseline_version && reg.factory_defaults.is_object( ) &&
 			 !reg.factory_defaults.empty( ) )
@@ -1191,34 +1210,16 @@ namespace config {
 			baseline = &reg.factory_defaults;
 		}
 
-		std::unordered_map<std::uint32_t, field*> lookup;
-		lookup.reserve( reg.fields.size( ) );
-
 		for ( auto& f : reg.fields )
 		{
-			lookup[ f.key ] = &f;
-
-			char key_str[ 12 ];
-			std::snprintf( key_str, sizeof( key_str ), "%08x", f.key );
-
-			auto def = baseline->find( key_str );
+			auto def = baseline->find( f.key_text );
 			if ( def != baseline->end( ) )
 			{
 				serial::json_to_field( *def, f );
 			}
 		}
 
-		for ( auto it = fields_obj.begin( ); it != fields_obj.end( ); ++it )
-		{
-			auto found = lookup.find( static_cast<std::uint32_t>( std::strtoul( it.key( ).c_str( ), nullptr, 16 ) ) );
-			if ( found == lookup.end( ) )
-			{
-				continue;
-			}
-
-			serial::json_to_field( it.value( ), *found->second, delta_ver < 3 );
-		}
-
+		detail::load_fields( fields_obj, delta_ver );
 		return true;
 	}
 

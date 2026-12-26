@@ -209,6 +209,22 @@ target_link_libraries(velocity PRIVATE
     Threads::Threads
 )
 
+# Steam Linux Runtime (sniper) does not ship libluajit-5.1.so.2; bundle it beside libvelocity.so
+# and set RUNPATH to both $ORIGIN and the build output directory so preload copies also resolve it.
+target_link_options(velocity PRIVATE
+    "-Wl,-rpath,$ORIGIN:$<TARGET_FILE_DIR:velocity>"
+)
+
+find_library(LUAJIT_RUNTIME_LIB NAMES luajit-5.1 PATHS ${LUAJIT_LIBRARY_DIRS} /usr/lib /usr/lib64)
+if(LUAJIT_RUNTIME_LIB)
+    add_custom_command(TARGET velocity POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${LUAJIT_RUNTIME_LIB}"
+            "$<TARGET_FILE_DIR:velocity>/libluajit-5.1.so.2"
+        COMMENT "Copying libluajit-5.1.so.2 next to libvelocity.so for Steam Linux Runtime"
+    )
+endif()
+
 set(EXPORTS_MAP "${PROJECT_ROOT}/core/hooks/exports.map")
 
 set_target_properties(velocity PROPERTIES

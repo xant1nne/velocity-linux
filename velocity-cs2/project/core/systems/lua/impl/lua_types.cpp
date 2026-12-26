@@ -14,8 +14,7 @@ namespace velocity::lua::detail {
 		int clamp_u8_int( double v )
 		{
 			if ( !std::isfinite( v ) ) return 0;
-			const int iv = static_cast<int>( std::lround( v ) );
-			return std::clamp( iv, 0, 255 );
+			return static_cast<int>( std::lround( std::clamp( v, 0.0, 255.0 ) ) );
 		}
 
 		int hex_nibble( char c )
@@ -628,7 +627,10 @@ namespace velocity::lua::detail {
 		int col_as_int32( lua_State* L )
 		{
 			auto* c = check_color( L, 1 );
-			const auto v = static_cast<std::uint32_t>( luaL_checknumber( L, 2 ) );
+			const auto raw = luaL_checknumber( L, 2 );
+			if ( !std::isfinite( raw ) || raw < -2147483648.0 || raw > 4294967295.0 )
+				return luaL_error( L, "expected a packed 32-bit color" );
+			const auto v = static_cast<std::uint32_t>( static_cast<std::int64_t>( raw ) );
 			c->r = static_cast<int>( ( v >> 0 ) & 0xFFu );
 			c->g = static_cast<int>( ( v >> 8 ) & 0xFFu );
 			c->b = static_cast<int>( ( v >> 16 ) & 0xFFu );
@@ -666,6 +668,7 @@ namespace velocity::lua::detail {
 			const double s = std::clamp( luaL_checknumber( L, 3 ), 0.0, 1.0 );
 			const double v = std::clamp( luaL_checknumber( L, 4 ), 0.0, 1.0 );
 			const double a = std::clamp( luaL_optnumber( L, 5, 1.0 ), 0.0, 1.0 );
+			if ( !std::isfinite( h ) ) return luaL_error( L, "hue must be finite" );
 			const double h6 = h * 6.0;
 			const int i = static_cast<int>( std::floor( h6 ) ) % 6;
 			const double f = h6 - std::floor( h6 );

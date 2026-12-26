@@ -1,4 +1,5 @@
 #include <core/systems/lua/lua_internal.hpp>
+#include <core/rendering/context.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -120,7 +121,8 @@ namespace velocity::lua::detail {
 			auto item = make_item( L, *g, ui_item_kind::switch_box, name );
 			item->bool_val = init;
 			item->bool_default = init;
-			item->xui_bool_setting = xui::setting{ init };
+			item->xui_bool_setting.emplace( init );
+			item->xui_bool_setting->category = "lua widget";
 			return push_item_ud( L, item );
 		}
 
@@ -140,7 +142,11 @@ namespace velocity::lua::detail {
 			item->scale = scale > 0.0f ? scale : 1.0f;
 			if ( lua_isstring( L, 7 ) )
 			{
-				item->slider_suffix = lua_tostring( L, 7 );
+				for ( const char ch : std::string_view{ lua_tostring( L, 7 ) } )
+				{
+					if ( ch == '%' ) item->slider_suffix += '%';
+					item->slider_suffix += ch;
+				}
 			}
 			else if ( lua_isfunction( L, 7 ) )
 			{
@@ -155,7 +161,7 @@ namespace velocity::lua::detail {
 			auto g = lock_group( L, 1 );
 			const char* name = luaL_checkstring( L, 2 );
 			auto item = make_item( L, *g, ui_item_kind::combo, name );
-			item->items = collect_string_items( L, 3 );
+			item->update_options( collect_string_items( L, 3 ) );
 			item->int_val = 0;
 			item->int_default = 0;
 			return push_item_ud( L, item );
@@ -166,7 +172,7 @@ namespace velocity::lua::detail {
 			auto g = lock_group( L, 1 );
 			const char* name = luaL_checkstring( L, 2 );
 			auto item = make_item( L, *g, ui_item_kind::selectable, name );
-			item->items = collect_string_items( L, 3 );
+			item->update_options( collect_string_items( L, 3 ) );
 			item->multi_val.assign( item->items.size( ), false );
 			item->multi_default = item->multi_val;
 			return push_item_ud( L, item );
@@ -223,7 +229,7 @@ namespace velocity::lua::detail {
 			auto g = lock_group( L, 1 );
 			const char* name = luaL_checkstring( L, 2 );
 			auto item = make_item( L, *g, ui_item_kind::list, name );
-			item->items = collect_string_items( L, 3 );
+			item->update_options( collect_string_items( L, 3 ) );
 			item->int_val = 0;
 			item->int_default = 0;
 			return push_item_ud( L, item );
@@ -234,6 +240,7 @@ namespace velocity::lua::detail {
 			auto g = lock_group( L, 1 );
 			const char* text = luaL_checkstring( L, 2 );
 			auto item = make_item( L, *g, ui_item_kind::label, text );
+			item->str_default = item->str_val = text;
 			return push_item_ud( L, item );
 		}
 
@@ -282,7 +289,7 @@ namespace velocity::lua::detail {
 			{
 			case ui_item_kind::switch_box:
 				it->bool_val = lua_toboolean( L, 2 ) != 0;
-				it->xui_bool_setting.value = it->bool_val;
+				it->xui_bool_setting->value = it->bool_val;
 				break;
 			case ui_item_kind::slider:
 				it->float_val = std::clamp( static_cast<float>( luaL_checknumber( L, 2 ) ),
@@ -367,12 +374,13 @@ namespace velocity::lua::detail {
 		{
 			auto it = lock_item( L, 1 );
 			it->bool_val = it->bool_default;
-			it->xui_bool_setting.value = it->bool_default;
+			if ( it->xui_bool_setting ) it->xui_bool_setting->value = it->bool_default;
 			it->float_val = it->float_default;
 			it->int_val = it->int_default;
 			it->multi_val = it->multi_default;
 			it->col_val = it->col_default;
 			it->str_val = it->str_default;
+			if ( it->kind == ui_item_kind::label ) it->name = it->str_val;
 			if ( it->override_ref != LUA_NOREF )
 			{
 				luaL_unref( L, LUA_REGISTRYINDEX, it->override_ref );
@@ -412,9 +420,9 @@ namespace velocity::lua::detail {
 			auto it = lock_item( L, 1 );
 			if ( it->kind == ui_item_kind::combo || it->kind == ui_item_kind::selectable || it->kind == ui_item_kind::list )
 			{
-				it->items = collect_string_items( L, 2 );
+				it->update_options( collect_string_items( L, 2 ) );
 				if ( it->kind == ui_item_kind::selectable )
-					it->multi_val.assign( it->items.size( ), false );
+					it->multi_default = it->multi_val = std::vector<bool>( it->items.size( ), false );
 				else
 					it->int_val = it->items.empty( ) ? 0 : std::clamp( it->int_val, 0, static_cast<int>( it->items.size( ) ) - 1 );
 			}
@@ -526,16 +534,70 @@ namespace velocity::lua::detail {
 
 		int item_parent( lua_State* L )
 		{
-			auto it = lock_item( L, 1 );
-			auto* script = get_script( L );
-			if ( script && it->parent_group )
+			auto item = lock_item( L, 1 );
+			if ( item->parent_group ) return push_group_ud( L, item->parent_group->shared_from_this( ) );
+			if ( item->parent_item ) return push_item_ud( L, item->parent_item->shared_from_this( ) );
+			lua_pushnil( L );
+			return 1;
+		}
+
+		int group_items( lua_State* L )
+		{
+			auto group = lock_group( L, 1 );
+			lua_createtable( L, static_cast<int>( group->items.size( ) ), 0 );
+			int i = 0;
+			for ( const auto& item : group->items )
 			{
-				for ( const auto& g : script->ui_groups )
+				push_item_ud( L, item );
+				lua_rawseti( L, -2, ++i );
+			}
+			return 1;
+		}
+
+		int group_info( lua_State* L )
+		{
+			auto group = lock_group( L, 1 );
+			lua_pushstring( L, group->name.c_str( ) );
+			lua_pushstring( L, group->tab.c_str( ) );
+			lua_pushinteger( L, group->column + 1 );
+			return 3;
+		}
+
+		int item_range( lua_State* L )
+		{
+			auto item = lock_item( L, 1 );
+			if ( item->kind != ui_item_kind::slider ) return 0;
+			lua_pushnumber( L, item->min_val );
+			lua_pushnumber( L, item->max_val );
+			lua_pushnumber( L, item->scale );
+			return 3;
+		}
+
+		int item_selected( lua_State* L )
+		{
+			const char* name = luaL_checkstring( L, 2 );
+			auto item = lock_item( L, 1 );
+			const auto found = std::find( item->items.begin( ), item->items.end( ), name );
+			const auto index = static_cast<std::size_t>( found - item->items.begin( ) );
+			const bool selected = item->kind == ui_item_kind::selectable ?
+				index < item->multi_val.size( ) && item->multi_val[ index ] :
+				static_cast<int>( index ) == item->int_val;
+			lua_pushboolean( L, found != item->items.end( ) && selected );
+			return 1;
+		}
+
+		int ui_groups( lua_State* L )
+		{
+			lua_newtable( L );
+			int i = 0;
+			if ( auto* script = get_script( L ) )
+			{
+				for ( const auto& group : script->ui_groups )
 				{
-					if ( g.get( ) == it->parent_group ) return push_group_ud( L, g );
+					push_group_ud( L, group );
+					lua_rawseti( L, -2, ++i );
 				}
 			}
-			lua_pushnil( L );
 			return 1;
 		}
 
@@ -543,7 +605,7 @@ namespace velocity::lua::detail {
 		int l_ui_get_alpha( lua_State* L )
 		{
 			auto* host = get_host( L );
-			lua_pushnumber( L, host ? host->menu_alpha : 0.0 );
+			lua_pushnumber( L, host && velocity::menu_open( ) ? host->menu_alpha : 0.0 );
 			return 1;
 		}
 
@@ -715,7 +777,7 @@ namespace velocity::lua::detail {
 				std::transform( want.begin( ), want.end( ), want.begin( ), []( unsigned char c ) { return static_cast<char>( std::tolower( c ) ); } );
 				for ( auto* st : xui::binds::all( ) )
 				{
-					if ( !st || st->name.empty( ) ) continue;
+					if ( !st || st->name.empty( ) || st->category == "lua widget" ) continue;
 					std::string cur = st->name;
 					std::transform( cur.begin( ), cur.end( ), cur.begin( ), []( unsigned char c ) { return static_cast<char>( std::tolower( c ) ); } );
 					if ( cur == want )
@@ -755,8 +817,10 @@ namespace velocity::lua::detail {
 
 		void draw_group_contents( script_instance& script, ui_group_state& group, const std::string& id_prefix )
 		{
-			for ( const auto& item : group.items )
+			const auto count = group.items.size( );
+			for ( std::size_t i = 0; i < count; ++i )
 			{
+				const auto item = group.items[ i ];
 				if ( !item || !item->visible ) continue;
 				draw_item_widget( script, item, id_prefix );
 			}
@@ -771,10 +835,9 @@ namespace velocity::lua::detail {
 			{
 			case ui_item_kind::switch_box:
 			{
-				item->xui_bool_setting.value = item->bool_val;
-				if ( xui::checkbox( label, item->xui_bool_setting ) )
+				if ( xui::checkbox( label, *item->xui_bool_setting ) || item->bool_val != item->xui_bool_setting->value )
 				{
-					item->bool_val = item->xui_bool_setting.value;
+					item->bool_val = item->xui_bool_setting->value;
 					changed = true;
 				}
 				break;
@@ -813,9 +876,7 @@ namespace velocity::lua::detail {
 			{
 				if ( !item->items.empty( ) )
 				{
-					std::vector<const char*> ptrs;
-					ptrs.reserve( item->items.size( ) );
-					for ( const auto& s : item->items ) ptrs.push_back( s.c_str( ) );
+					auto& ptrs = item->labels;
 					item->int_val = std::clamp( item->int_val, 0, static_cast<int>( ptrs.size( ) ) - 1 );
 					if ( xui::combo( label, item->int_val, ptrs.data( ), static_cast<int>( ptrs.size( ) ) ) )
 						changed = true;
@@ -826,10 +887,8 @@ namespace velocity::lua::detail {
 			{
 				if ( !item->items.empty( ) )
 				{
-					std::vector<const char*> ptrs;
-					ptrs.reserve( item->items.size( ) );
-					for ( const auto& s : item->items ) ptrs.push_back( s.c_str( ) );
-					auto tmp = std::make_unique<bool[]>( item->items.size( ) );
+					auto& ptrs = item->labels;
+					auto& tmp = item->selections;
 					for ( std::size_t i = 0; i < item->items.size( ); ++i )
 						tmp[ i ] = i < item->multi_val.size( ) ? item->multi_val[ i ] : false;
 					if ( xui::multicombo( label, tmp.get( ), ptrs.data( ), static_cast<int>( ptrs.size( ) ) ) )
@@ -970,43 +1029,19 @@ namespace velocity::lua::detail {
 	void invoke_ui_callbacks( lua_State* L, script_instance* script, ui_item_state& item )
 	{
 		if ( !L || item.callback_refs.empty( ) ) return;
-		const auto refs = item.callback_refs;
-		for ( const int ref : refs )
+		const auto holder = item.weak_from_this( ).lock( );
+		if ( !holder ) return;
+		const auto count = static_cast<int>( item.callback_refs.size( ) );
+		if ( !lua_checkstack( L, count + 2 ) ) return;
+		const auto base = lua_gettop( L );
+		for ( const auto ref : item.callback_refs ) lua_rawgeti( L, LUA_REGISTRYINDEX, ref );
+		for ( int i = 1; i <= count; ++i )
 		{
-			if ( ref == LUA_NOREF ) continue;
-			lua_rawgeti( L, LUA_REGISTRYINDEX, ref );
-			if ( lua_isfunction( L, -1 ) )
-			{
-				// Find shared_ptr for item to pass as callback argument
-				std::shared_ptr<ui_item_state> holder;
-				if ( script )
-				{
-					for ( const auto& g : script->ui_groups )
-					{
-						for ( const auto& it : g->items )
-						{
-							if ( it.get( ) == &item ) { holder = it; break; }
-							if ( it->inline_color.get( ) == &item ) { holder = it->inline_color; break; }
-							if ( it->sub_group )
-							{
-								for ( const auto& sit : it->sub_group->items )
-									if ( sit.get( ) == &item ) { holder = sit; break; }
-							}
-						}
-						if ( holder ) break;
-					}
-				}
-				if ( holder )
-					push_item_ud( L, holder );
-				else
-					lua_pushnil( L );
-				safe_pcall( L, 1, 0, "ui.callback" );
-			}
-			else
-			{
-				lua_pop( L, 1 );
-			}
+			lua_pushvalue( L, base + i );
+			push_item_ud( L, holder );
+			safe_pcall( L, 1, 0, "ui.callback" );
 		}
+		lua_settop( L, base );
 	}
 
 	int push_ui_group_ud( lua_State* L, std::shared_ptr<ui_group_state> grp )
@@ -1017,7 +1052,7 @@ namespace velocity::lua::detail {
 	void draw_script_ui_groups( script_instance& script )
 	{
 		const auto& s = xui::ctx( ).style;
-		for ( std::size_t gi = 0; gi < script.ui_groups.size( ); ++gi )
+		for ( std::size_t gi = 0, count = script.ui_groups.size( ); gi < count; ++gi )
 		{
 			auto& g = *script.ui_groups[ gi ];
 			const std::string header = g.tab.empty( ) ? g.name : ( g.tab + " / " + g.name );
@@ -1045,6 +1080,8 @@ namespace velocity::lua::detail {
 	{
 		// MenuGroup metatable
 		static constexpr luaL_Reg group_methods[]{
+			{ "items", group_items },
+			{ "info", group_info },
 			{ "switch", group_switch },
 			{ "slider", group_slider },
 			{ "combo", group_combo },
@@ -1073,6 +1110,8 @@ namespace velocity::lua::detail {
 
 		// MenuItem metatable
 		static constexpr luaL_Reg item_methods[]{
+			{ "range", item_range },
+			{ "selected", item_selected },
 			{ "get", item_get },
 			{ "set", item_set },
 			{ "override", item_override },
@@ -1116,6 +1155,7 @@ namespace velocity::lua::detail {
 			{ "get_icon", l_ui_get_icon },
 			{ "sidebar", l_ui_sidebar },
 			{ "localize", l_ui_localize },
+			{ "groups", ui_groups },
 			{ "create", l_ui_create },
 			{ "find", l_ui_find },
 			{ nullptr, nullptr }

@@ -135,7 +135,7 @@ namespace rendering {
 		constexpr const char* secondary_weapons[]{ "none", "dual elites", "five-seven/tec-9", "deagle", "revolver" };
 		constexpr const char* grenade_names[]{ "molotov", "he grenade", "smoke", "flashbang", "decoy" };
 
-		constexpr const char* hat_types[]{ "china hat", "bucket hat" };
+		constexpr const char* hat_types[]{ "classic", "lotus", "origami", "eclipse" };
 
 	} // namespace detail
 
@@ -161,7 +161,7 @@ namespace rendering {
 			auto& mov = settings::g_movement;
 			auto& ab = m.m_autobuy;
 
-			if ( xui::begin_child( "##misc_general", col_w ) )
+			if ( xui::begin_child( "##misc_general", col_w, this->m_body_h, true ) )
 			{
 				xui::checkbox( "radar reveal", m.reveal_radar );
 				xui::checkbox( "scoreboard weapons", m.m_scoreboard_weapons.enabled );
@@ -185,6 +185,7 @@ namespace rendering {
 					xui::end_popup( );
 				}
 
+				xui::layout::separator( );
 				xui::checkbox( "clan tag spammer", m.m_name_changer.clantag );
 				if ( xui::begin_popup( "##clantag_popup", 230.0f ) )
 				{
@@ -204,26 +205,19 @@ namespace rendering {
 					xui::end_popup( );
 				}
 
-				xui::checkbox( "watermark", m.m_watermark.enabled );
-				if ( xui::begin_popup( "##watermark_popup", 200.0f ) )
+				xui::checkbox( "china hat", m.m_hud.m_hat.enabled );
+				if ( xui::begin_popup( "##hat_popup", 230.f ) )
 				{
-					xui::checkbox( "fps##wm", m.m_watermark.show_fps );
-					xui::checkbox( "ping##wm", m.m_watermark.show_ping );
-					xui::checkbox( "time##wm", m.m_watermark.show_time );
-					xui::checkbox( "user##wm", m.m_watermark.show_user );
-					xui::checkbox( "map##wm", m.m_watermark.show_map );
-					xui::checkbox( "tick rate##wm", m.m_watermark.show_tick );
-					xui::checkbox( "velocity##wm", m.m_watermark.show_velocity );
+					xui::combo( "style##hat", m.m_hud.m_hat.type.value, detail::hat_types, std::size( detail::hat_types ) );
+					xui::color_picker( "color##hat", m.m_hud.m_hat.color );
+					xui::color_picker( "secondary color##hat", m.m_hud.m_hat.secondary_color );
+					xui::checkbox( "glow##hat", m.m_hud.m_hat.glow );
+					if ( m.m_hud.m_hat.glow.value )
+						xui::slider_float( "glow strength##hat", m.m_hud.m_hat.glow_strength, 0.1f, 1.0f, "%.2f" );
 					xui::end_popup( );
 				}
 
-				xui::checkbox( "spotify player", m.m_spotify.enabled );
-				if ( xui::begin_popup( "##spotify_popup", 200.0f ) )
-				{
-					xui::checkbox( "show controls##sp", m.m_spotify.show_controls );
-					xui::end_popup( );
-				}
-
+				xui::layout::separator( );
 				xui::checkbox( "fps boost (multithread)", m.m_fps_boost.enabled );
 				if ( xui::begin_popup( "##fpsboost_popup", 230.0f ) )
 				{
@@ -241,7 +235,7 @@ namespace rendering {
 
 			xui::layout::set_cursor( right_x - wx, body_y - wy );
 
-			if ( xui::begin_child( "##misc_movement", col_w ) )
+			if ( xui::begin_child( "##misc_movement", col_w, this->m_body_h, true ) )
 			{
 				xui::checkbox( "bunny hop", mov.bhop );
 
@@ -283,6 +277,7 @@ namespace rendering {
 				xui::checkbox( "fast ladder", mov.fastladder );
 				xui::checkbox( "fireman", mov.fireman );
 				xui::checkbox( "slide walk", mov.slidewalk );
+				xui::layout::separator( );
 				xui::checkbox( "movement trail", mov.m_player_trail.enabled );
 				if ( xui::begin_popup( "##trail_popup", 220.0f ) )
 				{
@@ -291,12 +286,11 @@ namespace rendering {
 					xui::slider_float( "width##trail", mov.m_player_trail.width, 0.8f, 6.0f, "%.1fpx" );
 					xui::end_popup( );
 				}
-
 				xui::end_child( );
 			}
 		}
 
-		// Subtab 1: Combat & FX (Hit/Kill Feedback + Bullet/World FX)
+		// Subtab 1: Feedback and logs
 		if ( subtab == 1 )
 		{
 			auto& impacts = m.m_impacts;
@@ -304,26 +298,8 @@ namespace rendering {
 			auto& dlights = m.m_dlight;
 			auto& pen = settings::g_combat.m_penetration_crosshair;
 
-			if ( xui::begin_child( "##misc_hit_kill", col_w ) )
+			if ( xui::begin_child( "##misc_hit_kill", col_w, this->m_body_h, true ) )
 			{
-				xui::checkbox( "hit logs", impacts.hit_log );
-				if ( xui::begin_popup( "##hitlog_popup", 220.0f ) )
-				{
-					xui::slider_float( "duration##hl", impacts.hit_log_duration, 0.5f, 10.0f, "%.1fs" );
-					xui::end_popup( );
-				}
-
-				xui::checkbox( "miss logs", impacts.miss_log );
-				if ( xui::begin_popup( "##misslog_popup", 220.0f ) )
-				{
-					xui::slider_float( "duration##ml", impacts.miss_log_duration, 0.5f, 10.0f, "%.1fs" );
-					xui::end_popup( );
-				}
-
-				xui::checkbox( "console logs", impacts.console_log );
-				xui::checkbox( "chat logs", impacts.chat_log );
-				xui::layout::separator( );
-
 				xui::checkbox( "hit sound", impacts.hit_sound );
 				if ( xui::begin_popup( "##hitsound_popup", 220.0f ) )
 				{
@@ -409,8 +385,61 @@ namespace rendering {
 
 			xui::layout::set_cursor( right_x - wx, body_y - wy );
 
-			if ( xui::begin_child( "##misc_bullet_fx", col_w ) )
+			if ( xui::begin_child( "##misc_logs", col_w, this->m_body_h, true ) )
 			{
+				xui::checkbox( "hit logs", impacts.hit_log );
+				if ( xui::begin_popup( "##hitlog_popup", 220.0f ) )
+				{
+					xui::slider_float( "duration##hl", impacts.hit_log_duration, 0.5f, 10.0f, "%.1fs" );
+					xui::end_popup( );
+				}
+
+				xui::checkbox( "miss logs", impacts.miss_log );
+				if ( xui::begin_popup( "##misslog_popup", 220.0f ) )
+				{
+					xui::slider_float( "duration##ml", impacts.miss_log_duration, 0.5f, 10.0f, "%.1fs" );
+					xui::end_popup( );
+				}
+
+				xui::checkbox( "console logs", impacts.console_log );
+				xui::checkbox( "chat logs", impacts.chat_log );
+				xui::layout::separator( );
+
+				xui::checkbox( "grenade prediction", traj.enabled );
+				if ( xui::begin_popup( "##traj_popup", 220.0f ) )
+				{
+					xui::checkbox( "straight throw", traj.straight_throw );
+					xui::color_picker( "held color", traj.held_color );
+					xui::color_picker( "thrown color", traj.thrown_color );
+					xui::color_picker( "will damage held color", traj.will_deal_damage_held_color );
+					xui::color_picker( "will damage thrown color", traj.will_deal_damage_thrown_color );
+					xui::end_popup( );
+				}
+
+				xui::checkbox( "penetration crosshair", pen.enabled );
+				if ( xui::begin_popup( "##pen_popup", 220.0f ) )
+				{
+					xui::checkbox( "glow##pen", pen.glow );
+					xui::slider_float( "glow strength##pen", pen.glow_strength, 0.1f, 1.0f, "%.2f" );
+					xui::color_picker( "can penetrate##pen", pen.can_penetrate_fill );
+					xui::color_picker( "can pen outline##pen", pen.can_penetrate_outline );
+					xui::color_picker( "blocked##pen", pen.blocked_fill );
+					xui::color_picker( "blocked outline##pen", pen.blocked_outline );
+					xui::end_popup( );
+				}
+
+				xui::layout::separator( );
+				xui::checkbox( "bullet tracers", impacts.bullet_tracers );
+				if ( xui::begin_popup( "##tracers_popup", 230.f ) )
+				{
+					static constexpr const char* tracer_styles[]{ "beam", "lightning", "helix wave", "stardust", "flame", "pulse rings", "prism ribbon" };
+					xui::combo( "style##tracer", impacts.bullet_tracer_style.value, tracer_styles, std::size( tracer_styles ) );
+					xui::slider_float( "width##tracer", impacts.bullet_tracer_width, 0.5f, 6.0f, "%.1fpx" );
+					xui::slider_float( "duration##tracer", impacts.bullet_tracer_duration, 0.1f, 5.0f, "%.1fs" );
+					xui::color_picker( "color##tracer", impacts.bullet_tracer_color );
+					xui::end_popup( );
+				}
+				xui::layout::separator( );
 				xui::checkbox( "bullet impacts", impacts.bullet_impact_effect );
 				if ( xui::begin_popup( "##bulletfx_popup", 220.0f ) )
 				{
@@ -445,31 +474,6 @@ namespace rendering {
 
 					xui::end_popup( );
 				}
-
-				xui::checkbox( "bullet tracers", impacts.bullet_tracers );
-				if ( xui::begin_popup( "##tracers_popup", 220.0f ) )
-				{
-					static constexpr const char* tracer_styles[]{ "beam", "lightning", "helix wave", "stardust", "flame" };
-					xui::combo( "style##tracer", impacts.bullet_tracer_style.value, tracer_styles, 5 );
-					xui::slider_float( "width##tracer", impacts.bullet_tracer_width, 0.5f, 6.0f, "%.1fpx" );
-					xui::slider_float( "duration##tracer", impacts.bullet_tracer_duration, 0.1f, 5.0f, "%.1fs" );
-					xui::color_picker( "color##tracer", impacts.bullet_tracer_color );
-					xui::end_popup( );
-				}
-
-				xui::layout::separator( );
-
-				xui::checkbox( "grenade prediction", traj.enabled );
-				if ( xui::begin_popup( "##traj_popup", 220.0f ) )
-				{
-					xui::checkbox( "straight throw", traj.straight_throw );
-					xui::color_picker( "held color", traj.held_color );
-					xui::color_picker( "thrown color", traj.thrown_color );
-					xui::color_picker( "will damage held color", traj.will_deal_damage_held_color );
-					xui::color_picker( "will damage thrown color", traj.will_deal_damage_thrown_color );
-					xui::end_popup( );
-				}
-
 				xui::checkbox( "dynamic light", dlights.enabled );
 				if ( xui::begin_popup( "##dlight_popup", 220.0f ) )
 				{
@@ -478,19 +482,6 @@ namespace rendering {
 					xui::slider_float( "z offset##dl", dlights.z_offset, 0.0f, 100.0f, "%.0f" );
 					xui::end_popup( );
 				}
-
-				xui::checkbox( "penetration crosshair", pen.enabled );
-				if ( xui::begin_popup( "##pen_popup", 220.0f ) )
-				{
-					xui::checkbox( "glow##pen", pen.glow );
-					xui::slider_float( "glow strength##pen", pen.glow_strength, 0.1f, 1.0f, "%.2f" );
-					xui::color_picker( "can penetrate##pen", pen.can_penetrate_fill );
-					xui::color_picker( "can pen outline##pen", pen.can_penetrate_outline );
-					xui::color_picker( "blocked##pen", pen.blocked_fill );
-					xui::color_picker( "blocked outline##pen", pen.blocked_outline );
-					xui::end_popup( );
-				}
-
 				xui::end_child( );
 			}
 		}
@@ -502,7 +493,7 @@ namespace rendering {
 			auto& cam = m.m_camera;
 			auto& vm = m.m_viewmodel_adjust;
 
-			if ( xui::begin_child( "##misc_removals", col_w ) )
+			if ( xui::begin_child( "##misc_removals", col_w, this->m_body_h, true ) )
 			{
 				xui::checkbox( "remove scope overlay", rem.scope );
 				xui::checkbox( "remove crosshair", rem.crosshair );
@@ -521,7 +512,7 @@ namespace rendering {
 
 			xui::layout::set_cursor( right_x - wx, body_y - wy );
 
-			if ( xui::begin_child( "##misc_camera", col_w ) )
+			if ( xui::begin_child( "##misc_camera", col_w, this->m_body_h, true ) )
 			{
 				xui::checkbox( "field of view", cam.change_fov );
 				if ( xui::begin_popup( "##fov_popup", 220.0f ) )
@@ -563,12 +554,12 @@ namespace rendering {
 			}
 		}
 
-		// Subtab 3: HUD (Custom Scope + Crosshair on Left, Velocity & China Hat on Right)
+		// Subtab 3: HUD (Custom Scope + Crosshair on Left, Velocity and Widgets on Right)
 		if ( subtab == 3 )
 		{
 			auto& hud = m.m_hud;
 
-			if ( xui::begin_child( "##misc_hud", col_w ) )
+			if ( xui::begin_child( "##misc_hud", col_w, this->m_body_h, true ) )
 			{
 				xui::checkbox( "custom scope", hud.m_scope.enabled );
 				if ( xui::begin_popup( "##scope_popup", 235.0f ) )
@@ -622,7 +613,7 @@ namespace rendering {
 
 			xui::layout::set_cursor( right_x - wx, body_y - wy );
 
-			if ( xui::begin_child( "##misc_hud_hat", col_w ) )
+			if ( xui::begin_child( "##misc_velocity_widgets", col_w, this->m_body_h, true ) )
 			{
 				xui::checkbox( "velocity counter", hud.m_velocity.counter );
 				xui::checkbox( "velocity graph", hud.m_velocity.chart );
@@ -636,15 +627,23 @@ namespace rendering {
 				}
 
 				xui::layout::separator( );
-
-				xui::checkbox( "china hat", hud.m_hat.enabled );
-				if ( xui::begin_popup( "##hat_popup", 220.0f ) )
+				xui::checkbox( "watermark", m.m_watermark.enabled );
+				if ( xui::begin_popup( "##watermark_popup", 200.0f ) )
 				{
-					xui::combo( "type##hat", hud.m_hat.type.value, detail::hat_types, 2 );
-					xui::color_picker( "color##hat", hud.m_hat.color );
-					xui::color_picker( "secondary color##hat", hud.m_hat.secondary_color );
-					xui::checkbox( "glow##hat", hud.m_hat.glow );
-					xui::slider_float( "glow strength##hat", hud.m_hat.glow_strength, 0.1f, 1.0f, "%.2f" );
+					xui::checkbox( "fps##wm", m.m_watermark.show_fps );
+					xui::checkbox( "ping##wm", m.m_watermark.show_ping );
+					xui::checkbox( "time##wm", m.m_watermark.show_time );
+					xui::checkbox( "user##wm", m.m_watermark.show_user );
+					xui::checkbox( "map##wm", m.m_watermark.show_map );
+					xui::checkbox( "tick rate##wm", m.m_watermark.show_tick );
+					xui::checkbox( "velocity##wm", m.m_watermark.show_velocity );
+					xui::end_popup( );
+				}
+
+				xui::checkbox( "spotify player", m.m_spotify.enabled );
+				if ( xui::begin_popup( "##spotify_popup", 200.0f ) )
+				{
+					xui::checkbox( "show controls##sp", m.m_spotify.show_controls );
 					xui::end_popup( );
 				}
 

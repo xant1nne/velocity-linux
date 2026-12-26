@@ -22,7 +22,7 @@ namespace xui {
 
 		inline constexpr bool contains( float px, float py ) const noexcept
 		{
-			return px >= x && px <= x + w && py >= y && py <= y + h;
+			return px >= x && px < x + w && py >= y && py < y + h;
 		}
 
 		[[nodiscard]] constexpr float right( ) const noexcept
@@ -139,10 +139,7 @@ namespace xui {
 		{
 			return this->mouse_y - this->prev_mouse_y;
 		}
-		[[nodiscard]] bool in_rect( const rect& r ) const noexcept
-		{
-			return r.contains( this->mouse_x, this->mouse_y );
-		}
+		[[nodiscard]] bool in_rect( const rect& r ) const noexcept;
 
 		void push_char( wchar_t c );
 		void push_key_press( int key );
@@ -485,6 +482,7 @@ namespace xui {
 	struct window_state {
 		std::string title{ };
 		rect bounds{ };
+		rect content_clip{ };
 		float cursor_x{ };
 		float cursor_y{ };
 		float line_h{ };

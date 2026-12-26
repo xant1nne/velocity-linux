@@ -77,7 +77,7 @@ namespace velocity::lua::detail {
 
 	struct ui_group_state;
 
-	struct ui_item_state {
+	struct ui_item_state : std::enable_shared_from_this<ui_item_state> {
 		std::uint64_t id{ 0 };
 		ui_item_kind kind{ ui_item_kind::label };
 		std::string name;
@@ -99,6 +99,16 @@ namespace velocity::lua::detail {
 		int int_val{ 0 };
 		int int_default{ 0 };
 		std::vector<std::string> items;
+		std::vector<const char*> labels;
+		std::unique_ptr<bool[]> selections;
+		void update_options( std::vector<std::string> options )
+		{
+			items = std::move( options );
+			labels.clear( );
+			labels.reserve( items.size( ) );
+			for ( const auto& option : items ) labels.push_back( option.c_str( ) );
+			if ( kind == ui_item_kind::selectable ) selections = std::make_unique<bool[]>( items.size( ) );
+		}
 		std::vector<bool> multi_val;
 		std::vector<bool> multi_default;
 
@@ -125,10 +135,14 @@ namespace velocity::lua::detail {
 		ui_item_state* parent_item{ nullptr };
 
 		// xui::setting backing for checkbox
-		xui::setting xui_bool_setting{ false };
+		std::optional<xui::setting> xui_bool_setting;
+		~ui_item_state( )
+		{
+			if ( xui_bool_setting ) xui::binds::unregister_setting( &*xui_bool_setting );
+		}
 	};
 
-	struct ui_group_state {
+	struct ui_group_state : std::enable_shared_from_this<ui_group_state> {
 		std::string tab;
 		std::string name;
 		int column{ 0 };
@@ -136,6 +150,7 @@ namespace velocity::lua::detail {
 	};
 
 	struct scheduled_task {
+		std::uint64_t id{};
 		std::chrono::steady_clock::time_point due;
 		int fn_ref{ LUA_NOREF };
 		std::vector<int> arg_refs;
@@ -149,7 +164,7 @@ namespace velocity::lua::detail {
 	};
 
 	struct render_rotation {
-		float degrees{ 0.0f };
+		float cosine{ 1.0f }, sine{ 0.0f };
 		float cx{ 0.0f };
 		float cy{ 0.0f };
 	};
@@ -204,7 +219,10 @@ namespace velocity::lua::detail {
 		// Custom ESP builders registered via esp.enemy / esp.team / esp.self
 		std::vector<std::shared_ptr<esp_builder_entry>> esp_builders;
 		// Scheduled execute_after timers
+		std::uint64_t next_timer_id{ 1 };
 		std::vector<scheduled_task> timers;
+		std::vector<scheduled_task> due_tasks;
+		std::chrono::steady_clock::time_point next_due{ std::chrono::steady_clock::time_point::max( ) };
 		// Loaded fonts / textures owned for cleanup on reset_render_resources
 		std::vector<std::weak_ptr<xdraw::texture>> owned_textures;
 		// Database path
@@ -212,6 +230,7 @@ namespace velocity::lua::detail {
 		// Per-frame render state
 		int clip_depth{ 0 };
 		std::vector<render_rotation> rotation_stack;
+		std::vector<float> draw_points;
 
 		void destroy( );
 	};

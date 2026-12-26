@@ -19,15 +19,12 @@ namespace velocity::lua::detail {
 			return xdraw::get( xdraw::layer::middle );
 		}
 
-		std::pair<float, float> apply_rotation( lua_State* L, float x, float y )
+		std::pair<float, float> apply_rotation( const script_instance* script, float x, float y )
 		{
-			auto* script = get_script( L );
 			if ( !script || script->rotation_stack.empty( ) ) return { x, y };
 			for ( auto it = script->rotation_stack.rbegin( ); it != script->rotation_stack.rend( ); ++it )
 			{
-				const float rad = static_cast<float>( it->degrees * k_deg2rad );
-				const float c = std::cos( rad );
-				const float s = std::sin( rad );
+				const float c = it->cosine, s = it->sine;
 				const float dx = x - it->cx;
 				const float dy = y - it->cy;
 				x = it->cx + dx * c - dy * s;
@@ -116,33 +113,39 @@ namespace velocity::lua::detail {
 			return {};
 		}
 
-		void collect_poly_points( lua_State* L, int start_idx, std::vector<float>& out )
+		std::vector<float>& collect_poly_points( lua_State* L, int start_idx )
 		{
+			auto* script = get_script( L );
+			if ( !script ) luaL_error( L, "missing script state" );
+			auto& out = script->draw_points;
+			out.clear( );
+			const auto append = [&]( const lua_vec3& v ) {
+				const auto [ x, y ] = apply_rotation( script, static_cast<float>( v.x ), static_cast<float>( v.y ) );
+				if ( !std::isfinite( x ) || !std::isfinite( y ) ) luaL_error( L, "invalid point" );
+				out.push_back( x );
+				out.push_back( y );
+			};
 			const int top = lua_gettop( L );
+			std::size_t remaining = 16384;
 			for ( int i = start_idx; i <= top; ++i )
 			{
-				if ( auto* v = opt_vec3( L, i ) )
+				const bool table = lua_istable( L, i );
+				const std::size_t count = table ? lua_objlen( L, i ) : 1;
+				if ( count > remaining ) luaL_error( L, "too many polygon points" );
+				remaining -= count;
+				if ( !table )
 				{
-					auto [ rx, ry ] = apply_rotation( L, static_cast<float>( v->x ), static_cast<float>( v->y ) );
-					out.push_back( rx );
-					out.push_back( ry );
+					if ( auto* v = opt_vec3( L, i ) ) append( *v );
+					continue;
 				}
-				else if ( lua_istable( L, i ) )
+				for ( int k = 1; k <= static_cast<int>( count ); ++k )
 				{
-					const int len = static_cast<int>( lua_objlen( L, i ) );
-					for ( int k = 1; k <= len; ++k )
-					{
-						lua_rawgeti( L, i, k );
-						if ( auto* v = opt_vec3( L, -1 ) )
-						{
-							auto [ rx, ry ] = apply_rotation( L, static_cast<float>( v->x ), static_cast<float>( v->y ) );
-							out.push_back( rx );
-							out.push_back( ry );
-						}
-						lua_pop( L, 1 );
-					}
+					lua_rawgeti( L, i, k );
+					if ( auto* v = opt_vec3( L, -1 ) ) append( *v );
+					lua_pop( L, 1 );
 				}
 			}
+			return out;
 		}
 
 		// --- FontObject userdata ---
@@ -412,8 +415,9 @@ namespace velocity::lua::detail {
 			const auto* b = check_vec3( L, 2 );
 			const auto* c = check_color( L, 3 );
 			const float thick = static_cast<float>( luaL_optnumber( L, 4, 1.0 ) );
-			auto [ x0, y0 ] = apply_rotation( L, static_cast<float>( a->x ), static_cast<float>( a->y ) );
-			auto [ x1, y1 ] = apply_rotation( L, static_cast<float>( b->x ), static_cast<float>( b->y ) );
+			const auto* script = get_script( L );
+			auto [ x0, y0 ] = apply_rotation( script, static_cast<float>( a->x ), static_cast<float>( a->y ) );
+			auto [ x1, y1 ] = apply_rotation( script, static_cast<float>( b->x ), static_cast<float>( b->y ) );
 			active_dl( ).line( x0, y0, x1, y1, c->to_xdraw( ), thick );
 			return 0;
 		}
@@ -435,10 +439,10 @@ namespace velocity::lua::detail {
 			auto* script = get_script( L );
 			if ( script && !script->rotation_stack.empty( ) )
 			{
-				auto [ p0x, p0y ] = apply_rotation( L, x0, y0 );
-				auto [ p1x, p1y ] = apply_rotation( L, x1, y0 );
-				auto [ p2x, p2y ] = apply_rotation( L, x1, y1 );
-				auto [ p3x, p3y ] = apply_rotation( L, x0, y1 );
+				auto [ p0x, p0y ] = apply_rotation( script, x0, y0 );
+				auto [ p1x, p1y ] = apply_rotation( script, x1, y0 );
+				auto [ p2x, p2y ] = apply_rotation( script, x1, y1 );
+				auto [ p3x, p3y ] = apply_rotation( script, x0, y1 );
 				const float pts[ 8 ]{ p0x, p0y, p1x, p1y, p2x, p2y, p3x, p3y };
 				active_dl( ).convex_filled( pts, c->to_xdraw( ) );
 				return 0;
@@ -543,8 +547,7 @@ namespace velocity::lua::detail {
 		int l_poly( lua_State* L )
 		{
 			const auto* c = check_color( L, 1 );
-			std::vector<float> pts;
-			collect_poly_points( L, 2, pts );
+			auto& pts = collect_poly_points( L, 2 );
 			if ( pts.size( ) >= 6 ) active_dl( ).convex_filled( pts, c->to_xdraw( ) );
 			return 0;
 		}
@@ -552,8 +555,7 @@ namespace velocity::lua::detail {
 		int l_poly_line( lua_State* L )
 		{
 			const auto* c = check_color( L, 1 );
-			std::vector<float> pts;
-			collect_poly_points( L, 2, pts );
+			auto& pts = collect_poly_points( L, 2 );
 			if ( pts.size( ) >= 4 ) active_dl( ).polyline( pts, c->to_xdraw( ), false, 1.0f );
 			return 0;
 		}
@@ -562,8 +564,7 @@ namespace velocity::lua::detail {
 		{
 			const double opacity = std::clamp( luaL_optnumber( L, 1, 1.0 ), 0.0, 1.0 );
 			( void )luaL_optnumber( L, 2, 1.0 );
-			std::vector<float> pts;
-			collect_poly_points( L, 3, pts );
+			auto& pts = collect_poly_points( L, 3 );
 			if ( pts.size( ) >= 6 )
 				active_dl( ).convex_filled_blurred( pts, xdraw::color{ 255, 255, 255, static_cast<std::uint8_t>( opacity * 255.0 ) } );
 			return 0;
@@ -577,7 +578,7 @@ namespace velocity::lua::detail {
 			const double start_deg = luaL_optnumber( L, 4, 0.0 );
 			const double pct = std::clamp( luaL_optnumber( L, 5, 1.0 ), 0.0, 1.0 );
 			if ( radius <= 0.0f || pct <= 0.0 ) return 0;
-			auto [ cx, cy ] = apply_rotation( L, static_cast<float>( p->x ), static_cast<float>( p->y ) );
+			auto [ cx, cy ] = apply_rotation( get_script( L ), static_cast<float>( p->x ), static_cast<float>( p->y ) );
 			if ( pct >= 0.999 )
 			{
 				active_dl( ).circle_filled( cx, cy, radius, c->to_xdraw( ) );
@@ -607,7 +608,7 @@ namespace velocity::lua::detail {
 			const double pct = std::clamp( luaL_optnumber( L, 5, 1.0 ), 0.0, 1.0 );
 			const float thick = static_cast<float>( luaL_optnumber( L, 6, 1.0 ) );
 			if ( radius <= 0.0f || pct <= 0.0 ) return 0;
-			auto [ cx, cy ] = apply_rotation( L, static_cast<float>( p->x ), static_cast<float>( p->y ) );
+			auto [ cx, cy ] = apply_rotation( get_script( L ), static_cast<float>( p->x ), static_cast<float>( p->y ) );
 			if ( pct >= 0.999 )
 			{
 				active_dl( ).circle( cx, cy, radius, c->to_xdraw( ), thick );
@@ -635,7 +636,7 @@ namespace velocity::lua::detail {
 			const double start_deg = luaL_optnumber( L, 5, 0.0 );
 			const double pct = std::clamp( luaL_optnumber( L, 6, 1.0 ), 0.0, 1.0 );
 			if ( radius <= 0.0f || pct <= 0.0 ) return 0;
-			auto [ cx, cy ] = apply_rotation( L, static_cast<float>( p->x ), static_cast<float>( p->y ) );
+			auto [ cx, cy ] = apply_rotation( get_script( L ), static_cast<float>( p->x ), static_cast<float>( p->y ) );
 			auto& dl = active_dl( );
 			dl.ensure_cmd( nullptr );
 			const int segs = std::max( 12, static_cast<int>( std::ceil( 48.0 * pct ) ) );
@@ -818,7 +819,14 @@ namespace velocity::lua::detail {
 				cx = sw * 0.5f;
 				cy = sh * 0.5f;
 			}
-			if ( auto* s = get_script( L ) ) s->rotation_stack.push_back( { deg, cx, cy } );
+			if ( !std::isfinite( deg ) || !std::isfinite( cx ) || !std::isfinite( cy ) )
+				return luaL_error( L, "rotation must be finite" );
+			if ( auto* s = get_script( L ) )
+			{
+				if ( s->rotation_stack.size( ) >= 64 ) return luaL_error( L, "rotation stack full" );
+				const float rad = static_cast<float>( deg * k_deg2rad );
+				s->rotation_stack.push_back( { std::cos( rad ), std::sin( rad ), cx, cy } );
+			}
 			return 0;
 		}
 

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <utility>
 
 namespace {
 
@@ -890,6 +891,8 @@ namespace xui {
 
 			struct bind_registry {
 				std::vector<xui::setting*> settings{ };
+				std::unordered_map<setting*, std::uint64_t> generations;
+				std::uint64_t next_generation{ 1 };
 				std::unordered_map<int, bool> prev_key_state{ };
 				std::unordered_map<int, bool> text_suppressed_keys{ };
 				std::uintptr_t listening_setting{ };
@@ -913,13 +916,8 @@ namespace xui {
 
 			auto& reg = get_bind_registry( );
 
-			for ( const auto existing : reg.settings )
-			{
-				if ( existing == s )
-				{
-					return;
-				}
-			}
+			if ( !reg.generations.try_emplace( s, reg.next_generation ).second ) return;
+			++reg.next_generation;
 
 			if ( s->bind.key != 0 && s->bind.mode == bind_mode::toggle )
 			{
@@ -932,6 +930,8 @@ namespace xui {
 		void unregister_setting( setting* s )
 		{
 			auto& reg = get_bind_registry( );
+			reg.generations.erase( s );
+			if ( reg.listening_setting == reinterpret_cast<std::uintptr_t>( s ) ) reg.listening_setting = 0;
 			auto& v = reg.settings;
 			v.erase( std::remove( v.begin( ), v.end( ), s ), v.end( ) );
 		}
@@ -1044,6 +1044,7 @@ namespace xui {
 		{
 			auto& reg = get_bind_registry( );
 			reg.settings.clear( );
+			reg.generations.clear( );
 			reg.prev_key_state.clear( );
 			reg.text_suppressed_keys.clear( );
 			reg.listening_setting = 0;
@@ -1874,6 +1875,22 @@ namespace xui {
 		return get_ctx( );
 	}
 
+	bool input_state::in_rect( const rect& r ) const noexcept
+	{
+		if ( !r.contains( mouse_x, mouse_y ) ) return false;
+		const auto& windows = get_ctx( ).windows;
+		for ( auto it = windows.rbegin( ); it != windows.rend( ); ++it )
+		{
+			if ( it->popup_id != null_id || !it->is_child ) break;
+			if ( !it->content_clip.contains( mouse_x, mouse_y ) ) return false;
+		}
+		return true;
+	}
+
+	namespace {
+		std::size_t text_boundary( std::string_view text, std::size_t pos );
+	}
+
 	std::string_view truncate( std::string_view text, float max_width )
 	{
 		const auto [ tw, th ] = xdraw::measure_text( text );
@@ -1885,7 +1902,7 @@ namespace xui {
 		const auto [ ew, eh ] = xdraw::measure_text( "..." );
 		if ( max_width < ew )
 		{
-			return "...";
+			return {};
 		}
 
 		const auto avail = max_width - ew;
@@ -1894,19 +1911,21 @@ namespace xui {
 		std::size_t hi = text.size( );
 		std::size_t best{ 0 };
 
-		while ( lo <= hi && hi != static_cast<std::size_t>( -1 ) )
+		while ( lo <= hi )
 		{
 			const auto mid = lo + ( hi - lo ) / 2;
-			const auto [ cw, ch ] = xdraw::measure_text( text.substr( 0, mid ) );
+			const auto end = text_boundary( text, mid );
+			const auto [ cw, ch ] = xdraw::measure_text( text.substr( 0, end ) );
 
 			if ( cw <= avail )
 			{
-				best = mid;
+				best = end;
 				lo = mid + 1;
 			}
 			else
 			{
-				hi = mid - 1;
+				if ( end == 0 ) break;
+				hi = end - 1;
 			}
 		}
 
@@ -2306,22 +2325,7 @@ namespace xui {
 		}
 
 		const auto abs = layout::item( w, actual_h );
-		auto scroll_y{ 0.0f };
-		auto sb_inset{ 0.0f };
-
-		if ( scrollable )
-		{
-			auto& cs = c.child_scroll_cache[ id ];
-			scroll_y = cs.scroll;
-
-			constexpr auto k_scrollbar_w{ 6.0f };
-			constexpr auto k_scrollbar_pad{ 8.0f };
-			constexpr auto k_scrollbar_content_gap{ 0.0f };
-
-			const auto shrink_phase = std::clamp( cs.scrollbar_anim / 0.5f, 0.0f, 1.0f );
-			const auto shrink_eased = ease::out_cubic( shrink_phase );
-			sb_inset = ( k_scrollbar_w + k_scrollbar_pad + k_scrollbar_content_gap ) * shrink_eased;
-		}
+		const auto scroll_y = scrollable ? c.child_scroll_cache[ id ].scroll : 0.0f;
 
 		const auto parse_tui_title = []( std::string_view raw ) -> std::string {
 			if ( raw.starts_with( "##" ) ) raw.remove_prefix( 2 );
@@ -2333,8 +2337,9 @@ namespace xui {
 			if ( raw == "ragebot_antiaim" ) return "anti-aim";
 			if ( raw == "ragebot_otherbots" ) return "other bots";
 			if ( raw == "misc_hit_kill" ) return "hit & kill";
-			if ( raw == "misc_bullet_fx" ) return "bullet fx";
-			if ( raw == "misc_hud_hat" ) return "hat";
+			if ( raw == "misc_logs" ) return "logs & effects";
+			if ( raw == "misc_velocity_widgets" ) return "velocity & widgets";
+			if ( raw == "misc_hud" ) return "scope & crosshair";
 			if ( raw == "local_chams_glow" ) return "chams & glow";
 			if ( raw == "world_ambience_left" ) return "world";
 			if ( raw == "world_ambience_right" ) return "atmosphere";
@@ -2361,7 +2366,13 @@ namespace xui {
 
 		window_state state{ };
 		state.title = std::string( title );
-		state.bounds = rect{ abs.x, abs.y, abs.w - sb_inset, abs.h };
+		state.bounds = abs;
+		state.content_clip = abs;
+		if ( has_tui_header || has_skeet_header )
+		{
+			state.content_clip.y += 10.0f;
+			state.content_clip.h = std::max( 0.0f, abs.h - 11.0f );
+		}
 		state.cursor_x = s.window_pad_x;
 		state.cursor_y = ( ( has_tui_header || has_skeet_header ) ? ( s.window_pad_y + 4.0f ) : s.window_pad_y ) - scroll_y;
 		state.is_child = true;
@@ -2520,8 +2531,8 @@ namespace xui {
 			}
 		}
 
-		dl.push_clip( abs.x, ( has_tui_header || has_skeet_header ) ? ( abs.y + 10.0f ) : abs.y, abs.w,
-					  ( has_tui_header || has_skeet_header ) ? std::max( 1.0f, abs.h - 11.0f ) : abs.h );
+		const auto& clip = c.windows.back( ).content_clip;
+		dl.push_clip( clip.x, clip.y, clip.w, clip.h );
 		push_id( id );
 
 		return true;
@@ -2544,18 +2555,12 @@ namespace xui {
 				const auto max_scroll = std::max( 0.0f, true_content_h - visible_h );
 				auto& cs = c.child_scroll_cache[ win->group_id ];
 
-				constexpr auto k_scrollbar_w{ 6.0f };
-				constexpr auto k_scrollbar_pad{ 8.0f };
-				constexpr auto k_scrollbar_content_gap{ 0.0f };
-
-				const auto shrink_phase = std::clamp( cs.scrollbar_anim / 0.5f, 0.0f, 1.0f );
-				const auto shrink_eased = ease::out_cubic( shrink_phase );
-				const auto inset = ( k_scrollbar_w + k_scrollbar_pad + k_scrollbar_content_gap ) * shrink_eased;
-				const auto full_w = win->bounds.w + inset;
-				const auto full_right = win->bounds.right( ) + inset;
-				const auto full_bounds = rect{ win->bounds.x, win->bounds.y, full_w, win->bounds.h };
-
-				const auto popup_hovered = !c.overlay_blocking( ) && input.in_rect( full_bounds );
+				// Keep the track inside the padding so hovering never moves controls.
+				constexpr auto k_scrollbar_w{ 4.0f };
+				constexpr auto k_scrollbar_pad{ 4.0f };
+				const auto full_w = win->bounds.w;
+				const auto full_right = win->bounds.right( );
+				const auto popup_hovered = !c.overlay_blocking( ) && input.in_rect( win->bounds );
 				const auto sb_target = ( popup_hovered || cs.scrollbar_dragging ) && max_scroll > 0.0f ? 1.0f : 0.0f;
 				const auto dt = xdraw::delta_time( );
 				const auto sb_speed = sb_target > cs.scrollbar_anim ? 7.0f : 12.0f;
@@ -2571,20 +2576,26 @@ namespace xui {
 				const auto thumb_h_unclamped =
 					( max_scroll > 0.0f ) ? ( track.h * ( visible_h / true_content_h ) ) : track.h;
 				const auto thumb_h = std::floor( std::max( 20.0f, thumb_h_unclamped ) );
+				const bool draggable = track.h > thumb_h && max_scroll > 0.0f && !c.overlay_blocking( );
+				if ( !draggable || c.active_child_scroll != win->group_id )
+				{
+					cs.scrollbar_dragging = false;
+					if ( c.active_child_scroll == win->group_id ) c.active_child_scroll = null_id;
+				}
 				const auto rel = max_scroll > 0.0f ? ( cs.scroll / max_scroll ) : 0.0f;
 				const auto thumb_y = std::floor( track.y + rel * ( track.h - thumb_h ) );
 				const auto thumb = rect{ track.x, thumb_y, track.w, thumb_h };
 
-				if ( max_scroll > 0.0f && !c.overlay_blocking( ) )
+				if ( draggable )
 				{
-					if ( input.mouse_clicked && thumb.contains( input.mouse_x, input.mouse_y ) )
+					if ( popup_hovered && input.mouse_clicked && thumb.contains( input.mouse_x, input.mouse_y ) )
 					{
 						cs.scrollbar_dragging = true;
 						cs.scrollbar_drag_offset = input.mouse_y - thumb.y;
 						c.active_child_scroll = win->group_id;
 						c.active_window = null_id;
 					}
-					else if ( input.mouse_clicked && track.contains( input.mouse_x, input.mouse_y ) )
+					else if ( popup_hovered && input.mouse_clicked && track.contains( input.mouse_x, input.mouse_y ) )
 					{
 						const auto target_y = input.mouse_y - thumb.h * 0.5f;
 						const auto rel_click = std::clamp( ( target_y - track.y ) / ( track.h - thumb.h ), 0.0f, 1.0f );
@@ -2615,10 +2626,11 @@ namespace xui {
 						}
 					}
 
-					if ( popup_hovered && input.scroll_delta != 0.0f && !cs.scrollbar_dragging )
-					{
-						cs.scroll_target -= input.scroll_delta * 40.0f;
-					}
+				}
+
+				if ( popup_hovered && max_scroll > 0.0f && !cs.scrollbar_dragging )
+				{
+					cs.scroll_target -= input.scroll_delta * 40.0f;
 				}
 
 				cs.scroll_target = std::clamp( cs.scroll_target, 0.0f, max_scroll );
@@ -2661,7 +2673,7 @@ namespace xui {
 					}
 				}
 
-				if ( max_scroll > 0.0f && sb_alpha > 0.01f )
+				if ( track.h > thumb.h && max_scroll > 0.0f && sb_alpha > 0.01f )
 				{
 					auto& dl = draw::current( );
 					const auto thumb_hovered = thumb.contains( input.mouse_x, input.mouse_y );
@@ -3262,7 +3274,7 @@ namespace xui {
 		class checkbox_bind_overlay : public overlay {
 		public:
 			checkbox_bind_overlay( std::uintptr_t id, const rect& anchor, setting* s )
-				: overlay{ id, anchor }, m_setting{ s }
+				: overlay{ id, anchor }, m_setting{ s }, m_generation{ binds::get_bind_registry( ).generations.at( s ) }
 			{
 				this->m_hover_anims.fill( 0.0f );
 				this->m_item_anims.fill( 0.0f );
@@ -3275,7 +3287,7 @@ namespace xui {
 
 			bool process_input( const input_state& input ) override
 			{
-				if ( this->m_closing )
+				if ( this->m_closing || !live( ) )
 				{
 					return false;
 				}
@@ -3380,6 +3392,7 @@ namespace xui {
 
 			void render( const style& style, const input_state& input ) override
 			{
+				if ( !live( ) ) { m_closed = true; return; }
 				const auto dt = xdraw::delta_time( );
 				const auto popup = this->get_popup( );
 				auto& dl = xdraw::get( xdraw::layer::top );
@@ -3504,7 +3517,7 @@ namespace xui {
 			[[nodiscard]] rect get_popup( ) const
 			{
 				const auto h = k_pad * 2.0f + k_item_h * static_cast<float>( k_item_count );
-				return { this->m_anchor.x, this->m_anchor.y, k_popup_w, h };
+				return layout::popup_bounds( this->m_anchor, k_popup_w, h, 0.f );
 			}
 
 			[[nodiscard]] rect get_item_rect( const rect& popup, int index ) const
@@ -3514,6 +3527,13 @@ namespace xui {
 			}
 
 			setting* m_setting{ };
+			std::uint64_t m_generation{};
+			bool live( ) const
+			{
+				const auto& generations = binds::get_bind_registry( ).generations;
+				const auto it = generations.find( m_setting );
+				return it != generations.end( ) && it->second == m_generation;
+			}
 			float m_open_anim{ };
 			bool m_listening{ };
 			float m_listen_pulse{ };
@@ -3554,7 +3574,7 @@ namespace xui {
 
 		const auto [ lw, lh ] = xdraw::measure_text( display );
 		const auto full_w = !display.empty( ) ? ( abs.w + st.item_spacing_x + lw ) : abs.w;
-		const auto extended = rect{ abs.x, abs.y, full_w, abs.h };
+		const auto extended = rect{ abs.x, abs.y, std::min( full_w, win->bounds.right( ) - abs.x - st.window_pad_x ), abs.h };
 		if ( input.mouse_clicked && input.in_rect( extended ) )
 		{
 			c.widget_clicked = true;
@@ -4171,20 +4191,34 @@ namespace xui {
 
 	namespace {
 
-		class combo_overlay : public overlay {
+		// Input runs after the widget returns. Keep edits until the next frame, even at low FPS.
+		class value_overlay : public overlay {
+		protected:
+			using overlay::overlay;
+			bool m_changed{ };
+			void finish_close( )
+			{
+				m_closed = !m_changed || m_deferred_close;
+				m_deferred_close = true;
+			}
+		private:
+			bool m_deferred_close{ };
+		};
+
+		class combo_overlay : public value_overlay {
 		public:
 			combo_overlay( std::uintptr_t id, const rect& anchor, float width, const std::vector<std::string>& items,
-						   int* current_item, float item_h, float item_pad, std::function<void( )> on_change = nullptr )
-				: overlay{ id, anchor }, m_width{ width }, m_items{ items }, m_current_item{ current_item },
+						   int current_item, float item_h, float item_pad, std::function<void( )> on_change = nullptr )
+				: value_overlay{ id, anchor }, m_width{ width }, m_items{ items }, m_current_item{ current_item },
 				  m_item_h{ item_h }, m_item_pad{ item_pad }, m_on_change{ std::move( on_change ) }
 			{
 				this->m_hover_anims.resize( items.size( ), 0.0f );
 				this->m_selected_anims.resize( items.size( ), 0.0f );
 				this->m_item_anims.resize( items.size( ), 0.0f );
 
-				if ( current_item && *current_item >= 0 && *current_item < static_cast<int>( items.size( ) ) )
+				if ( current_item >= 0 && current_item < static_cast<int>( items.size( ) ) )
 				{
-					this->m_selected_anims[ *current_item ] = 1.0f;
+					this->m_selected_anims[ current_item ] = 1.0f;
 				}
 			}
 
@@ -4268,10 +4302,7 @@ namespace xui {
 
 						if ( ir.contains( input.mouse_x, input.mouse_y ) )
 						{
-							if ( this->m_current_item )
-							{
-								*this->m_current_item = i;
-							}
+							this->m_current_item = i;
 
 							if ( this->m_on_change )
 							{
@@ -4300,7 +4331,7 @@ namespace xui {
 
 				if ( this->m_open_anim < 0.01f && this->m_closing )
 				{
-					this->m_closed = true;
+					finish_close( );
 					return;
 				}
 
@@ -4327,11 +4358,9 @@ namespace xui {
 				const auto sb_speed = sb_target > this->m_scrollbar_anim ? 7.0f : 12.0f;
 				this->m_scrollbar_anim += ( sb_target - this->m_scrollbar_anim ) * std::min( sb_speed * dt, 1.0f );
 
-				const auto shrink_phase = std::clamp( this->m_scrollbar_anim / 0.5f, 0.0f, 1.0f );
-				const auto shrink_eased = ease::out_cubic( shrink_phase );
 				const auto sb_alpha_phase = std::clamp( ( this->m_scrollbar_anim - 0.3f ) / 0.7f, 0.0f, 1.0f );
 				const auto sb_alpha = ease::out_cubic( sb_alpha_phase );
-				const auto sb_inset = ( k_scrollbar_w + k_scrollbar_pad ) * shrink_eased;
+				const auto sb_inset = ms > 0.0f ? k_scrollbar_w + k_scrollbar_pad : 0.0f;
 
 				this->m_scroll_target = std::clamp( this->m_scroll_target, 0.0f, ms );
 				this->m_scroll += ( this->m_scroll_target - this->m_scroll ) * std::min( 18.0f * dt, 1.0f );
@@ -4373,7 +4402,7 @@ namespace xui {
 					const auto item_alpha = item_ease * alpha_mult;
 					const auto slide = ( 1.0f - item_ease ) * 8.0f;
 
-					const auto is_selected = this->m_current_item && ( i == *this->m_current_item );
+					const auto is_selected = i == this->m_current_item;
 					const auto is_hovered = ir.contains( input.mouse_x, input.mouse_y );
 
 					auto& ha = this->m_hover_anims[ i ];
@@ -4383,6 +4412,7 @@ namespace xui {
 					sa += ( ( is_selected ? 1.0f : 0.0f ) - sa ) * std::min( 12.0f * dt, 1.0f );
 
 					const auto se = ease::out_quad( sa );
+					const auto item_text = truncate( this->m_items[ i ], ir.w - ( style.tui_mode ? 20.0f : 16.0f ) );
 					if ( style.theme_mode == 5 )
 					{
 						if ( ha > 0.01f )
@@ -4391,11 +4421,11 @@ namespace xui {
 											xdraw::color{ 20, 20, 20, static_cast<std::uint8_t>( 230.0f * item_alpha * ha ) },
 											xdraw::corner_radius{ 0.0f } );
 						}
-						const auto [ tw, th ] = xdraw::measure_text( this->m_items[ i ] );
+						const auto [ tw, th ] = xdraw::measure_text( item_text );
 						auto text_col = lerp( style.text, style.accent, se );
 						text_col = lerp( text_col, xdraw::color{ 240, 240, 240, 255 }, ha * ( 1.0f - se ) );
 						text_col.a = static_cast<std::uint8_t>( text_col.a * item_alpha );
-						dl.text( ir.x + 8.0f, ir.y + ( this->m_item_h - th ) * 0.5f + slide, this->m_items[ i ], text_col );
+						dl.text( ir.x + 8.0f, ir.y + ( this->m_item_h - th ) * 0.5f + slide, item_text, text_col );
 					}
 					else
 					{
@@ -4415,7 +4445,7 @@ namespace xui {
 											xdraw::corner_radius{ ir_tl, ir_tr, ir_br, ir_bl } );
 						}
 
-						const auto [ tw, th ] = xdraw::measure_text( this->m_items[ i ] );
+						const auto [ tw, th ] = xdraw::measure_text( item_text );
 						auto text_col = style.text;
 						if ( style.tui_mode )
 						{
@@ -4426,7 +4456,7 @@ namespace xui {
 							{
 								dl.text( ir.x + 4.0f, text_y, ">", style.accent.alpha( static_cast<std::uint8_t>( 255.0f * item_alpha ) ) );
 							}
-							dl.text( ir.x + 14.0f, text_y, this->m_items[ i ], text_col );
+							dl.text( ir.x + 14.0f, text_y, item_text, text_col );
 						}
 						else
 						{
@@ -4435,7 +4465,7 @@ namespace xui {
 							text_col = lerp( text_col, lighten( text_col, 1.3f ), ha );
 							text_col.a = static_cast<std::uint8_t>( text_col.a * item_alpha );
 
-							dl.text( ir.x + 10.0f, ir.y + ( this->m_item_h - th ) * 0.5f + slide, this->m_items[ i ],
+							dl.text( ir.x + 10.0f, ir.y + ( this->m_item_h - th ) * 0.5f + slide, item_text,
 									 text_col );
 						}
 					}
@@ -4495,9 +4525,12 @@ namespace xui {
 				dl.pop_clip( );
 			}
 
-			[[nodiscard]] bool was_changed( ) const
+			bool consume( int& value, int count, const char* const* items )
 			{
-				return this->m_changed;
+				if ( !std::exchange( m_changed, false ) || m_current_item < 0 || m_current_item >= count ||
+					 m_items[ m_current_item ] != items[ m_current_item ] ) return false;
+				value = m_current_item;
+				return true;
 			}
 
 		private:
@@ -4537,7 +4570,7 @@ namespace xui {
 
 			float m_width{ };
 			std::vector<std::string> m_items{ };
-			int* m_current_item{ };
+			int m_current_item{ };
 			float m_item_h{ };
 			float m_item_pad{ };
 			std::function<void( )> m_on_change{ };
@@ -4547,7 +4580,6 @@ namespace xui {
 			std::vector<float> m_item_anims{ };
 			std::vector<float> m_hover_anims{ };
 			std::vector<float> m_selected_anims{ };
-			bool m_changed{ };
 			float m_scrollbar_anim{ };
 			bool m_scrollbar_dragging{ };
 			float m_scrollbar_drag_offset{ };
@@ -4574,7 +4606,7 @@ namespace xui {
 
 		if ( auto popup = dynamic_cast<combo_overlay*>( overlays::find( id ) ) )
 		{
-			if ( popup->was_changed( ) )
+			if ( popup->consume( current, count, items ) )
 			{
 				changed = true;
 			}
@@ -4585,9 +4617,9 @@ namespace xui {
 			width = layout::item_width( );
 		}
 
-		const auto [ lw, lh ] = xdraw::measure_text( display );
+		const auto lh = display.empty( ) ? 0.f : xdraw::measure_text( display ).second;
 		const auto combo_h_val = s.combo_h;
-		const auto sp = s.item_spacing_y * 0.25f;
+		const auto sp = display.empty( ) ? 0.0f : s.item_spacing_y * 0.25f;
 		const auto total_h = lh + sp + combo_h_val;
 
 		const auto abs = layout::item( width, total_h, lh );
@@ -4604,14 +4636,14 @@ namespace xui {
 			}
 		}
 
-		const auto hovered = count > 0 && input.in_rect( button_rect );
+		const auto hovered = count > 0 && ( is_open || !c.overlay_blocking( ) ) && input.in_rect( button_rect );
 		if ( hovered && get_ctx( ).input.mouse_clicked )
 		{
 			get_ctx( ).widget_clicked = true;
 			get_ctx( ).active_window = null_id;
 		}
 
-		if ( hovered && input.mouse_clicked && !c.overlay_blocking( ) )
+		if ( hovered && input.mouse_clicked && ( !c.overlay_blocking( ) || is_open ) )
 		{
 			if ( is_open )
 			{
@@ -4627,7 +4659,7 @@ namespace xui {
 					items_vec.emplace_back( items[ i ] );
 				}
 
-				overlays::add( std::make_unique<combo_overlay>( id, button_rect, width, items_vec, &current,
+				overlays::add( std::make_unique<combo_overlay>( id, button_rect, width, items_vec, current,
 																s.combo_item_h, s.window_pad_y * 0.5f ) );
 			}
 		}
@@ -4651,7 +4683,7 @@ namespace xui {
 							  hover_anim );
 
 		const auto current_text = ( current >= 0 && current < count )
-			? truncate( items[ current ], width - s.frame_pad_x * 2.0f - 14.0f ) : std::string{ };
+			? truncate( items[ current ], width - s.frame_pad_x * 2.0f - 18.0f ) : std::string{ };
 		const auto [ tw, th ] = xdraw::measure_text( current_text );
 		const auto combo_text_col = lerp( s.text_dim, s.text, hover_anim );
 		dl.text( button_rect.x + s.frame_pad_x, button_rect.y + ( combo_h_val - th ) * 0.5f, current_text,
@@ -4695,11 +4727,11 @@ namespace xui {
 
 	namespace {
 
-		class multicombo_overlay : public overlay {
+		class multicombo_overlay : public value_overlay {
 		public:
 			multicombo_overlay( std::uintptr_t id, const rect& anchor, float width, const char* const* items, int count,
 								bool* selected, float item_h, float item_pad )
-				: overlay{ id, anchor }, m_width{ width }, m_count{ count }, m_selected{ selected }, m_item_h{ item_h },
+				: value_overlay{ id, anchor }, m_width{ width }, m_count{ count }, m_selected( selected, selected + count ), m_item_h{ item_h },
 				  m_item_pad{ item_pad }
 			{
 				this->m_items.reserve( count );
@@ -4756,9 +4788,10 @@ namespace xui {
 						const auto ir =
 							rect{ dd.x + this->m_item_pad, iy, dd.w - this->m_item_pad * 2.0f, this->m_item_h };
 
-						if ( ir.contains( input.mouse_x, input.mouse_y ) && this->m_selected )
+						if ( ir.contains( input.mouse_x, input.mouse_y ) )
 						{
 							this->m_selected[ i ] = !this->m_selected[ i ];
+							this->m_changed_index = i;
 							this->m_changed = true;
 							this->m_display_dirty = true;
 							return true;
@@ -4783,7 +4816,7 @@ namespace xui {
 
 				if ( this->m_open_anim < 0.01f && this->m_closing )
 				{
-					this->m_closed = true;
+					finish_close( );
 					return;
 				}
 
@@ -4831,7 +4864,7 @@ namespace xui {
 					const auto item_alpha = item_ease * alpha_mult;
 					const auto slide = ( 1.0f - item_ease ) * 8.0f;
 
-					const auto is_selected = this->m_selected && this->m_selected[ i ];
+					const auto is_selected = this->m_selected[ i ];
 					const auto is_hovered = ir.contains( input.mouse_x, input.mouse_y ) && !m_closing;
 
 					auto& ca = this->m_check_anims[ i ];
@@ -4873,9 +4906,10 @@ namespace xui {
 					text_col = lerp( text_col, lighten( text_col, 1.2f ), he );
 					text_col.a = static_cast<std::uint8_t>( text_col.a * item_alpha );
 
-					const auto [ tw, th ] = xdraw::measure_text( this->m_items[ i ] );
+					const auto item_text = truncate( this->m_items[ i ], ir.w - check_w - 16.0f );
+					const auto [ tw, th ] = xdraw::measure_text( item_text );
 					dl.text( ir.x + check_w + 10.0f, ir.y + ( this->m_item_h - th ) * 0.5f + slide,
-							 this->m_items[ i ], text_col );
+							 item_text, text_col );
 				}
 
 				if ( ms > 0.0f && !style.tui_mode )
@@ -4911,9 +4945,22 @@ namespace xui {
 				dl.pop_clip( );
 			}
 
-			[[nodiscard]] bool was_changed( ) const
+			bool consume( bool* selected, int count, const char* const* items )
 			{
-				return this->m_changed;
+				if ( count != m_count || ( m_changed && m_items[ m_changed_index ] != items[ m_changed_index ] ) )
+				{
+					m_changed = false;
+					request_close( );
+					return false;
+				}
+				const bool changed = std::exchange( m_changed, false );
+				if ( changed ) selected[ m_changed_index ] = m_selected[ m_changed_index ];
+				for ( int i = 0; i < count; ++i )
+				{
+					if ( m_selected[ i ] != selected[ i ] ) m_display_dirty = true;
+					m_selected[ i ] = selected[ i ];
+				}
+				return changed;
 			}
 
 			[[nodiscard]] const std::string& get_display_text( ) const
@@ -4924,7 +4971,7 @@ namespace xui {
 
 					for ( int i = 0; i < this->m_count; ++i )
 					{
-						if ( this->m_selected && this->m_selected[ i ] )
+						if ( this->m_selected[ i ] )
 						{
 							if ( !this->m_cached_display.empty( ) )
 							{
@@ -4967,7 +5014,8 @@ namespace xui {
 			float m_width{ };
 			std::vector<std::string> m_items{ };
 			int m_count{ };
-			bool* m_selected{ };
+			std::vector<bool> m_selected;
+			int m_changed_index{};
 			float m_item_h{ };
 			float m_item_pad{ };
 			float m_open_anim{ };
@@ -4975,7 +5023,6 @@ namespace xui {
 			std::vector<float> m_item_anims{ };
 			std::vector<float> m_check_anims{ };
 			std::vector<float> m_hover_anims{ };
-			bool m_changed{ };
 			mutable std::string m_cached_display{ };
 			mutable bool m_display_dirty{ true };
 		};
@@ -5001,7 +5048,7 @@ namespace xui {
 
 		if ( auto popup = dynamic_cast<multicombo_overlay*>( overlays::find( id ) ) )
 		{
-			if ( popup->was_changed( ) )
+			if ( popup->consume( selected, count, items ) )
 			{
 				changed = true;
 			}
@@ -5012,9 +5059,9 @@ namespace xui {
 			width = layout::item_width( );
 		}
 
-		const auto [ lw, lh ] = xdraw::measure_text( display );
+		const auto lh = display.empty( ) ? 0.f : xdraw::measure_text( display ).second;
 		const auto combo_h_val = s.combo_h;
-		const auto sp = s.item_spacing_y * 0.25f;
+		const auto sp = display.empty( ) ? 0.0f : s.item_spacing_y * 0.25f;
 		const auto total_h = lh + sp + combo_h_val;
 
 		const auto abs = layout::item( width, total_h, lh );
@@ -5031,14 +5078,14 @@ namespace xui {
 			}
 		}
 
-		const auto hovered = input.in_rect( button_rect );
+		const auto hovered = count > 0 && ( is_open || !c.overlay_blocking( ) ) && input.in_rect( button_rect );
 		if ( hovered && get_ctx( ).input.mouse_clicked )
 		{
 			get_ctx( ).widget_clicked = true;
 			get_ctx( ).active_window = null_id;
 		}
 
-		if ( hovered && input.mouse_clicked && !c.overlay_blocking( ) )
+		if ( hovered && input.mouse_clicked && ( !c.overlay_blocking( ) || is_open ) )
 		{
 			if ( is_open )
 			{
@@ -5137,18 +5184,15 @@ namespace xui {
 
 	namespace {
 
-		class color_picker_overlay : public overlay {
+		class color_picker_overlay : public value_overlay {
 		public:
-			color_picker_overlay( std::uintptr_t id, const rect& anchor, xdraw::color* col, bool show_alpha )
-				: overlay{ id, anchor }, m_col{ col }, m_show_alpha{ show_alpha }
+			color_picker_overlay( std::uintptr_t id, const rect& anchor, xdraw::color col, bool show_alpha )
+				: value_overlay{ id, anchor }, m_col{ col }, m_show_alpha{ show_alpha }
 			{
-				if ( col )
-				{
-					const auto h = rgb_to_hsv( *col );
-					this->m_hue = h.h / 360.0f;
-					this->m_sat = h.s;
-					this->m_val = h.v;
-				}
+				const auto h = rgb_to_hsv( col );
+				this->m_hue = h.h / 360.0f;
+				this->m_sat = h.s;
+				this->m_val = h.v;
 			}
 
 			[[nodiscard]] bool hit_test( float x, float y ) const override
@@ -5176,7 +5220,7 @@ namespace xui {
 				const auto bar_w{ 14.0f };
 				const auto bar_spacing{ 8.0f };
 				const auto hue_bar_h{ 14.0f };
-				const auto sv_size = this->m_show_alpha ? ( popup.w - pad * 3.0f - bar_w ) : ( popup.w - pad * 2.0f );
+				const auto sv_size = std::max( 1.f, std::min( popup.w - pad * 2.f - ( this->m_show_alpha ? bar_spacing + bar_w : 0.f ), popup.h - pad * 2.f - bar_spacing - hue_bar_h ) );
 
 				const auto sv = rect{ popup.x + pad, popup.y + pad, sv_size, sv_size };
 				const auto hue = rect{ popup.x + pad, sv.bottom( ) + bar_spacing, sv_size, hue_bar_h };
@@ -5215,18 +5259,18 @@ namespace xui {
 					{
 						this->m_hue = std::clamp( ( input.mouse_x - hue.x ) / hue.w, 0.0f, 1.0f );
 					}
-					else if ( this->m_active == 3 && this->m_col )
+					else if ( this->m_active == 3 )
 					{
-						this->m_col->a = static_cast<std::uint8_t>(
+						this->m_col.a = static_cast<std::uint8_t>(
 							( 1.0f - std::clamp( ( input.mouse_y - alpha_r.y ) / alpha_r.h, 0.0f, 1.0f ) ) * 255.0f );
 					}
 
-					if ( this->m_col && this->m_active != 3 )
+					if ( this->m_active != 3 )
 					{
 						const auto nc = hsv_to_rgb( this->m_hue * 360.0f, this->m_sat, this->m_val );
-						this->m_col->r = nc.r;
-						this->m_col->g = nc.g;
-						this->m_col->b = nc.b;
+						this->m_col.r = nc.r;
+						this->m_col.g = nc.g;
+						this->m_col.b = nc.b;
 					}
 
 					this->m_changed = true;
@@ -5247,7 +5291,7 @@ namespace xui {
 
 				if ( this->m_open_anim < 0.01f && this->m_closing )
 				{
-					this->m_closed = true;
+					finish_close( );
 					return;
 				}
 
@@ -5284,8 +5328,8 @@ namespace xui {
 				const auto cr{ 4.0f };
 
 				const auto has_alpha = this->m_show_alpha;
-				const auto sv_size = has_alpha ? ( sw - pad * 3.0f - bar_w ) : ( sw - pad * 2.0f );
 				const auto hue_bar_h{ 14.0f };
+				const auto sv_size = std::max( 1.f, std::min( sw - pad * 2.f - ( has_alpha ? bar_spacing + bar_w : 0.f ), sh - pad * 2.f - bar_spacing - hue_bar_h ) );
 
 				const auto sv_rect = rect{ sx + pad, sy + pad, sv_size, sv_size };
 				const auto hue_rect = rect{ sx + pad, sv_rect.bottom( ) + bar_spacing, sv_size, hue_bar_h };
@@ -5337,10 +5381,10 @@ namespace xui {
 					}
 				}
 
-				if ( has_alpha && this->m_col )
+				if ( has_alpha )
 				{
-					auto top_col = xdraw::color{ this->m_col->r, this->m_col->g, this->m_col->b, a };
-					auto bot_col = xdraw::color{ this->m_col->r, this->m_col->g, this->m_col->b, 0 };
+					auto top_col = xdraw::color{ this->m_col.r, this->m_col.g, this->m_col.b, a };
+					auto bot_col = xdraw::color{ this->m_col.r, this->m_col.g, this->m_col.b, 0 };
 
 					dl.rect_filled_gradient( alpha_rect.x, alpha_rect.y, alpha_rect.w, alpha_rect.h, top_col, top_col,
 											 bot_col, bot_col, alpha_corners );
@@ -5372,9 +5416,9 @@ namespace xui {
 					dl.rect( pill_x, pill_y, pill_w, pill_h, dark, xdraw::corner_radius{ pill_r } );
 				}
 
-				if ( has_alpha && this->m_col )
+				if ( has_alpha )
 				{
-					const auto alpha_cy = alpha_rect.y + ( 1.0f - this->m_col->a / 255.0f ) * alpha_rect.h;
+					const auto alpha_cy = alpha_rect.y + ( 1.0f - this->m_col.a / 255.0f ) * alpha_rect.h;
 					const auto pill_w = alpha_rect.w + 4.0f;
 					const auto pill_h = 4.0f;
 					const auto pill_r = pill_h * 0.5f;
@@ -5388,13 +5432,11 @@ namespace xui {
 				dl.pop_clip( );
 			}
 
-			[[nodiscard]] bool was_changed( ) const
+			bool consume( xdraw::color& value )
 			{
-				return this->m_changed;
-			}
-			void clear_changed( )
-			{
-				this->m_changed = false;
+				if ( !std::exchange( m_changed, false ) ) return false;
+				value = m_col;
+				return true;
 			}
 
 		private:
@@ -5408,23 +5450,22 @@ namespace xui {
 				const auto w =
 					this->m_show_alpha ? ( pad + sv_size + bar_spacing + bar_w + pad ) : ( pad + sv_size + pad );
 				const auto h = pad + sv_size + bar_spacing + hue_bar_h + pad;
-				return { this->m_anchor.x, this->m_anchor.bottom( ) + 2.0f, w, h };
+				return layout::popup_bounds( this->m_anchor, w, h, 2.f );
 			}
 
-			xdraw::color* m_col{ };
+			xdraw::color m_col{ };
 			float m_hue{ };
 			float m_sat{ };
 			float m_val{ };
 			int m_active{ };
 			bool m_show_alpha{ };
 			float m_open_anim{ };
-			bool m_changed{ };
 		};
 
-		class color_context_overlay : public overlay {
+		class color_context_overlay : public value_overlay {
 		public:
-			color_context_overlay( std::uintptr_t id, const rect& anchor, xdraw::color* col, bool show_alpha )
-				: overlay{ id, anchor }, m_col{ col }, m_show_alpha{ show_alpha }
+			color_context_overlay( std::uintptr_t id, const rect& anchor, xdraw::color col, bool show_alpha )
+				: value_overlay{ id, anchor }, m_col{ col }, m_show_alpha{ show_alpha }
 			{
 				this->m_hover_anims.fill( 0.0f );
 				this->m_item_anims.fill( 0.0f );
@@ -5473,14 +5514,14 @@ namespace xui {
 
 						if ( ir.contains( input.mouse_x, input.mouse_y ) )
 						{
-							if ( i == 0 && this->m_col )
+							if ( i == 0 )
 							{
-								const auto hex = color_to_hex( *this->m_col, this->m_show_alpha );
+								const auto hex = color_to_hex( this->m_col, this->m_show_alpha );
 								clipboard_copy( get_window( ), hex );
 							}
-							else if ( i == 1 && this->m_col )
+							else if ( i == 1 )
 							{
-								*this->m_col = this->m_paste_color;
+								this->m_col = this->m_paste_color;
 								this->m_changed = true;
 							}
 
@@ -5505,7 +5546,7 @@ namespace xui {
 
 				if ( this->m_open_anim < 0.01f && this->m_closing )
 				{
-					this->m_closed = true;
+					finish_close( );
 					return;
 				}
 
@@ -5564,9 +5605,9 @@ namespace xui {
 
 					dl.text( ir.x + 8.0f, ir.y + ( k_item_h - th ) * 0.5f + slide, labels[ i ], text_col );
 
-					if ( i == 0 && this->m_col )
+					if ( i == 0 )
 					{
-						const auto hex = color_to_hex( *this->m_col, this->m_show_alpha );
+						const auto hex = color_to_hex( this->m_col, this->m_show_alpha );
 						const auto [ hw, hh ] = xdraw::measure_text( hex );
 						auto hex_col = style.text_dim;
 						hex_col.a = static_cast<std::uint8_t>( hex_col.a * item_alpha );
@@ -5592,9 +5633,11 @@ namespace xui {
 				dl.pop_clip( );
 			}
 
-			[[nodiscard]] bool was_changed( ) const
+			bool consume( xdraw::color& value )
 			{
-				return this->m_changed;
+				if ( !std::exchange( m_changed, false ) ) return false;
+				value = m_col;
+				return true;
 			}
 
 		private:
@@ -5606,7 +5649,7 @@ namespace xui {
 			[[nodiscard]] rect get_popup( ) const
 			{
 				const auto h = k_pad * 2.0f + k_item_h * static_cast<float>( k_item_count );
-				return { this->m_anchor.x, this->m_anchor.y, k_popup_w, h };
+				return layout::popup_bounds( this->m_anchor, k_popup_w, h, 0.f );
 			}
 
 			[[nodiscard]] rect get_item_rect( const rect& popup, int index ) const
@@ -5615,10 +5658,9 @@ namespace xui {
 						 popup.w - k_pad * 2.0f, k_item_h };
 			}
 
-			xdraw::color* m_col{ };
+			xdraw::color m_col{ };
 			bool m_show_alpha{ };
 			float m_open_anim{ };
-			bool m_changed{ };
 			bool m_can_paste{ };
 			xdraw::color m_paste_color{ };
 			std::string m_paste_hex{ };
@@ -5647,19 +5689,17 @@ namespace xui {
 
 		if ( auto popup = dynamic_cast<color_picker_overlay*>( overlays::find( id ) ) )
 		{
-			if ( popup->was_changed( ) )
+			if ( popup->consume( col ) )
 			{
 				changed = true;
 			}
-
-			popup->clear_changed( );
 		}
 
 		const auto ctx_id = id + 100;
 
 		if ( auto ctx_popup = dynamic_cast<color_context_overlay*>( overlays::find( ctx_id ) ) )
 		{
-			if ( ctx_popup->was_changed( ) )
+			if ( ctx_popup->consume( col ) )
 			{
 				changed = true;
 			}
@@ -5693,7 +5733,7 @@ namespace xui {
 		const auto swatch_y = has_label ? ( abs.y + ( total_h - sh ) * 0.5f ) : abs.y;
 		const auto swatch_rect = rect{ abs.x + x_offset, swatch_y, sw, sh };
 
-		const auto can_interact = !c.overlay_blocking( ) || is_open;
+		const auto can_interact = !c.overlay_blocking( ) || is_open || overlays::is_open( ctx_id );
 		const auto hovered = can_interact && input.in_rect( swatch_rect );
 		if ( hovered && get_ctx( ).input.mouse_clicked )
 		{
@@ -5726,8 +5766,8 @@ namespace xui {
 			else if ( !c.overlay_blocking( ) || ctx_is_open )
 			{
 				const auto mouse_anchor = rect{ input.mouse_x, input.mouse_y, 0.0f, 0.0f };
-				get_overlays( ).list.push_back(
-					std::make_unique<color_context_overlay>( ctx_id, mouse_anchor, &col, show_alpha ) );
+				overlays::add(
+					std::make_unique<color_context_overlay>( ctx_id, mouse_anchor, col, show_alpha ) );
 			}
 		}
 
@@ -5739,8 +5779,8 @@ namespace xui {
 			}
 			else if ( !c.overlay_blocking( ) )
 			{
-				get_overlays( ).list.push_back(
-					std::make_unique<color_picker_overlay>( id, swatch_rect, &col, show_alpha ) );
+				overlays::add(
+					std::make_unique<color_picker_overlay>( id, swatch_rect, col, show_alpha ) );
 			}
 		}
 

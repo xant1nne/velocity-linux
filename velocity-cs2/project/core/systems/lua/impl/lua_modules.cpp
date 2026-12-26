@@ -223,6 +223,28 @@ namespace velocity::lua::detail {
 			}
 		}
 
+		int ev_inspect( lua_State* L )
+		{
+			auto* ud = static_cast<event_handle_ud*>( luaL_checkudata( L, 1, k_event_handle_mt ) );
+			const int op = lua_tointeger( L, lua_upvalueindex( 1 ) );
+			if ( op == 1 ) luaL_checktype( L, 2, LUA_TFUNCTION );
+			auto* script = get_script( L );
+			if ( !script ) return 0;
+			const auto it = script->events.find( ud->name );
+			const bool found = it != script->events.end( );
+			if ( op == 1 ) lua_pushboolean( L, found && event_has_fn( L, it->second, 2 ) );
+			else
+			{
+				lua_pushinteger( L, found ? it->second.size( ) : 0 );
+				if ( op == 2 && found )
+				{
+					for ( const int ref : it->second ) luaL_unref( L, LUA_REGISTRYINDEX, ref );
+					script->events.erase( it );
+				}
+			}
+			return 1;
+		}
+
 		int ev_set( lua_State* L )
 		{
 			auto* ud = static_cast<event_handle_ud*>( luaL_checkudata( L, 1, k_event_handle_mt ) );
@@ -563,11 +585,16 @@ namespace velocity::lua::detail {
 
 		int l_utils_execute_after( lua_State* L )
 		{
-			const double delay_s = std::max( 0.0, luaL_checknumber( L, 1 ) );
+			const double seconds = luaL_checknumber( L, 1 );
+			if ( !std::isfinite( seconds ) || seconds > 31536000.0 ) return luaL_error( L, "invalid timer delay" );
+			const double delay_s = std::max( 0.0, seconds );
 			luaL_checktype( L, 2, LUA_TFUNCTION );
 			auto* s = get_script( L );
 			if ( !s ) return 0;
+			if ( s->timers.size( ) >= 4096 || lua_gettop( L ) > 258 ) return luaL_error( L, "timer limit exceeded" );
 			scheduled_task task{};
+			task.id = s->next_timer_id++;
+			task.arg_refs.reserve( lua_gettop( L ) - 2 );
 			task.due = std::chrono::steady_clock::now( ) +
 					   std::chrono::duration_cast<std::chrono::steady_clock::duration>( std::chrono::duration<double>( delay_s ) );
 			lua_pushvalue( L, 2 );
@@ -578,8 +605,32 @@ namespace velocity::lua::detail {
 				lua_pushvalue( L, i );
 				task.arg_refs.push_back( luaL_ref( L, LUA_REGISTRYINDEX ) );
 			}
+			s->next_due = std::min( s->next_due, task.due );
 			s->timers.push_back( std::move( task ) );
-			return 0;
+			lua_pushnumber( L, static_cast<double>( s->timers.back( ).id ) );
+			return 1;
+		}
+
+		int l_cancel_timer( lua_State* L )
+		{
+			const double id = luaL_checknumber( L, 1 );
+			auto* script = get_script( L );
+			if ( !script ) return 0;
+			for ( auto* queue : { &script->timers, &script->due_tasks } )
+			{
+				const auto it = std::find_if( queue->begin( ), queue->end( ), [&]( const scheduled_task& t ) {
+					return t.fn_ref != LUA_NOREF && static_cast<double>( t.id ) == id;
+				} );
+				if ( it == queue->end( ) ) continue;
+				luaL_unref( L, LUA_REGISTRYINDEX, it->fn_ref );
+				for ( const int ref : it->arg_refs ) luaL_unref( L, LUA_REGISTRYINDEX, ref );
+				it->fn_ref = LUA_NOREF;
+				if ( queue == &script->timers ) queue->erase( it );
+				lua_pushboolean( L, 1 );
+				return 1;
+			}
+			lua_pushboolean( L, 0 );
+			return 1;
 		}
 
 		int l_utils_random_int( lua_State* L )
@@ -869,19 +920,32 @@ namespace velocity::lua::detail {
 		int globals_index( lua_State* L )
 		{
 			const std::string_view k = luaL_checkstring( L, 2 );
-			auto* host = get_host( L );
-			const double rt = host ? std::chrono::duration<double>( std::chrono::steady_clock::now( ) - host->start_time ).count( ) : 0.0;
-			const double dt = static_cast<double>( xdraw::delta_time( ) );
-			const auto lp = velocity::game::latest_local_player( );
-			const bool in_game = lp.has_value( ) && lp->team >= 1;
-
-			if ( k == "realtime" || k == "curtime" ) { lua_pushnumber( L, rt ); return 1; }
-			if ( k == "frametime" || k == "absoluteframetime" ) { lua_pushnumber( L, dt ); return 1; }
-			if ( k == "framecount" ) { lua_pushnumber( L, static_cast<double>( host ? host->frame_count : 0 ) ); return 1; }
+			if ( k == "frametime" || k == "absoluteframetime" )
+			{
+				lua_pushnumber( L, xdraw::delta_time( ) );
+				return 1;
+			}
+			if ( k == "framecount" )
+			{
+				auto* host = get_host( L );
+				lua_pushnumber( L, host ? static_cast<double>( host->frame_count ) : 0.0 );
+				return 1;
+			}
+			if ( k == "realtime" || k == "curtime" || k == "tickcount" || k == "client_tick" || k == "server_tick" )
+			{
+				auto* host = get_host( L );
+				const double rt = host ? std::chrono::duration<double>( std::chrono::steady_clock::now( ) - host->start_time ).count( ) : 0.0;
+				lua_pushnumber( L, k == "realtime" || k == "curtime" ? rt : std::floor( rt * 64.0 ) );
+				return 1;
+			}
 			if ( k == "tickinterval" ) { lua_pushnumber( L, 1.0 / 64.0 ); return 1; }
-			if ( k == "tickcount" || k == "client_tick" || k == "server_tick" ) { lua_pushnumber( L, std::floor( rt * 64.0 ) ); return 1; }
 			if ( k == "max_players" ) { lua_pushinteger( L, 64 ); return 1; }
-			if ( k == "is_connected" || k == "is_in_game" ) { lua_pushboolean( L, in_game ? 1 : 0 ); return 1; }
+			if ( k == "is_connected" || k == "is_in_game" )
+			{
+				const auto lp = velocity::game::latest_local_player( );
+				lua_pushboolean( L, lp && lp->team >= 1 );
+				return 1;
+			}
 			if ( k == "choked_commands" || k == "commandack" || k == "commandack_prev" || k == "last_outgoing_command" ||
 				 k == "delta_tick" || k == "clock_offset" )
 			{
@@ -913,23 +977,23 @@ namespace velocity::lua::detail {
 			return;
 		}
 		const int arg_base = lua_gettop( L ) - nargs_on_stack + 1;
-		const auto refs = it->second;
-		for ( const int ref : refs )
+		// Keep functions alive even when a callback clears the list and Lua reuses its registry IDs.
+		const int count = static_cast<int>( it->second.size( ) );
+		if ( !lua_checkstack( L, count + nargs_on_stack + 1 ) )
 		{
-			if ( ref == LUA_NOREF ) continue;
-			lua_rawgeti( L, LUA_REGISTRYINDEX, ref );
-			if ( !lua_isfunction( L, -1 ) )
-			{
-				lua_pop( L, 1 );
-				continue;
-			}
-			for ( int a = 0; a < nargs_on_stack; ++a )
-			{
-				lua_pushvalue( L, arg_base + a );
-			}
+			script.last_error = "event stack full";
+			lua_settop( L, arg_base - 1 );
+			return;
+		}
+		const int base = lua_gettop( L );
+		for ( const int ref : it->second ) lua_rawgeti( L, LUA_REGISTRYINDEX, ref );
+		for ( int i = 1; i <= count; ++i )
+		{
+			if ( i != count ) lua_pushvalue( L, base + i );
+			for ( int a = 0; a < nargs_on_stack; ++a ) lua_pushvalue( L, arg_base + a );
 			safe_pcall( L, nargs_on_stack, 0, name.c_str( ) );
 		}
-		if ( nargs_on_stack > 0 ) lua_pop( L, nargs_on_stack );
+		lua_settop( L, arg_base - 1 );
 	}
 
 	void fire_script_event_with_payload( script_instance& script, const game_event_payload& payload )
@@ -970,6 +1034,13 @@ namespace velocity::lua::detail {
 		lua_pushcfunction( L, ev_gc ); lua_setfield( L, -2, "__gc" );
 		lua_pushcfunction( L, ev_metamethod_call ); lua_setfield( L, -2, "__call" );
 		lua_newtable( L );
+		constexpr const char* inspect_methods[]{ "count", "has", "clear" };
+		for ( int i = 0; i < 3; ++i )
+		{
+			lua_pushinteger( L, i );
+			lua_pushcclosure( L, ev_inspect, 1 );
+			lua_setfield( L, -2, inspect_methods[ i ] );
+		}
 		lua_pushcfunction( L, ev_set ); lua_setfield( L, -2, "set" );
 		lua_pushcfunction( L, ev_unset ); lua_setfield( L, -2, "unset" );
 		lua_pushcfunction( L, ev_call_method ); lua_setfield( L, -2, "call" );
@@ -1024,6 +1095,7 @@ namespace velocity::lua::detail {
 		static constexpr luaL_Reg utils_funcs[]{
 			{ "console_exec", l_utils_console_exec },
 			{ "execute_after", l_utils_execute_after },
+			{ "cancel_timer", l_cancel_timer },
 			{ "random_int", l_utils_random_int },
 			{ "random_float", l_utils_random_float },
 			{ "random_seed", l_utils_random_seed },

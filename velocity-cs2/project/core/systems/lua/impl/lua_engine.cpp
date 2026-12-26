@@ -1,4 +1,5 @@
 #include <core/systems/lua/lua_internal.hpp>
+#include "lua_extensions.hpp"
 #include <utilities/debug_log.hpp>
 #include <utilities/utf8_text.hpp>
 #include <algorithm>
@@ -26,6 +27,8 @@ namespace velocity::lua {
 			ui_groups.clear( );
 			esp_builders.clear( );
 			timers.clear( );
+			due_tasks.clear( );
+			next_due = std::chrono::steady_clock::time_point::max( );
 			owned_textures.clear( );
 			clip_depth = 0;
 			rotation_stack.clear( );
@@ -113,7 +116,7 @@ namespace velocity::lua {
 			return nullptr;
 		}
 
-		void init_state_api( lua_State* L, detail::script_instance& s )
+		bool init_state_api( lua_State* L, detail::script_instance& s )
 		{
 			luaL_openlibs( L );
 
@@ -152,6 +155,15 @@ namespace velocity::lua {
 			detail::register_core_modules( L );
 			detail::register_game_modules( L );
 			detail::register_ffi_helpers( L );
+			if ( luaL_loadbuffer( L, detail::extensions, sizeof( detail::extensions ) - 1, "=velocity/extensions" ) != 0 )
+			{
+				const char* error = lua_tostring( L, -1 );
+				s.last_error = error ? error : "failed to load Lua extensions";
+				host.push_log( s.name, s.last_error, true );
+				lua_pop( L, 1 );
+				return false;
+			}
+			return detail::safe_pcall( L, 0, 0, "extensions" );
 		}
 
 		bool load_instance( detail::script_instance& s )
@@ -166,7 +178,11 @@ namespace velocity::lua {
 				s.last_error = "luaL_newstate failed";
 				return false;
 			}
-			init_state_api( L, s );
+			if ( !init_state_api( L, s ) )
+			{
+				lua_close( L );
+				return false;
+			}
 
 			s.L = L;
 			s.db_path = scripts_dir( ) / ".db" / ( s.name + ".json" );
@@ -432,40 +448,48 @@ end)
 			}
 
 			// Fire due utils.execute_after timers
-			if ( !sp->timers.empty( ) )
+			if ( now >= sp->next_due )
 			{
-				std::vector<detail::scheduled_task> due_tasks;
-				for ( auto it = sp->timers.begin( ); it != sp->timers.end( ); )
-				{
-					if ( now >= it->due )
+				sp->next_due = std::chrono::steady_clock::time_point::max( );
+				std::erase_if( sp->timers, [&]( detail::scheduled_task& task ) {
+					if ( task.due <= now )
 					{
-						due_tasks.push_back( std::move( *it ) );
-						it = sp->timers.erase( it );
+						sp->due_tasks.push_back( std::move( task ) );
+						return true;
 					}
-					else
-					{
-						++it;
-					}
-				}
-				for ( auto& t : due_tasks )
+					sp->next_due = std::min( sp->next_due, task.due );
+					return false;
+				} );
+				for ( auto& t : sp->due_tasks )
 				{
+					if ( t.fn_ref == LUA_NOREF ) continue;
 					lua_State* L = sp->L;
-					lua_rawgeti( L, LUA_REGISTRYINDEX, t.fn_ref );
+					const auto count = static_cast<int>( t.arg_refs.size( ) );
+					const bool ready = lua_checkstack( L, count + 1 );
+					if ( ready ) lua_rawgeti( L, LUA_REGISTRYINDEX, t.fn_ref );
 					luaL_unref( L, LUA_REGISTRYINDEX, t.fn_ref );
-					for ( const int aref : t.arg_refs )
+					t.fn_ref = LUA_NOREF;
+					for ( const int ref : t.arg_refs )
 					{
-						lua_rawgeti( L, LUA_REGISTRYINDEX, aref );
-						luaL_unref( L, LUA_REGISTRYINDEX, aref );
+						if ( ready )
+						{
+							if ( ref == LUA_REFNIL ) lua_pushnil( L );
+							else lua_rawgeti( L, LUA_REGISTRYINDEX, ref );
+						}
+						luaL_unref( L, LUA_REGISTRYINDEX, ref );
 					}
-					if ( lua_isfunction( L, -static_cast<int>( t.arg_refs.size( ) ) - 1 ) )
-						detail::safe_pcall( L, static_cast<int>( t.arg_refs.size( ) ), 0, "execute_after" );
-					else
-						lua_pop( L, static_cast<int>( t.arg_refs.size( ) ) + 1 );
+					if ( ready ) detail::safe_pcall( L, count, 0, "execute_after" );
+					else sp->last_error = "timer stack full";
 				}
+				sp->due_tasks.clear( );
 			}
 
 			// Fire render callback
-			sp->clip_depth = 0;
+			while ( sp->clip_depth > 0 )
+			{
+				xdraw::get( xdraw::layer::middle ).pop_clip( );
+				--sp->clip_depth;
+			}
 			sp->rotation_stack.clear( );
 			detail::fire_script_event( *sp, "render", 0 );
 			detail::render_script_esp_builders( *sp );
@@ -553,6 +577,7 @@ end)
 			{
 				( void )create_example_script( );
 			}
+			xui::layout::new_line( );
 
 			const float rem_h = std::max( 120.0f, xui::layout::avail( ).second );
 			const float list_h = std::floor( rem_h * 0.52f );
@@ -627,6 +652,7 @@ end)
 				{
 					reload_script( sel->name );
 				}
+				xui::layout::new_line( );
 			}
 			else
 			{
@@ -698,8 +724,12 @@ end)
 			m_impl->repl_script->generation = m_impl->next_generation++;
 			m_impl->repl_script->db_path = m_impl->scripts_dir( ) / ".db" / "console.json";
 			lua_State* L = luaL_newstate( );
-			if ( !L ) return false;
-			m_impl->init_state_api( L, *m_impl->repl_script );
+			if ( !L || !m_impl->init_state_api( L, *m_impl->repl_script ) )
+			{
+				if ( L ) lua_close( L );
+				m_impl->repl_script.reset( );
+				return false;
+			}
 			m_impl->repl_script->L = L;
 			m_impl->repl_script->loaded = true;
 		}
@@ -772,6 +802,7 @@ end)
 			m_impl->repl_script.reset( );
 			m_impl->host.push_log( "console", "REPL state reset", false );
 		}
+		xui::layout::new_line( );
 
 		const float log_h = std::max( 120.0f, xui::layout::avail( ).second - 36.0f );
 		if ( xui::begin_child( "##lua_console_scroll", avail_w, log_h, true ) )

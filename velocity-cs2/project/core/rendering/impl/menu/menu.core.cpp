@@ -99,7 +99,7 @@ namespace rendering {
 			}
 			if ( category_lower.find( "crosshair" ) != std::string::npos ||
 				 category_lower.find( "scope overlay" ) != std::string::npos ||
-				 category_lower.find( "velocity hud" ) != std::string::npos || category_lower == "hat" )
+				 category_lower.find( "velocity hud" ) != std::string::npos || category_lower == "hud" || category_lower == "watermark" )
 			{
 				return { 5, 3 };
 			}
@@ -311,6 +311,7 @@ namespace rendering {
 
 	void menu::rebuild_search_index( )
 	{
+		this->m_filtered_query.reset( );
 		this->m_search_entries.clear( );
 
 		const auto all_settings = xui::binds::all( );
@@ -318,13 +319,18 @@ namespace rendering {
 
 		for ( const auto* setting : all_settings )
 		{
-			if ( !setting || setting->name.empty( ) )
+			if ( !setting || setting->name.empty( ) || setting->category == "lua widget" )
 			{
 				continue;
 			}
 
 			search_entry entry{ };
 			entry.name = setting->name;
+			const auto& misc = settings::g_misc;
+			if ( setting == &misc.m_hud.m_velocity.chart ) entry.name = "velocity graph";
+			if ( setting == &misc.m_hud.m_hat.enabled ) entry.name = "china hat";
+			if ( setting == &settings::g_movement.m_player_trail.enabled ) entry.name = "movement trail";
+			if ( setting == &misc.m_projectile_trajectory.enabled ) entry.name = "grenade prediction";
 			if ( setting->category.starts_with( "legitbot - " ) )
 			{
 				if ( setting->name == "standalone rcs" ) entry.name = "rcs";
@@ -345,10 +351,18 @@ namespace rendering {
 				entry.tab = 2;
 				entry.subtab = 2;
 			}
+			if ( setting == &misc.m_dlight.enabled )
+			{
+				entry.tab = 5;
+				entry.subtab = 1;
+			}
 			entry.bind_key = setting->bind.key;
 
 			this->m_search_entries.emplace_back( std::move( entry ) );
 		}
+		std::stable_sort( this->m_search_entries.begin( ), this->m_search_entries.end( ), []( const auto& a, const auto& b ) {
+			return std::tie( a.name_lower, a.category_lower ) < std::tie( b.name_lower, b.category_lower );
+		} );
 	}
 
 	void menu::close_search( )
@@ -356,6 +370,7 @@ namespace rendering {
 		this->m_search_open = false;
 		xui::ctx( ).active_text_input = xui::null_id;
 		this->m_search_query.clear( );
+		this->m_filtered_query.reset( );
 		this->m_search_visible_indices.clear( );
 	}
 
@@ -368,7 +383,7 @@ namespace rendering {
 
 		const auto& chosen = this->m_search_entries[ this->m_search_visible_indices[ index ] ];
 		this->m_saved_subtabs[ this->m_tab ] = this->m_subtab;
-		this->m_tab = std::clamp( chosen.tab, 0, 6 );
+		this->m_tab = std::clamp( chosen.tab, 0, static_cast<int>( tab::count ) - 1 );
 		this->m_subtab = std::clamp( chosen.subtab, 0, k_subtab_defs[ this->m_tab ].count - 1 );
 		this->m_saved_subtabs[ this->m_tab ] = this->m_subtab;
 		xui::set_highlight_target( chosen.name, 1.2f );
@@ -378,25 +393,30 @@ namespace rendering {
 	void menu::draw_search_results( float x, float y, float w, float h )
 	{
 		xui::layout::set_cursor( x - this->m_x, y - this->m_y );
-		this->m_search_visible_indices.clear( );
-
-		auto query_lower = detail::to_lower_copy( this->m_search_query );
-		for ( std::size_t i = 0; i < this->m_search_entries.size( ); ++i )
+		if ( this->m_filtered_query != this->m_search_query )
 		{
-			const auto& it = this->m_search_entries[ i ];
-			if ( query_lower.empty( ) || it.name_lower.find( query_lower ) != std::string::npos ||
-				 it.category_lower.find( query_lower ) != std::string::npos )
+			this->m_search_visible_indices.clear( );
+
+			auto query_lower = detail::to_lower_copy( this->m_search_query );
+			// Enter activates the first result. Prefer names over category matches.
+			for ( int rank = 0; rank < ( query_lower.empty( ) ? 1 : 3 ); ++rank )
 			{
-				this->m_search_visible_indices.emplace_back( i );
-				if ( this->m_search_visible_indices.size( ) >= 50 )
+				for ( std::size_t i = 0; i < this->m_search_entries.size( ); ++i )
 				{
-					break;
+					const auto& it = this->m_search_entries[ i ];
+					const auto match = it.name_lower.find( query_lower );
+					const int priority = match == 0 ? 0 : match != std::string::npos ? 1 :
+						it.category_lower.find( query_lower ) != std::string::npos ? 2 : 3;
+					if ( priority == rank ) this->m_search_visible_indices.emplace_back( i );
 				}
 			}
+			this->m_filtered_query = this->m_search_query;
 		}
 
 		if ( xui::begin_child( "##menu_search_results", w, h, true ) )
 		{
+			if ( this->m_search_visible_indices.empty( ) )
+				xui::text( "No matching settings", tokens::col_text_dim );
 			for ( std::size_t i = 0; i < this->m_search_visible_indices.size( ); ++i )
 			{
 				const auto& item = this->m_search_entries[ this->m_search_visible_indices[ i ] ];
@@ -404,6 +424,7 @@ namespace rendering {
 				const auto avail_w = xui::layout::avail( ).first;
 				const auto row_h = 44.0f;
 				const auto row = xui::layout::item( avail_w, row_h );
+				if ( row.bottom( ) <= y || row.y >= y + h ) continue;
 				const auto hovered = xui::ctx( ).input.in_rect( row );
 				const auto row_anim = xui::anim::lerp( xui::fnv1a( "search_row" ) + static_cast<std::uintptr_t>( i ),
 													   hovered ? 1.0f : 0.0f, 12.0f );
@@ -443,10 +464,12 @@ namespace rendering {
 				{
 					dl.text( row.x + 5.0f, name_y, ">", label_col );
 				}
-				dl.text( text_x, name_y, item.name, label_col );
+				const float badge_w = item.bind_key ? xdraw::measure_text( xui::key_name( item.bind_key ) ).first + 24.f : 0.f;
+				const float available = row.right( ) - text_x - 8.f - badge_w;
+				dl.text( text_x, name_y, xui::truncate( item.name, available ), label_col );
 
 				const auto sub_y = name_y + name_th + 3.0f;
-				dl.text( text_x, sub_y, subtitle, sub_col.alpha( 185 ) );
+				dl.text( text_x, sub_y, xui::truncate( subtitle, available ), sub_col.alpha( 185 ) );
 
 				if ( item.bind_key != 0 )
 				{
@@ -631,6 +654,7 @@ namespace rendering {
 
 			if ( !this->m_open )
 			{
+				velocity::lua::g_engine.update_menu_state( this->m_x, this->m_y, this->m_w, this->m_h, 0.f );
 				xui::end( );
 				return;
 			}
@@ -897,6 +921,7 @@ namespace rendering {
 			this->m_body_h = body_h;
 			xui::layout::set_cursor( content_x - wx, body_y - wy );
 
+			velocity::lua::g_engine.update_menu_state( this->m_x, this->m_anim_y, this->m_w, this->m_h, this->m_open_anim );
 			if ( this->m_search_open )
 			{
 
@@ -910,7 +935,6 @@ namespace rendering {
 				return;
 			}
 
-			velocity::lua::g_engine.update_menu_state( this->m_x, this->m_anim_y, this->m_w, this->m_h, this->m_open_anim );
 			if ( this->m_tab != 4 )
 			{
 				features::changer::g_panorama_preview.close( );
@@ -1050,38 +1074,34 @@ namespace rendering {
 		// Horizontal main tabs
 		constexpr auto tab_count{ 8 };
 		static constexpr const char* tab_labels[ tab_count ]{ "rage", "legit", "player", "world", "skins", "misc", "config", "extensions" };
-		static constexpr const char* tui_labels[ tab_count ]{ "1:rage", "2:legit", "3:player", "4:world", "5:skins", "6:misc", "7:config", "8:ext" };
-		const auto avatar_reserved = item_h + pad + 8.0f;
-		const float max_tabs_w = std::max( 200.0f, ( nav_x + w - avatar_reserved ) - tabs_start_x );
-
-		float pad_x = st.tui_mode ? 12.0f : 22.0f;
-		float step_gap = st.tui_mode ? 4.0f : 4.0f;
-		float natural_w = 0.0f;
-		for ( auto i = 0; i < tab_count; ++i )
+		// Display order is independent of persisted page indices and script names.
+		static constexpr int order[ tab_count ]{ 1, 0, 2, 3, 4, 5, 7, 6 };
+		static constexpr const char* tui_labels[ tab_count ]{ "2:rage", "1:legit", "3:player", "4:world", "5:skins", "6:misc", "8:config", "7:ext" };
+		const float max_tabs_w = nav_x + w - item_h - pad - 8.f - tabs_start_x;
+		float text_w = 0.f, icons_w = 0.f;
+		for ( const int i : order )
 		{
-			const char* lbl = st.tui_mode ? tui_labels[ i ] : tab_labels[ i ];
-			const auto [ tw, th ] = xdraw::measure_text( lbl );
-			( void )th;
-			const auto iw = st.tui_mode ? 0.0f : static_cast<float>( this->m_textures.tabs[ i ].width ) * .42f;
-			natural_w += std::floor( iw + tw + pad_x ) + step_gap;
+			text_w += std::ceil( xdraw::measure_text( st.tui_mode ? tui_labels[ i ] : tab_labels[ i ] ).first );
+			icons_w += std::ceil( this->m_textures.tabs[ i ].width * .42f ) + 5.f;
 		}
-		if ( natural_w > max_tabs_w )
-		{
-			const float overflow = natural_w - max_tabs_w;
-			const float shrink_per_tab = overflow / static_cast<float>( tab_count );
-			pad_x = std::max( st.tui_mode ? 6.0f : 12.0f, pad_x - shrink_per_tab );
-			step_gap = std::max( 2.0f, step_gap - 1.5f );
-		}
+		constexpr float step_gap = 4.f;
+		const float budget = max_tabs_w - step_gap * ( tab_count - 1 );
+		const bool icons = !st.tui_mode && text_w + icons_w + 10.f * tab_count <= budget;
+		const auto natural = text_w + ( icons ? icons_w : 0.f );
+		const auto pad_x = std::clamp( std::floor( ( budget - natural ) / tab_count ), 0.f, icons ? 18.f : 14.f );
+		const auto scale = std::min( 1.f, budget / std::max( 1.f, natural ) );
 		auto cur_x = tabs_start_x;
 
-		for ( auto i = 0; i < tab_count; ++i )
+		for ( const int i : order )
 		{
-			const char* label = st.tui_mode ? tui_labels[ i ] : tab_labels[ i ];
-			const auto [ tw, th ] = xdraw::measure_text( label );
 			const auto& tex = this->m_textures.tabs[ i ];
-			const auto iw = st.tui_mode ? 0.0f : static_cast<float>( tex.width ) * .42f;
-			const auto ih = st.tui_mode ? 0.0f : static_cast<float>( tex.height ) * .42f;
-			const auto btn_w = std::floor( iw + tw + pad_x );
+			const auto iw = icons ? std::ceil( tex.width * .42f ) : 0.f;
+			const auto ih = icons ? std::ceil( tex.height * .42f ) : 0.f;
+			const auto raw_label = st.tui_mode ? tui_labels[ i ] : tab_labels[ i ];
+			const auto text_budget = std::floor( std::ceil( xdraw::measure_text( raw_label ).first ) * scale );
+			const auto label = xui::truncate( raw_label, text_budget );
+			const auto [ tw, th ] = xdraw::measure_text( label );
+			const auto btn_w = iw + ( icons ? 5.f : 0.f ) + text_budget + pad_x;
 			const auto btn = xui::rect{ cur_x, nav_y + pad, btn_w, item_h };
 			cur_x += btn_w + step_gap;
 
@@ -1210,7 +1230,7 @@ namespace rendering {
 							 : xui::lerp( fg_col, tokens::col_text, active_anim );
 			}
 
-			if ( st.tui_mode )
+			if ( !icons )
 			{
 				dl.text( std::floor( btn.x + ( btn.w - tw ) * 0.5f ), std::floor( btn.y + ( btn.h - th ) * 0.5f ), label, fg_col );
 			}
@@ -1230,7 +1250,7 @@ namespace rendering {
 		const auto avatar_x = nav_x + w - pad - avatar_size;
 		const auto avatar_y = nav_y + pad;
 
-		if ( avatar_x - cur_x >= 68.0f )
+		if ( avatar_x - cur_x >= 100.0f )
 		{
 			this->draw_theme_swatches( avatar_x, nav_y + nav_h * 0.5f );
 		}
@@ -1307,12 +1327,6 @@ namespace rendering {
 			xdraw::create_srv_from_rgba( rgba.data( ), static_cast<int>( width ), static_cast<int>( height ) );
 		this->m_textures.user.width = static_cast<int>( width );
 		this->m_textures.user.height = static_cast<int>( height );
-	}
-
-	void menu::draw_theme_swatches( float right_x, float center_y )
-	{
-		( void )right_x;
-		( void )center_y;
 	}
 
 	namespace {
@@ -1435,6 +1449,26 @@ namespace rendering {
 			};
 		}
 	} // namespace
+
+	void menu::draw_theme_swatches( float right_x, float center_y )
+	{
+		auto& c = xui::ctx( );
+		auto& dl = xui::draw::current( );
+		for ( int i = 0; i < 6; ++i )
+		{
+			const float x = std::floor( right_x - 15.f * ( 6 - i ) );
+			const bool hovered = !m_search_open && !c.overlay_blocking( ) &&
+				c.input.in_rect( { x - 7.f, center_y - 9.f, 14.f, 18.f } );
+			const auto accent = k_themes[ i ].default_accent;
+			if ( i == m_theme_preset ) dl.circle( x, center_y, 6.f, tokens::col_text, 1.f );
+			dl.circle_filled( x, center_y, hovered ? 4.5f : 3.5f, accent );
+			if ( hovered && c.input.mouse_clicked )
+			{
+				c.widget_clicked = true;
+				settings::g_misc.menu_theme.value = i;
+			}
+		}
+	}
 
 	void menu::apply_theme_preset( int preset )
 	{
@@ -1707,7 +1741,7 @@ namespace rendering {
 		const auto util_w = inner_pad + subtab_h + inner_pad;
 		const auto search_anim =
 			xui::anim::lerp( xui::fnv1a( "menu_topbar_search_anim" ), this->m_search_open ? 1.0f : 0.0f, 18.0f );
-		const auto normal_interactive = search_anim < 0.03f;
+		const auto normal_interactive = !this->m_search_open && search_anim <= 0.01f;
 
 		const auto subtabs_w = w - util_w - tokens::gap;
 		const auto btn_w = ( subtabs_w - inner_pad * 2.0f ) / static_cast<float>( subtab_count );
@@ -1878,7 +1912,8 @@ namespace rendering {
 				}
 			}
 
-			const auto [ tw, th ] = xdraw::measure_text( def.names[ i ] );
+			const auto caption = xui::truncate( def.names[ i ], btn.w - 12.f - sub_skew );
+			const auto [ tw, th ] = xdraw::measure_text( caption );
 			const auto tx = std::floor( btn.x + ( btn.w - tw ) * 0.5f );
 			const auto ty = std::floor( btn.y + ( btn.h - th ) * 0.5f );
 
@@ -1891,7 +1926,7 @@ namespace rendering {
 			{
 				text_col = xui::lerp( text_col, tokens::col_text, hover_anim * 0.7f );
 			}
-			dl.text( tx, ty, def.names[ i ], text_col );
+			dl.text( tx, ty, caption, text_col );
 		}
 
 		const auto util_x = content_x + subtabs_w + tokens::gap;
@@ -1938,12 +1973,17 @@ namespace rendering {
 				xui::ctx( ).widget_clicked = true;
 				xui::ctx( ).active_window = xui::null_id;
 				this->m_search_open = true;
+				xui::ctx( ).active_text_input = xui::make_id( "##menu_search_input" );
+				xui::ctx( ).active_text_input_seen = true;
+				xui::ctx( ).child_scroll_cache.erase( xui::make_id( "##menu_search_results" ) );
 				this->m_search_query.clear( );
 				this->rebuild_search_index( );
 				return;
 			}
 		}
 
+		if ( this->m_search_open && xui::ctx( ).active_text_input == xui::make_id( "##menu_search_input" ) )
+			xui::ctx( ).active_text_input_seen = true;
 		if ( search_anim > 0.01f )
 		{
 			const auto t = search_anim * search_anim * ( 3.0f - 2.0f * search_anim );
@@ -1967,7 +2007,7 @@ namespace rendering {
 				xui::anim::lerp( xui::fnv1a( "menu_search_close" ), close_hovered ? 1.0f : 0.0f, 14.0f );
 			const auto close_bg = xui::lerp( tokens::col_card.alpha( 0 ), tokens::col_accent.alpha( 80 ), close_anim );
 
-			if ( panel_w > util_w + 24.0f )
+			if ( this->m_search_open && panel_w > util_w + 24.0f )
 			{
 				const auto input_pad = inner_pad + 8.0f;
 				const auto input_x = panel_x + input_pad;
@@ -1990,7 +2030,8 @@ namespace rendering {
 					xui::push_style_var( xui::style_var::text_input_rounding, tokens::btn_rounding );
 					xui::push_style_color( xui::style_col::text_input_bg, tokens::col_card.alpha( 0 ) );
 					xui::push_style_color( xui::style_col::text_input_border, tokens::col_card.alpha( 0 ) );
-					xui::text_input( "##menu_search_input", this->m_search_query, 96, "i want to find..." );
+					if ( xui::text_input( "##menu_search_input", this->m_search_query, 96, "Search settings..." ) )
+						xui::ctx( ).child_scroll_cache.erase( xui::make_id( "##menu_search_results" ) );
 					xui::pop_style_color( 2 );
 					xui::pop_style_var( 2 );
 
@@ -2014,7 +2055,7 @@ namespace rendering {
 			dl.line( cx - span, cy - span, cx + span, cy + span, x_col, 1.3f );
 			dl.line( cx - span, cy + span, cx + span, cy - span, x_col, 1.3f );
 
-			if ( close_hovered && input.mouse_clicked )
+			if ( this->m_search_open && close_hovered && input.mouse_clicked )
 			{
 				xui::ctx( ).widget_clicked = true;
 				xui::ctx( ).active_window = xui::null_id;

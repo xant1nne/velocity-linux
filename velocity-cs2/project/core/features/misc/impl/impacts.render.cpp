@@ -865,8 +865,8 @@ namespace features::misc {
 												  group.back( ).position,
 												  group.front( ).time,
 												  tracer_duration,
-												  std::clamp( cfg.bullet_tracer_width.value, 0.5f, 6.0f ),
-												  std::clamp( cfg.bullet_tracer_style.value, 0, 4 ),
+												  std::isfinite( cfg.bullet_tracer_width.value ) ? std::clamp( cfg.bullet_tracer_width.value, 0.5f, 6.0f ) : 2.f,
+												  std::clamp( cfg.bullet_tracer_style.value, 0, 6 ),
 												  t_seed,
 												  tc.r, tc.g, tc.b, tc.a,
 												  pawn } );
@@ -975,109 +975,133 @@ namespace features::misc {
 					}
 				}
 			}
-			else if ( tracer.style == 2 ) // Double-helix 3D plasma wave
+			else
 			{
-				constexpr int segs = 28;
-				const float radius = std::clamp( len * 0.014f, 2.2f, 8.5f ) * ( 0.4f + 0.6f * fade );
-				const float turns = std::clamp( len / 95.0f, 2.0f, 8.0f );
-				const float phase = elapsed * 14.0f;
-				for ( int strand = 0; strand < 2; ++strand )
+				constexpr float tau = 6.283185307f;
+				const auto path = tracer.end - start_pos;
+				const float width = tracer.width;
+				const float radius = std::min( len * 0.019f, 6.f ) * ( 1.f + progress * 0.4f );
+				const auto phase = ( tracer.seed & 255u ) * ( tau / 256.f );
+				const auto project = [&]( float t, float angle = 0.f, float r = 0.f, float lift = 0.f ) {
+					auto point = start_pos + path * t;
+					if ( r != 0.f ) point = point + ( right * std::cos( angle ) + up * std::sin( angle ) ) * r;
+					point.z += lift;
+					return velocity::game::visual_camera.project( point );
+				};
+				const auto valid = velocity::game::camera_frame::projection_valid;
+				const auto tint = [&]( xdraw::color color, float opacity ) {
+					return color.alpha( static_cast<std::uint8_t>( alpha * std::clamp( opacity, 0.f, 1.f ) ) );
+				};
+				const auto stroke = [&]( math::vector2 a, math::vector2 b, xdraw::color color, float size ) {
+					if ( !valid( a ) || !valid( b ) || !color.a ) return;
+					glow.line( a.x, a.y, b.x, b.y, color.alpha( color.a / 2 ), size * 3.2f );
+					draw_list.line( a.x, a.y, b.x, b.y, color, std::max( 0.65f, size ) );
+				};
+
+				if ( tracer.style == 2 || tracer.style == 6 )
 				{
-					float pts2d[ ( segs + 1 ) * 2 ]{};
-					int valid_pts = 0;
-					const float offset_phase = strand == 0 ? 0.0f : 3.14159265f;
-					for ( int i = 0; i <= segs; ++i )
+					const bool ribbon = tracer.style == 6;
+					const float turns = ribbon ? 1.35f : std::clamp( len / 150.f, 1.25f, 5.f );
+					const int steps = static_cast<int>( std::ceil( turns * ( ribbon ? 20.f : 10.f ) ) );
+					auto left = project( 0.f ), opposite = left;
+					for ( int i = 1; i <= steps; ++i )
 					{
-						const float t_s = static_cast<float>( i ) / static_cast<float>( segs );
-						const float env = std::sin( t_s * 3.14159265f );
-						const float ang = t_s * turns * 6.283185f - phase + offset_phase;
-						const auto pos = start_pos + ( tracer.end - start_pos ) * t_s +
-										 ( right * std::cos( ang ) + up * std::sin( ang ) ) * ( radius * env );
-						const auto proj = velocity::game::visual_camera.project( pos );
-						if ( velocity::game::camera_frame::projection_valid( proj ) )
+						const float t = float( i ) / steps;
+						const float angle = phase + tau * turns * t - elapsed * ( ribbon ? 4.f : 9.f );
+						const float r = i == steps ? 0.f : radius * std::sin( t * tau * 0.5f );
+						const auto a = project( t, angle, r ), b = project( t, angle, -r );
+						const float light = 0.5f + 0.5f * std::cos( angle );
+						if ( ribbon && valid( left ) && valid( opposite ) && valid( a ) && valid( b ) )
 						{
-							pts2d[ valid_pts * 2 ] = proj.x;
-							pts2d[ valid_pts * 2 + 1 ] = proj.y;
-							++valid_pts;
+							const float first[]{ left.x, left.y, a.x, a.y, opposite.x, opposite.y };
+							const float second[]{ opposite.x, opposite.y, a.x, a.y, b.x, b.y };
+							const auto satin = tint( xui::lerp( col, core_col, light * 0.6f ), 0.22f + light * 0.32f );
+							draw_list.convex_filled( { first, 6 }, satin );
+							draw_list.convex_filled( { second, 6 }, satin );
+						}
+						stroke( left, a, tint( col, 0.55f + light * 0.45f ), width * 0.75f );
+						stroke( opposite, b, tint( xui::lerp( col, core_col, 0.64f ), 1.f - light * 0.48f ), width * 0.55f );
+						left = a;
+						opposite = b;
+					}
+					continue;
+				}
+
+				const bool beam = tracer.style == 0;
+				const bool fire = tracer.style == 4;
+				const auto ember = xui::lerp( col, xdraw::color{ 255, 81, 12, alpha }, 0.8f );
+				const auto hot = xdraw::color{ 255, 222, 131, alpha };
+				const float pulse = std::min( 1.f, progress * 2.8f );
+				auto previous = project( 0.f );
+				for ( int i = 1; i <= 24; ++i )
+				{
+					const float t = i / 24.f;
+					const float envelope = std::sin( tau * 0.5f * t );
+					const float flicker = 0.5f + 0.5f * std::sin( phase + 39.f * t - elapsed * 18.f );
+					const float rise = fire ? radius * envelope * ( progress + 0.5f * flicker ) : 0.f;
+					const auto point = project( t, 0.f, 0.f, rise );
+					const float flash = std::max( 0.f, 1.f - std::abs( t - pulse ) * 6.f );
+					if ( fire )
+					{
+						stroke( previous, point, tint( ember, 0.85f ), width * ( 1.f + flicker * envelope * 1.7f ) );
+						stroke( previous, point, tint( hot, 0.5f + 0.5f * flicker ), width * 0.65f );
+					}
+					else
+					{
+						const float strength = beam ? 0.55f + 0.45f * envelope : tracer.style == 5 ? 0.65f : 0.22f;
+						stroke( previous, point, tint( col, strength ), width * ( 0.45f + strength + flash * 0.55f ) );
+						if ( beam || flash > 0.f )
+							stroke( previous, point, tint( core_col, 0.4f + 0.6f * flash ), width * ( 0.3f + 0.45f * flash ) );
+					}
+					previous = point;
+				}
+				if ( tracer.style == 5 )
+				{
+					for ( int ring = 0; ring < 4; ++ring )
+					{
+						const float t = std::fmod( progress + ring * 0.25f, 1.f );
+						const float env = std::sin( tau * 0.5f * t );
+						const float r = radius * 1.65f * env;
+						auto last = project( t, 0.f, r );
+						for ( int j = 1; j <= 16; ++j )
+						{
+							const auto next = project( t, tau * j / 16.f, r );
+							stroke( last, next, tint( col, env * 0.85f ), width * 0.57f );
+							last = next;
 						}
 					}
-					if ( valid_pts >= 2 )
+				}
+				if ( fire || tracer.style == 3 )
+				{
+					auto seed = tracer.seed;
+					const auto random = [&] {
+						seed = seed * 1664525u + 1013904223u;
+						return float( seed >> 8 ) / 16777216.f;
+					};
+					const int count = static_cast<int>( std::clamp( len / 16.f, 10.f, 42.f ) );
+					for ( int i = 0; i < count; ++i )
 					{
-						glow.polyline( { pts2d, static_cast<std::size_t>( valid_pts * 2 ) }, glow_col, false, tracer.width * 2.8f );
-						draw_list.polyline( { pts2d, static_cast<std::size_t>( valid_pts * 2 ) }, strand == 0 ? col : core_col, false, tracer.width * 1.1f );
+						const float t = ( i + random( ) ) / count;
+						const float angle = tau * random( );
+						const float env = std::sin( tau * 0.5f * t );
+						const float spread = radius * env * ( 0.2f + progress ) * random( );
+						const float lift = fire ? radius * progress * ( 1.f + 2.f * random( ) ) : 0.f;
+						const auto point = project( t, angle, spread, lift );
+						const float sparkle = 0.5f + 0.5f * std::sin( angle + elapsed * 13.f );
+						const float size = std::clamp( width * ( 0.18f + sparkle * 0.55f ), 0.5f, 2.5f );
+						if ( !valid( point ) ) continue;
+						const auto color = tint( fire ? ember : col, 0.32f + sparkle * 0.68f );
+						glow.circle_filled( point.x, point.y, size * 2.6f, color );
+						draw_list.circle_filled( point.x, point.y, size, tint( fire ? hot : core_col, sparkle ) );
+						if ( fire )
+							stroke( project( t, angle, spread * 0.8f, lift * 0.75f ), point, color, size * 0.6f );
+						else if ( sparkle > 0.8f )
+						{
+							const float arm = size * ( sparkle - 0.8f ) * 18.f;
+							draw_list.line( point.x - arm, point.y, point.x + arm, point.y, color, 0.8f );
+							draw_list.line( point.x, point.y - arm, point.x, point.y + arm, color, 0.8f );
+						}
 					}
-				}
-			}
-			else if ( tracer.style == 3 ) // Stardust glowing pearls
-			{
-				const int count = std::clamp( static_cast<int>( len / 26.0f ), 8, 36 );
-				std::uint32_t rng = tracer.seed;
-				const auto rand_f = [&]() {
-					rng = rng * 1664525u + 1013904223u;
-					return static_cast<float>( ( rng >> 8 ) & 0xffffu ) / 65535.0f;
-				};
-				for ( int i = 0; i < count; ++i )
-				{
-					const float t_s = ( static_cast<float>( i ) + 0.5f ) / static_cast<float>( count );
-					const float drift = elapsed * 22.0f;
-					const float jx = ( rand_f( ) - 0.5f ) * 10.0f;
-					const float jy = ( rand_f( ) - 0.5f ) * 10.0f;
-					const float twinkle = 0.5f + 0.5f * std::sin( elapsed * 18.0f + rand_f( ) * 6.283185f );
-					const auto pos = start_pos + ( tracer.end - start_pos ) * t_s + right * jx + up * ( jy + drift * 0.35f );
-					const auto p = velocity::game::visual_camera.project( pos );
-					if ( !velocity::game::camera_frame::projection_valid( p ) ) continue;
-					const float rad = std::max( 1.2f, tracer.width * ( 0.8f + 0.7f * twinkle ) );
-					const auto pa = static_cast<std::uint8_t>( alpha * twinkle );
-					glow.circle_filled( p.x, p.y, rad * 2.4f, glow_col.alpha( static_cast<std::uint8_t>( pa * 0.55f ) ) );
-					draw_list.circle_filled( p.x, p.y, rad * 0.85f, core_col.alpha( pa ) );
-					if ( ( i % 3 ) == 0 )
-					{
-						const float star_r = rad * 2.2f;
-						draw_list.line( p.x - star_r, p.y, p.x + star_r, p.y, col.alpha( pa ), 1.0f );
-						draw_list.line( p.x, p.y - star_r, p.x, p.y + star_r, col.alpha( pa ), 1.0f );
-					}
-				}
-			}
-			else if ( tracer.style == 4 ) // Plasma fire ribbon
-			{
-				constexpr int segs = 20;
-				float pts2d[ ( segs + 1 ) * 2 ]{};
-				int valid_pts = 0;
-				for ( int i = 0; i <= segs; ++i )
-				{
-					const float t_s = static_cast<float>( i ) / static_cast<float>( segs );
-					const float env = std::sin( t_s * 3.14159265f );
-					const float wave = std::sin( t_s * 18.0f - elapsed * 26.0f ) * 4.5f * env;
-					const float rise = elapsed * 28.0f * env;
-					const auto pos = start_pos + ( tracer.end - start_pos ) * t_s + right * wave + math::vector3{ 0, 0, rise };
-					const auto proj = velocity::game::visual_camera.project( pos );
-					if ( velocity::game::camera_frame::projection_valid( proj ) )
-					{
-						pts2d[ valid_pts * 2 ] = proj.x;
-						pts2d[ valid_pts * 2 + 1 ] = proj.y;
-						++valid_pts;
-					}
-				}
-				if ( valid_pts >= 2 )
-				{
-					const auto fire_outer = xdraw::color{ 255, 95, 25, static_cast<std::uint8_t>( alpha * 0.72f ) };
-					const auto fire_mid = xdraw::color{ 255, 185, 55, alpha };
-					glow.polyline( { pts2d, static_cast<std::size_t>( valid_pts * 2 ) }, fire_outer, false, tracer.width * 4.2f );
-					draw_list.polyline( { pts2d, static_cast<std::size_t>( valid_pts * 2 ) }, fire_mid, false, tracer.width * 1.8f );
-					draw_list.polyline( { pts2d, static_cast<std::size_t>( valid_pts * 2 ) }, core_col, false, std::max( 0.8f, tracer.width * 0.7f ) );
-				}
-			}
-			else // Style 0: Beam
-			{
-				const auto p0 = velocity::game::visual_camera.project( start_pos );
-				const auto p1 = velocity::game::visual_camera.project( tracer.end );
-				if ( velocity::game::camera_frame::projection_valid( p0 ) &&
-					 velocity::game::camera_frame::projection_valid( p1 ) )
-				{
-					const float line[ 4 ]{ p0.x, p0.y, p1.x, p1.y };
-					glow.polyline( { line, 4 }, glow_col, false, tracer.width * 2.6f );
-					draw_list.polyline( { line, 4 }, col, false, tracer.width );
-					draw_list.polyline( { line, 4 }, core_col.alpha( static_cast<std::uint8_t>( alpha * 0.75f ) ), false, std::max( 0.7f, tracer.width * 0.45f ) );
 				}
 			}
 		}

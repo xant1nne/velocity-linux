@@ -55,10 +55,7 @@ namespace rendering {
 
 			for ( auto& f : reg.fields )
 			{
-				char key_str[ 12 ];
-				std::snprintf( key_str, sizeof( key_str ), "%08x", f.key );
-
-				auto def = reg.defaults.find( key_str );
+				auto def = reg.defaults.find( f.key_text );
 				if ( def != reg.defaults.end( ) )
 				{
 					config::serial::json_to_field( *def, f );

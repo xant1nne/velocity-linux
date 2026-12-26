@@ -198,3 +198,78 @@ Built-in & game events: `render`, `shutdown`, `config_state`, `level_init`, `rou
 - **`cvar`**: `cvar.<name>:int([v])`, `:float([v])`, `:string([v])`, `:call(...)`.
 - **`globals`**: `curtime`, `realtime`, `frametime`, `absoluteframetime`, `framecount`, `tickinterval`, `tickcount`, `max_players`, `is_connected`, `is_in_game`.
 - **`panorama`**: `panorama.loadstring(js_code[, panel])`.
+
+---
+
+## Velocity extensions for UI scripts
+
+These functions ship inside the library in `core/systems/lua/impl/lua_extensions.hpp` and the native Lua bindings. They extend the existing Velocity API. The [Neverlose CS2 scripting overview](https://docs.neverlose.cc/cs2/api_reference/introduction/overview) informed the API organization. Cross-runtime compatibility has not been tested.
+
+### Events and scheduling
+
+| Call | Result |
+| --- | --- |
+| `event:once(fn)` | Registers a one-shot callback and returns the wrapper for `:unset(wrapper)`. Recursive dispatch does not run it twice. |
+| `event:subscribe(fn)` | Registers a callback and returns an unsubscribe function. |
+| `event:has(fn)`, `event:count()` | Return membership and the number of handlers for this script. |
+| `event:clear()` | Removes this script's handlers for the event and returns the removed count. |
+| `time.now()`, `time.delta()`, `time.frame()` | Monotonic host time in seconds, frame duration in seconds, and Lua engine frame counter. |
+| `time.after(seconds, fn, ...)` | Same as `utils.execute_after`. Both now return a numeric timer ID local to this script. |
+| `time.cancel(id)` | Same as `utils.cancel_timer(id)`. Returns true if the pending timer was cancelled. |
+| `time.every(seconds, fn)` | Returns a stop function. The callback receives a 1-based count. Returning false stops repetition. |
+| `time.debounce(seconds, fn)` | Returns two functions, schedule and cancel. Each schedule call replaces pending arguments. |
+
+Dispatch takes a snapshot of the functions in registration order. Changes during dispatch affect the next invocation. Timers run on the render thread before the render event of loaded scripts. A timer scheduled by a timer runs no earlier than the next frame. Repeating timers schedule the next interval after the callback returns. There is no catch-up burst. Reloading drops pending work. The console does not receive the per-script render loop.
+
+Each script can queue 4096 timers with up to 256 arguments per callback. Delays must be finite and at most 31,536,000 seconds. Negative one-shot delays become zero. Repeating intervals must be positive.
+
+### UI and animation
+
+- `ui.groups()` returns top-level script groups. `group:items()` returns direct children. Both arrays preserve creation order.
+- `group:info()` returns name, tab and one-based column. `item:parent()` also handles subgroups and inline colors.
+- `slider:range()` returns minimum, maximum and scale. `item:selected(name)` checks the stored choice in a combo, list or selectable.
+- `ui.is_open()`, `ui.bounds()` and `ui.is_hovered(a,b)` report menu visibility, opposite corners and mouse containment.
+- `ui.bind_visibility(source, target[, predicate])` applies the current value immediately, then subscribes to changes. It returns a disconnect function. A predicate receives the source value.
+- `animation.linear(t)`, `animation.out_cubic(t)`, `animation.in_out_sine(t)` are easing functions for normalized progress.
+- `animation.damp(a,b,half_life[,dt])` interpolates using seconds. A non-positive half-life snaps to the destination.
+- `animation.tween(a,b,seconds[,ease])` returns a sampler yielding value and completion flag. Use numbers, vectors or colors. The default easing is cubic ease-out.
+
+### Drawing
+
+Call these helpers from a render callback. Coordinates are screen pixels, with positive Y down. Angles are in degrees.
+
+- `render.screen_center()` returns a vector.
+- `render.triangle(a,b,c,col)` and `render.triangle_outline(a,b,c,col)` use three screen positions.
+- `render.bezier(a,b,c,d,col[,segments])` uses two endpoints and two control points. Default 24 segments.
+- `render.arc(center,radius,first,last,col[,segments])` draws from the first to the last angle. Default 32 segments.
+- `render.dashed_line(a,b,col[,dash,gap,width])` defaults to 5, 3 and 1 pixels. Maximum 1024 dashes.
+- `render.progress(a,b,fraction,background,fill[,rounding])` fills a horizontal bar from the left.
+- `render.with_clip(a,b,fn,...)` and `render.with_rotation(degrees,center,fn,...)` pop their scope before returning results or propagating an error. Use nil for the screen center.
+
+Curves use 1–256 segments. Polygon calls accept at most 16,384 point arguments or array entries in total. The rotation stack holds up to 64 entries.
+
+### Math, vectors and colors
+
+- `math.isfinite(x)`, `math.saturate(x)`, `math.lerp(a,b,t)`, `math.inverse_lerp(a,b,x)`, `math.smoothstep(a,b,x)`, `math.approach(a,b,step)`, `math.round(x[,places])`, `math.wrap(x,lo,hi)`. Wrap uses a half-open interval. Inverse lerp returns zero for identical endpoints.
+- `vector.from_polar(radius,degrees)`, `v:rotated_2d(degrees[,pivot])`, `v:rounded([places])`, `v:project_onto(axis)` and `v:reflect(normal)` return new vectors. `v:angle_between(other)` returns degrees or nil for a zero vector. `v:is_finite()`, `v:is_zero([epsilon])` and `v:inside_rect(a,b)` return booleans. Rectangle tests exclude right and bottom edges.
+- `color.from_hsv(h,s,v[,a])`, `color.from_hsl(h,s,l[,a])`, `color.from_fraction(r,g,b[,a])` use normalized components. `color.from_int32(n)` uses the same packed RGBA order as `:to_int32()`.
+- `color.gradient(stops,t)` interpolates evenly spaced colors. `c:with_alpha(a)` replaces byte alpha, `c:fade(t)` scales alpha, and `c:inverted()` inverts RGB. `c:luminance()` and `c:contrast(other)` use linearized sRGB and ignore alpha.
+
+### Example
+
+```lua
+local group = ui.create("Status")
+local show = group:switch("Show progress", true)
+local width = group:slider("Width", 80, 420, 220)
+ui.bind_visibility(show, width)
+local sample = animation.tween(0, 1, 2, animation.in_out_sine)
+local stops = {color("7DAAFF"), color("83E4CD"), color("FFB36C")}
+local origin, background = vector(24, 48), color(20, 190)
+
+events.render:set(function()
+    if not show:get() then return end
+    local t = sample()
+    render.progress(origin, origin + vector(width:get(), 8), t,
+                    background, color.gradient(stops, t), 4)
+end)
+```

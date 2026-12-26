@@ -353,7 +353,7 @@ namespace settings {
 			xui::setting enabled{ false, { }, "chams layer", "chams" };
 			config::col color{ { 255, 255, 255, 255 } };
 			config::enm<cham_ids> material{ cham_ids::latex };
-			xui::setting ignorez{ false, { }, "through walls", "chams" };
+			xui::setting ignorez{ false, { }, enabled.name + " through walls", enabled.category };
 
 			void init( std::string_view cat, std::string_view layer_name )
 			{
@@ -380,6 +380,7 @@ namespace settings {
 
 			void init( std::string_view cat, std::string_view color_name = "color" )
 			{
+				this->enabled.category = cat;
 				this->color.reg( cat, color_name );
 			}
 		};
@@ -654,8 +655,6 @@ namespace settings {
 				weapon m_weapon{ };
 				oof_arrow m_oof_arrow{ };
 
-				config::val<int> backtrack_limit_ms{ combat::ragebot::history_max_ms };
-
 				overlay( ) = default;
 
 				explicit overlay( const char* prefix, bool enabled_default = true )
@@ -666,8 +665,7 @@ namespace settings {
 				explicit overlay( const std::string& prefix, bool enabled_default = true )
 					: enabled{ enabled_default, { }, "esp overlay", prefix }, m_box{ prefix }, m_skeleton{ prefix },
 					  m_health_bar{ prefix }, m_ammo_bar{ prefix }, m_info_flags{ prefix }, m_name{ prefix },
-					  m_weapon{ prefix }, m_oof_arrow{ prefix }, 
-						backtrack_limit_ms{ combat::ragebot::history_max_ms, "ragebot", "backtrack limit" }
+					  m_weapon{ prefix }, m_oof_arrow{ prefix }
 				{
 				}
 			};
@@ -944,8 +942,14 @@ namespace settings {
 					for ( auto i = 0u; i < k_group_count; ++i )
 					{
 						const auto cat = std::string( "chams items - " ) + k_group_names[ i ];
-						this->groups[ i ].primary.init( cat, "primary layer" );
-						this->groups[ i ].secondary.init( cat, "secondary layer" );
+						auto& group = this->groups[ i ];
+						group.enabled.category = cat;
+						group.overlay.enabled.category = cat;
+						group.overlay.enabled.name = "overlay layer";
+						group.overlay.ignorez.category = cat;
+						group.overlay.ignorez.name = "overlay layer through walls";
+						group.primary.init( cat, "primary layer" );
+						group.secondary.init( cat, "secondary layer" );
 					}
 
 					this->groups[ 4 ].primary.enabled.value = true;
@@ -1560,7 +1564,9 @@ namespace settings {
 			struct hat {
 				enum class hat_type : std::uint8_t {
 					kasa,
-					bucket
+					lotus,
+					origami,
+					eclipse
 				};
 
 				xui::setting enabled{ false, { }, "hat", "hat" };

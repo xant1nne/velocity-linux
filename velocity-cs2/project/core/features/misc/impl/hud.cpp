@@ -15,6 +15,7 @@
 #include <core/features/esp/visuals.hpp>
 #include <utilities/addresses/visual_data.hpp>
 #include <utilities/memory/memory.hpp>
+#include <array>
 #include <cmath>
 #include <ctime>
 #include <numbers>
@@ -1006,82 +1007,57 @@ namespace velocity::game {
 		{
 			const auto& cfg = settings::g_misc.m_hud.m_hat;
 			if ( !cfg.enabled.value || !settings::g_misc.m_camera.thirdperson.value || !local || !local->alive( ) || !visual_camera.valid ) return;
-		const auto& primary_col = cfg.color.value;
-		const auto& secondary_col = cfg.secondary_color.value;
+			const auto& primary_col = cfg.color.value;
+			const auto& secondary_col = cfg.secondary_color.value;
 
-		const auto entities = runtime_entities( );
-		const auto layout = current_player_bindings( );
-		const auto pawn = entities ? entities->by_handle( local->pawn_handle ) : std::nullopt;
-		if ( !pawn || !layout ) return;
-		const auto game_scene_node = memory::safe_read<std::uintptr_t>( pawn->object + layout->scene ).value_or( 0 );
-		if ( !game_scene_node || layout->bones.stride != sizeof( bone_data ) || layout->bones.position != offsetof( bone_data, position ) ) return;
-		const auto hitbox_set = query_hitboxes( game_scene_node );
-		if ( hitbox_set.count < 1 || hitbox_set.entries[ 0 ].bone < 0 ) return;
-		const auto& head_hb = hitbox_set.entries[ 0 ];
-		const auto cache = memory::safe_read<std::uintptr_t>( game_scene_node + layout->bones.cache ).value_or( 0 );
-		const auto count = memory::safe_read<std::uint16_t>( game_scene_node + layout->bones.count ).value_or( 0 );
-		const auto index = unsigned( cstypes::bone_ids::head );
-		if ( !cache || index >= count ) return;
-		const auto head = memory::safe_read<bone_data>( cache + index * layout->bones.stride );
-		if ( !head || !std::isfinite( head->position.x ) || !std::isfinite( head->position.y ) || !std::isfinite( head->position.z ) || head->position.length_sqr( ) < 1.f ) return;
-		const auto& head_bone = *head;
+			const auto entities = runtime_entities( );
+			const auto layout = current_player_bindings( );
+			const auto pawn = entities ? entities->by_handle( local->pawn_handle ) : std::nullopt;
+			if ( !pawn || !layout ) return;
+			const auto game_scene_node = memory::safe_read<std::uintptr_t>( pawn->object + layout->scene ).value_or( 0 );
+			if ( !game_scene_node || layout->bones.stride != sizeof( bone_data ) || layout->bones.position != offsetof( bone_data, position ) ) return;
+			const auto hitbox_set = query_hitboxes( game_scene_node );
+			if ( hitbox_set.count < 1 || hitbox_set.entries[ 0 ].bone < 0 ) return;
+			const auto& head_hb = hitbox_set.entries[ 0 ];
+			const auto cache = memory::safe_read<std::uintptr_t>( game_scene_node + layout->bones.cache ).value_or( 0 );
+			const auto count = memory::safe_read<std::uint16_t>( game_scene_node + layout->bones.count ).value_or( 0 );
+			const auto index = unsigned( cstypes::bone_ids::head );
+			if ( !cache || index >= count ) return;
+			const auto head = memory::safe_read<bone_data>( cache + index * layout->bones.stride );
+			if ( !head || !std::isfinite( head->position.x ) || !std::isfinite( head->position.y ) || !std::isfinite( head->position.z ) || head->position.length_sqr( ) < 1.f ) return;
+			const auto& head_bone = *head;
 
-		const auto hb_mid = ( head_hb.mins + head_hb.maxs ) * 0.5f;
-		const auto center = head_bone.rotation.rotate_vector( hb_mid ) + head_bone.position;
+			const auto hb_mid = ( head_hb.mins + head_hb.maxs ) * 0.5f;
+			const auto center = head_bone.rotation.rotate_vector( hb_mid ) + head_bone.position;
 
-		const auto capsule_a = head_bone.rotation.rotate_vector( head_hb.mins - hb_mid ) + center;
-		const auto capsule_b = head_bone.rotation.rotate_vector( head_hb.maxs - hb_mid ) + center;
-		const auto top_cap = ( capsule_a.z > capsule_b.z ) ? capsule_a : capsule_b;
-		const auto up_world = ( top_cap - center ).normalized( );
+			const auto capsule_a = head_bone.rotation.rotate_vector( head_hb.mins - hb_mid ) + center;
+			const auto capsule_b = head_bone.rotation.rotate_vector( head_hb.maxs - hb_mid ) + center;
+			const auto top_cap = ( capsule_a.z > capsule_b.z ) ? capsule_a : capsule_b;
+			const auto up_world = ( top_cap - center ).normalized( );
 
-		auto right_world = up_world.cross( math::vector3{ 0.0f, 1.0f, 0.0f } );
-		if ( right_world.length_sqr( ) < 0.001f )
-		{
-			right_world = math::vector3{ 1.0f, 0.0f, 0.0f };
-		}
-		else
-		{
-			right_world = right_world.normalized( );
-		}
-
-		const auto forward_world = up_world.cross( right_world ).normalized( );
-		const auto hat_origin = top_cap + up_world * 0.55f;
-
-		constexpr auto segments{ 32 };
-
-		auto project_ring = [ & ]( const math::vector3& ring_center, float radius, math::vector2* out, int count ) -> bool
+			auto right_world = up_world.cross( math::vector3{ 0.0f, 1.0f, 0.0f } );
+			if ( right_world.length_sqr( ) < 0.001f )
 			{
-				for ( auto i = 0; i < count; ++i )
-				{
-					const auto angle = ( static_cast< float >( i ) / static_cast< float >( count ) ) * 2.0f * std::numbers::pi_v< float >;
-					const auto world_pt = ring_center + right_world * ( std::cos( angle ) * radius ) + forward_world * ( std::sin( angle ) * radius );
-
-					const auto sp = visual_camera.project( world_pt );
-					if ( !camera_frame::projection_valid( sp ) )
-					{
-						return false;
-					}
-
-					out[ i ] = { sp.x, sp.y };
-				}
-
-				return true;
-			};
-
-		auto draw_ring = [ & ]( const math::vector2* pts, int count, const xdraw::color& col, float thickness )
+				right_world = math::vector3{ 1.0f, 0.0f, 0.0f };
+			}
+			else
 			{
-				for ( auto i = 0; i < count; ++i )
-				{
-					const auto next = ( i + 1 ) % count;
-					draw_list.line( pts[ i ].x, pts[ i ].y, pts[ next ].x, pts[ next ].y, col, thickness );
-				}
-			};
+				right_world = right_world.normalized( );
+			}
 
-		if ( cfg.type == settings::misc::hud::hat::hat_type::kasa )
-		{
-			constexpr auto base_radius{ 12.2f };
-			constexpr auto cone_height{ 7.8f };
-			constexpr int rim_points{ 48 };
+			const auto forward_world = up_world.cross( right_world ).normalized( );
+			const auto hat_origin = top_cap + up_world * 0.55f;
+
+			using style = settings::misc::hud::hat::hat_type;
+			const bool lotus = cfg.type == style::lotus;
+			const bool origami = cfg.type == style::origami;
+			const bool eclipse = cfg.type == style::eclipse;
+			const auto base_radius = eclipse ? 10.8f : 12.2f;
+			const auto cone_height = origami ? 9.2f : 7.8f;
+			constexpr int rim_points = 48;
+			constexpr auto tau = 2.f * std::numbers::pi_v<float>;
+			const auto seconds = std::chrono::duration<double>( std::chrono::steady_clock::now( ).time_since_epoch( ) ).count( );
+			const auto wave_t = static_cast<float>( std::fmod( seconds * 1.4, 2.0 * std::numbers::pi ) );
 
 			const auto peak_world = hat_origin + up_world * cone_height;
 			const auto peak_sp = visual_camera.project( peak_world );
@@ -1099,8 +1075,12 @@ namespace velocity::game {
 			{
 				const float angle = ( static_cast<float>( i ) / static_cast<float>( rim_points ) ) * 2.0f * std::numbers::pi_v<float>;
 				const float ca = std::cos( angle ), sa = std::sin( angle );
-				const auto world_pt = hat_origin + right_world * ( ca * base_radius ) + forward_world * ( sa * base_radius );
-				const auto mid_pt = mid_origin + right_world * ( ca * ( base_radius * 0.55f ) ) + forward_world * ( sa * ( base_radius * 0.55f ) );
+				const auto radial = right_world * ca + forward_world * sa;
+				const float petal = lotus ? 0.5f + 0.5f * std::cos( 8.f * angle ) : 0.f;
+				const float fold = origami ? ( i % 4 == 0 ? 1.f : i % 4 == 2 ? -1.f : 0.f ) : 0.f;
+				const float lift = petal * ( 1.8f + 0.4f * std::sin( wave_t * 2.f ) ) + fold * 0.65f;
+				const auto world_pt = hat_origin + radial * ( base_radius + 1.6f * petal + fold ) + up_world * lift;
+				const auto mid_pt = mid_origin + radial * ( base_radius * 0.55f + fold * 0.9f ) + up_world * ( lift * 0.35f );
 
 				const auto sp = visual_camera.project( world_pt );
 				const auto mp = visual_camera.project( mid_pt );
@@ -1113,8 +1093,6 @@ namespace velocity::game {
 			}
 
 			// Smooth rotating color wave between primary and secondary color
-			const float wave_t = static_cast<float>(
-				std::chrono::duration<double>( std::chrono::steady_clock::now( ).time_since_epoch( ) ).count( ) ) * 1.4f;
 			const auto blend_col = [ & ]( float frac, std::uint8_t alpha ) -> xdraw::color {
 				const float s = 0.5f + 0.5f * std::sin( frac * 2.0f * std::numbers::pi_v<float> + wave_t );
 				const auto lerp8 = [ s ]( std::uint8_t a, std::uint8_t b ) {
@@ -1132,12 +1110,14 @@ namespace velocity::game {
 				const int next = ( i + 1 ) % rim_points;
 				const float tri[ 6 ]{ peak.x, peak.y, base[ i ].x, base[ i ].y, base[ next ].x, base[ next ].y };
 				const float frac = static_cast<float>( i ) / static_cast<float>( rim_points );
-				draw_list.convex_filled( { tri, 6 }, blend_col( frac, fill_a ) );
+				const auto shade = origami ? ( i % 4 < 2 ? 0.68f : 0.19f ) : ( eclipse ? 0.12f : 0.32f );
+				const auto opacity = lotus || origami || eclipse ? static_cast<std::uint8_t>( primary_col.a * shade ) : fill_a;
+				draw_list.convex_filled( { tri, 6 }, blend_col( frac, opacity ) );
 			}
 
 			// 2. Subtle mid contour ring & neon glowing outer rim
 			const bool do_glow = cfg.glow.value;
-			const float g_str = std::clamp( cfg.glow_strength.value, 0.0f, 1.0f );
+			const float g_str = std::isfinite( cfg.glow_strength.value ) ? std::clamp( cfg.glow_strength.value, 0.f, 1.f ) : 0.f;
 			auto& glow = xdraw::get_glow( );
 
 			for ( int i = 0; i < rim_points; ++i )
@@ -1156,8 +1136,31 @@ namespace velocity::game {
 				draw_list.line( base[ i ].x, base[ i ].y, base[ next ].x, base[ next ].y, rim_c, 1.8f );
 			}
 
+			if ( eclipse || lotus )
+			{
+				std::array<math::vector2, rim_points> ring{};
+				for ( int i = 0; i < rim_points; ++i )
+				{
+					const auto angle = tau * i / rim_points;
+					const auto radial = right_world * std::cos( angle ) + forward_world * std::sin( angle );
+					const float lift = eclipse ? 2.4f + 2.f * std::sin( angle + wave_t ) : 0.45f - std::cos( 8.f * angle );
+					ring[ i ] = visual_camera.project( hat_origin + radial * ( eclipse ? 14.f : 11.7f ) + up_world * lift );
+					if ( !camera_frame::projection_valid( ring[ i ] ) ) return;
+				}
+				for ( int i = 0; i < rim_points; ++i )
+				{
+					const auto& a = ring[ i ];
+					const auto& b = ring[ ( i + 1 ) % rim_points ];
+					const float light = 0.55f + 0.45f * std::cos( tau * 2.f * i / rim_points - wave_t * 2.f );
+					const auto tint = secondary_col.alpha( static_cast<std::uint8_t>( secondary_col.a * light ) );
+					draw_list.line( a.x, a.y, b.x, b.y, tint, 1.35f );
+					if ( do_glow ) glow.line( a.x, a.y, b.x, b.y, tint.alpha( static_cast<std::uint8_t>( tint.a * g_str ) ), 3.5f );
+					if ( lotus && i % 6 == 3 ) draw_list.circle_filled( a.x, a.y, 1.5f, secondary_col );
+				}
+			}
+
 			// 3. Soft radial ribs every 6th segment + glowing apex glint
-			for ( int i = 0; i < rim_points; i += 6 )
+			for ( int i = 0; i < rim_points; i += ( origami ? 4 : 6 ) )
 			{
 				const float frac = static_cast<float>( i ) / static_cast<float>( rim_points );
 				const auto rib_c = blend_col( frac, static_cast<std::uint8_t>( secondary_col.a * 0.42f ) );
@@ -1168,210 +1171,7 @@ namespace velocity::game {
 				glow.circle_filled( peak.x, peak.y, 4.5f, primary_col.alpha( static_cast<std::uint8_t>( primary_col.a * g_str * 0.7f ) ) );
 			}
 			draw_list.circle_filled( peak.x, peak.y, 1.6f, xdraw::color{ 255, 255, 255, primary_col.a } );
-			return;
 		}
-
-		constexpr auto brim_radius{ 6.5f };
-		constexpr auto crown_base_radius{ 5.0f };
-		constexpr auto crown_top_radius{ 4.2f };
-		constexpr auto crown_height{ 3.0f };
-		constexpr auto brim_droop{ 1.5f };
-		constexpr auto dome_height{ 1.8f };
-
-		constexpr auto crown_stitches{ 2 };
-		constexpr auto brim_stitches{ 4 };
-		constexpr auto stitch_dash_on{ 3.0f };
-		constexpr auto stitch_dash_off{ 3.0f };
-
-		const auto junction_center = hat_origin;
-		const auto crown_top_center = junction_center + up_world * crown_height;
-		const auto brim_edge_center = junction_center - up_world * brim_droop;
-
-		auto draw_ring_dashed = [ & ]( const math::vector2* pts, int count, const xdraw::color& col, float thickness, float dash_on, float dash_off )
-			{
-				auto accum{ 0.0f };
-				auto drawing{ true };
-
-				for ( auto i = 0; i < count; ++i )
-				{
-					const auto next = ( i + 1 ) % count;
-					const auto dx = pts[ next ].x - pts[ i ].x;
-					const auto dy = pts[ next ].y - pts[ i ].y;
-					const auto seg_len = std::sqrt( dx * dx + dy * dy );
-
-					if ( seg_len < 0.001f )
-					{
-						continue;
-					}
-
-					auto t_start{ 0.0f };
-
-					while ( t_start < 1.0f )
-					{
-						const auto budget = drawing ? dash_on : dash_off;
-						const auto remaining = budget - accum;
-						const auto t_step = remaining / seg_len;
-						const auto t_end = std::min( t_start + t_step, 1.0f );
-
-						if ( drawing )
-						{
-							const auto x0 = pts[ i ].x + dx * t_start;
-							const auto y0 = pts[ i ].y + dy * t_start;
-							const auto x1 = pts[ i ].x + dx * t_end;
-							const auto y1 = pts[ i ].y + dy * t_end;
-							draw_list.line( x0, y0, x1, y1, col, thickness );
-						}
-
-						accum += ( t_end - t_start ) * seg_len;
-
-						if ( accum >= budget - 0.01f )
-						{
-							drawing = !drawing;
-							accum = 0.0f;
-						}
-
-						t_start = t_end;
-					}
-				}
-			};
-
-		auto find_extremes = [ & ]( const math::vector2* pts, int count, int& out_left, int& out_right )
-			{
-				auto min_x = std::numeric_limits< float >::max( );
-				auto max_x = std::numeric_limits< float >::lowest( );
-				out_left = 0;
-				out_right = 0;
-
-				for ( auto i = 0; i < count; ++i )
-				{
-					if ( pts[ i ].x < min_x ) { min_x = pts[ i ].x; out_left = i; }
-					if ( pts[ i ].x > max_x ) { max_x = pts[ i ].x; out_right = i; }
-				}
-			};
-
-		math::vector2 brim_pts[ segments ];
-		math::vector2 junction_pts[ segments ];
-		math::vector2 crown_top_pts[ segments ];
-
-		if ( !project_ring( brim_edge_center, brim_radius, brim_pts, segments ) )
-		{
-			return;
-		}
-
-		if ( !project_ring( junction_center, crown_base_radius, junction_pts, segments ) )
-		{
-			return;
-		}
-
-		if ( !project_ring( crown_top_center, crown_top_radius, crown_top_pts, segments ) )
-		{
-			return;
-		}
-
-		const auto pole_world = crown_top_center + up_world * dome_height;
-		const auto pole_sp = visual_camera.project( pole_world );
-
-		if ( !camera_frame::projection_valid( pole_sp ) )
-		{
-			return;
-		}
-
-		int brim_l{}, brim_r{}, junc_l{}, junc_r{}, top_l{}, top_r{};
-		find_extremes( brim_pts, segments, brim_l, brim_r );
-		find_extremes( junction_pts, segments, junc_l, junc_r );
-		find_extremes( crown_top_pts, segments, top_l, top_r );
-
-		constexpr auto arc_steps{ 16 };
-		math::vector2 arc_left[ arc_steps + 1 ];
-		math::vector2 arc_right[ arc_steps + 1 ];
-
-		const auto left_azimuth = ( static_cast< float >( top_l ) / static_cast< float >( segments ) ) * 2.0f * std::numbers::pi_v< float >;
-		const auto right_azimuth = ( static_cast< float >( top_r ) / static_cast< float >( segments ) ) * 2.0f * std::numbers::pi_v< float >;
-
-		for ( auto i = 0; i <= arc_steps; ++i )
-		{
-			const auto t = static_cast< float >( i ) / static_cast< float >( arc_steps );
-			const auto phi = t * ( std::numbers::pi_v< float > *0.5f );
-			const auto r = crown_top_radius * std::cos( phi );
-			const auto h = std::sin( phi ) * dome_height;
-
-			const auto left_world = crown_top_center + up_world * h + right_world * ( std::cos( left_azimuth ) * r ) + forward_world * ( std::sin( left_azimuth ) * r );
-			const auto right_world_pt = crown_top_center + up_world * h + right_world * ( std::cos( right_azimuth ) * r ) + forward_world * ( std::sin( right_azimuth ) * r );
-
-			const auto lsp = visual_camera.project( left_world );
-			const auto rsp = visual_camera.project( right_world_pt );
-
-			arc_left[ i ] = { lsp.x, lsp.y };
-			arc_right[ i ] = { rsp.x, rsp.y };
-		}
-
-		if ( cfg.glow.value )
-		{
-			auto& glow = xdraw::get_glow( );
-			const auto ga = static_cast< std::uint8_t >( static_cast< float >( primary_col.a ) * std::clamp( cfg.glow_strength.value, 0.f, 1.f ) );
-			const auto glow_col = xdraw::color{ primary_col.r, primary_col.g, primary_col.b, ga };
-
-			for ( auto i = 0; i < segments; ++i )
-			{
-				const auto next = ( i + 1 ) % segments;
-				glow.line( brim_pts[ i ].x, brim_pts[ i ].y, brim_pts[ next ].x, brim_pts[ next ].y, glow_col, 3.0f );
-			}
-
-			for ( auto i = 0; i < arc_steps; ++i )
-			{
-				glow.line( arc_left[ i ].x, arc_left[ i ].y, arc_left[ i + 1 ].x, arc_left[ i + 1 ].y, glow_col, 3.0f );
-				glow.line( arc_right[ i ].x, arc_right[ i ].y, arc_right[ i + 1 ].x, arc_right[ i + 1 ].y, glow_col, 3.0f );
-			}
-		}
-
-		draw_ring( brim_pts, segments, primary_col, 1.4f );
-		draw_ring( junction_pts, segments, primary_col, 1.2f );
-
-		draw_list.line( brim_pts[ brim_l ].x, brim_pts[ brim_l ].y, junction_pts[ junc_l ].x, junction_pts[ junc_l ].y, primary_col, 1.4f );
-		draw_list.line( brim_pts[ brim_r ].x, brim_pts[ brim_r ].y, junction_pts[ junc_r ].x, junction_pts[ junc_r ].y, primary_col, 1.4f );
-
-		draw_list.line( junction_pts[ junc_l ].x, junction_pts[ junc_l ].y, crown_top_pts[ top_l ].x, crown_top_pts[ top_l ].y, primary_col, 1.2f );
-		draw_list.line( junction_pts[ junc_r ].x, junction_pts[ junc_r ].y, crown_top_pts[ top_r ].x, crown_top_pts[ top_r ].y, primary_col, 1.2f );
-
-		for ( auto i = 0; i < arc_steps; ++i )
-		{
-			draw_list.line( arc_left[ i ].x, arc_left[ i ].y, arc_left[ i + 1 ].x, arc_left[ i + 1 ].y, primary_col, 1.2f );
-			draw_list.line( arc_right[ i ].x, arc_right[ i ].y, arc_right[ i + 1 ].x, arc_right[ i + 1 ].y, primary_col, 1.2f );
-		}
-
-		const auto stitch_a = static_cast< std::uint8_t >( static_cast< float >( secondary_col.a ) * 0.7f );
-		const auto stitch_draw_col = xdraw::color{ secondary_col.r, secondary_col.g, secondary_col.b, stitch_a };
-
-		for ( auto s = 1; s <= crown_stitches; ++s )
-		{
-			const auto t = static_cast< float >( s ) / static_cast< float >( crown_stitches + 1 );
-			const auto lerp_center = junction_center + ( crown_top_center - junction_center ) * t;
-			const auto lerp_radius = crown_base_radius + ( crown_top_radius - crown_base_radius ) * t;
-
-			math::vector2 stitch_ring[ segments ];
-			if ( !project_ring( lerp_center, lerp_radius, stitch_ring, segments ) )
-			{
-				continue;
-			}
-
-			draw_ring_dashed( stitch_ring, segments, stitch_draw_col, 0.6f, stitch_dash_on, stitch_dash_off );
-		}
-
-		for ( auto s = 1; s <= brim_stitches; ++s )
-		{
-			const auto t = static_cast< float >( s ) / static_cast< float >( brim_stitches + 1 );
-			const auto lerp_center = junction_center + ( brim_edge_center - junction_center ) * t;
-			const auto lerp_radius = crown_base_radius + ( brim_radius - crown_base_radius ) * t;
-
-			math::vector2 stitch_ring[ segments ];
-			if ( !project_ring( lerp_center, lerp_radius, stitch_ring, segments ) )
-			{
-				continue;
-			}
-
-			draw_ring_dashed( stitch_ring, segments, stitch_draw_col, 0.6f, stitch_dash_on, stitch_dash_off );
-		}
-	}
 
 	}
 	bool hud_active( )
