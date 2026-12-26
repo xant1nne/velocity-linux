@@ -1,4 +1,5 @@
 #include <core/features/movement/movement.hpp>
+#include <core/features/movement/contact_timing.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -31,20 +32,28 @@ namespace features::movement {
 	{
 		using namespace velocity::game;
 		constexpr std::uint64_t jump = 2, duck = 4;
-		constexpr float tick = 1.f / 64.f, horizon = 10.f * tick;
+		constexpr float tick = 1.f / 64.f;
 		if ( !command.message.m_base || !query || !( physical_buttons & jump ) || ( physical_buttons & duck ) ||
 			 !fast_fall( path, jump_impulse ) )
 		{
 			return false;
 		}
 
-		auto end = path.origin + path.velocity * horizon;
-		end.z -= .5f * path.gravity * horizon * horizon;
-		const auto contact = query( path.origin, end, path.mins, path.maxs, context );
-		if ( !flat_contact( contact, path.standable_normal ) )
-		{
-			return false;
+		bool found_contact=false;
+		auto start=path.origin;
+		for (int i=1;i<=10;++i) {
+			const float time=i*tick;
+			auto end=path.origin+path.velocity*time;
+			end.z-=.5f*path.gravity*time*time;
+			const auto contact=query(start,end,path.mins,path.maxs,context);
+			if (!contact || contact->all_solid || !std::isfinite(contact->fraction)) return false;
+			if (contact->hit || contact->fraction<1.f) {
+				found_contact=flat_contact(contact,path.standable_normal);
+				break;
+			}
+			start=end;
 		}
+		if (!found_contact) return false;
 
 		auto& base = *proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
 		auto* buttons = command_button_message( base, layout, functions );
@@ -104,38 +113,33 @@ namespace features::movement {
 			return false;
 		}
 		constexpr float tick = 1.f / 64.f;
-		auto fraction = result->fraction;
-		if ( native_duck_held )
-		{
-			const auto fall_distance = -path.velocity.z * tick + .5f * path.gravity * tick * tick;
-			fraction = ( path.origin.z - result->end.z - 1.f ) / fall_distance;
-		}
-		const auto release_at = std::clamp( std::ceil( fraction * 64.f ) * tick, tick, native_duck_held ? 62.f * tick : 63.f * tick );
-		const auto jump_at = native_duck_held ? release_at + tick : release_at;
+		const float drop=path.origin.z-result->end.z;
+		const auto impact=falling_time(drop,path.velocity.z,path.gravity);
+		const auto earliest=falling_time(std::max(0.f,drop-1.f),path.velocity.z,path.gravity);
+		if (!impact || !earliest || *impact>tick) return false;
+		const auto release=jumpbug_release_fraction(*earliest/tick,*impact/tick);
+		if (!release) return false;
+		const float release_at=*release;
+
 		auto& base = *proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
 		auto* buttons = command_button_message( base, layout, functions );
 		if ( !buttons )
 		{
 			return false;
 		}
-		std::array<proto::subtick_move_step, 4> steps{ };
-		const auto set = [ & ]( int index, std::uint64_t button, bool pressed, float at ) {
-			auto& step = steps[ index ];
-			step.set_button( button );
-			step.set_pressed( pressed );
-			step.set_when( at );
+		std::array<proto::subtick_move_step,5> steps{};
+		std::size_t count=0;
+		const auto add=[&](std::uint64_t button,bool pressed,float when) {
+			auto& step=steps[count++]; step.set_button(button); step.set_pressed(pressed); step.set_when(when);
 		};
-		set( 0, 4, true, 0 );
-		set( 1, 4, false, release_at );
-		set( 2, 2, false, 0 );
-		set( 3, 2, true, jump_at );
-		if ( !replace_command_steps( base, layout, functions, 6, 0,
-									 std::span( steps ).subspan( native_duck_held ? 1 : 0 ) ) )
-		{
-			return false;
-		}
+		add(2,false,0.f);
+		if (!native_duck_held) add(4,true,0.f);
+		add(2,true,release_at);
+		add(4,false,release_at);
+		if (native_duck_held) add(4,true,release_at+tick);
+		if (!replace_command_steps(base,layout,functions,6,0,std::span(steps).first(count))) return false;
 
-		command.buttons.value = ( command.buttons.value & ~std::uint64_t{ 4 } ) | 2;
+		command.buttons.value = (command.buttons.value & ~std::uint64_t{6}) | 2 | (native_duck_held ? 4 : 0);
 		command.buttons.changed |= 6;
 		command.buttons.scroll &= ~std::uint64_t{ 6 };
 		buttons->set_buttonstate1( command.buttons.value );

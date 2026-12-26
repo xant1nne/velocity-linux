@@ -89,9 +89,9 @@ namespace velocity::game {
 		}
 		atomic_snapshot<convar_frame> published_convars;
 #if defined(VELOCITY_DEVELOPMENT)
-		std::array<convar_ref, 32> references;
+		std::array<convar_ref, 33> references;
 #else
-		std::array<convar_ref, 29> references;
+		std::array<convar_ref, 30> references;
 #endif
 		std::optional<bool> boolean_or_integer( const convar_ref& ref )
 		{
@@ -473,10 +473,11 @@ namespace velocity::game {
 			frame.damage_scale_t_body = references[ 26 ].real( );
 			frame.weapon_accuracy_nospread = boolean_or_integer( references[ 27 ] );
 			frame.accelerate_use_weapon_speed = boolean_or_integer( references[ 28 ] );
+			frame.max_unlag = references[ 29 ].real( );
 #if defined(VELOCITY_DEVELOPMENT)
-			frame.stamina_land_cost = references[ 29 ].real( );
-			frame.stamina_jump_cost = references[ 30 ].real( );
-			frame.bhop_time_window = references[ 31 ].real( );
+			frame.stamina_land_cost = references[ 30 ].real( );
+			frame.stamina_jump_cost = references[ 31 ].real( );
+			frame.bhop_time_window = references[ 32 ].real( );
 #endif
 		}
 		const auto now = std::chrono::steady_clock::now( );
@@ -485,7 +486,7 @@ namespace velocity::game {
 			   !frame.standable_normal || !frame.jump_spam_penalty || !frame.auto_bunnyhopping ||
 			   !frame.air_acceleration || !frame.air_max_wishspeed || !frame.max_speed || !frame.stamina_recovery ||
 			   !frame.subtick_movement_angles || !frame.unlimited_bunnyhopping || !frame.molotov_max_slope ||
-			   !frame.damage_scale_ct_head || !frame.damage_scale_t_head || !frame.damage_scale_ct_body || !frame.damage_scale_t_body ) &&
+			   !frame.damage_scale_ct_head || !frame.damage_scale_t_head || !frame.damage_scale_ct_body || !frame.damage_scale_t_body || !frame.max_unlag ) &&
 			 now >= next_scan )
 		{
 			next_scan = now + std::chrono::seconds( 1 );
@@ -533,9 +534,9 @@ namespace velocity::game {
 				registry = object;
 			}
 #if defined(VELOCITY_DEVELOPMENT)
-			constexpr std::array<std::string_view, 32> names{ "game_type",
+			constexpr std::array<std::string_view, 33> names{ "game_type",
 #else
-			constexpr std::array<std::string_view, 29> names{ "game_type",
+			constexpr std::array<std::string_view, 30> names{ "game_type",
 #endif
 															  "game_mode",
 															  "zoom_sensitivity_ratio",
@@ -561,7 +562,7 @@ namespace velocity::game {
 															  "weapon_molotov_maxdetonateslope",
 															  "mp_damage_scale_ct_head", "mp_damage_scale_t_head",
 															  "mp_damage_scale_ct_body", "mp_damage_scale_t_body", "weapon_accuracy_nospread",
-															  "sv_accelerate_use_weapon_speed"
+															  "sv_accelerate_use_weapon_speed", "sv_maxunlag"
 #if defined(VELOCITY_DEVELOPMENT)
 															  , "sv_staminalandcost", "sv_staminajumpcost", "sv_bhop_time_window"
 #endif
@@ -592,10 +593,11 @@ namespace velocity::game {
 			frame.damage_scale_t_body = references[ 26 ].real( );
 			frame.weapon_accuracy_nospread = boolean_or_integer( references[ 27 ] );
 			frame.accelerate_use_weapon_speed = boolean_or_integer( references[ 28 ] );
+			frame.max_unlag = references[ 29 ].real( );
 #if defined(VELOCITY_DEVELOPMENT)
-			frame.stamina_land_cost = references[ 29 ].real( );
-			frame.stamina_jump_cost = references[ 30 ].real( );
-			frame.bhop_time_window = references[ 31 ].real( );
+			frame.stamina_land_cost = references[ 30 ].real( );
+			frame.stamina_jump_cost = references[ 31 ].real( );
+			frame.bhop_time_window = references[ 32 ].real( );
 #endif
 		}
 	}

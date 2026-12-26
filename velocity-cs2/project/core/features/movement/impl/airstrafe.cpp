@@ -10,14 +10,12 @@ namespace features::movement {
 	namespace {
 		constexpr int k_max_subticks = 16;
 
-		[[nodiscard]] float stamina_scaled_wishspeed( float base_max_speed, float stamina )
+		[[nodiscard]] float stamina_scaled_wishspeed( float base_max_speed, float stamina, float duck_amount )
 		{
-			if ( stamina <= 0.0f )
-			{
-				return base_max_speed;
-			}
-			const auto scale = std::clamp( 1.0f - stamina / 100.0f, 0.0f, 1.0f );
-			return base_max_speed * scale * scale;
+			// Reference: supplied dump, 0x2cd420 and 0x2cd860.
+			const auto stamina_scale=std::clamp(1.f-stamina/100.f,0.f,1.f);
+			const auto duck_scale=1.f-.66f*std::clamp(duck_amount,0.f,1.f);
+			return base_max_speed*stamina_scale*stamina_scale*duck_scale;
 		}
 
 		math::vector2 emit_bounded_impulse_delta(
@@ -202,6 +200,9 @@ namespace features::movement {
 
 	bool valid_strafe_context( const strafe_context& ctx )
 	{
+		if (!std::isfinite(ctx.duck_amount) || ctx.duck_amount<0.f || ctx.duck_amount>1.f) return false;
+		if (ctx.pre.has_setup_impulses && (!std::isfinite(ctx.pre.setup_impulses.x) || !std::isfinite(ctx.pre.setup_impulses.y) ||
+			std::abs(ctx.pre.setup_impulses.x)>1.999f || std::abs(ctx.pre.setup_impulses.y)>1.999f)) return false;
 		for ( auto value : { ctx.max_speed, ctx.air_acceleration, ctx.air_max_wishspeed, ctx.gravity,
 							 ctx.stamina_recovery, ctx.pre.surface_friction, ctx.pre.stamina } )
 		{
@@ -342,7 +343,7 @@ namespace features::movement {
 				ramp_active = true;
 			}
 
-			const auto max_speed = stamina_scaled_wishspeed( ctx.max_speed, stamina );
+			const auto max_speed = stamina_scaled_wishspeed( ctx.max_speed, stamina, ctx.duck_amount );
 			const auto accel = std::fmax( 0.0f, air_accel * max_speed * pre.surface_friction * dt );
 			const auto cap = std::fmin( max_speed, air_cap );
 			stamina = std::fmax( 0.0f, stamina - dt * ctx.stamina_recovery );
@@ -390,7 +391,8 @@ namespace features::movement {
 			}
 
 			const math::vector3 wish{ std::cos( wish_yaw * radians ), std::sin( wish_yaw * radians ), 0.0f };
-			const auto move_scale = ctx.wants_stop ? std::clamp( speed / std::max( max_speed, 1.0f ), 0.0f, 1.0f ) : 1.0f;
+			const auto brake_budget=air_accel*max_speed*pre.surface_friction*dt;
+			const auto move_scale = ctx.wants_stop ? (brake_budget>0.f ? std::clamp(speed/brake_budget,0.f,1.f) : 0.f) : 1.f;
 			const math::vector3 move{ forward.dot( wish ) * move_scale, left.dot( wish ) * move_scale, 0.0f };
 			const auto step = plan.acquire( );
 			if ( !step )
@@ -406,10 +408,13 @@ namespace features::movement {
 				const auto wish_dir = actual_wish / actual_len;
 				const auto step_wishspeed = max_speed * std::fmin( actual_len, 1.0f );
 				const auto step_cap = std::fmin( step_wishspeed, air_cap );
-				const auto step_accel = std::fmax( 0.0f, air_accel * step_wishspeed * pre.surface_friction * dt );
+				const auto air_time=landing && !ctx.auto_bunnyhopping
+					? std::clamp((*landing-float(i)/k_max_subticks)*(1.f/64.f),0.f,dt) : dt;
+				const auto step_accel = std::fmax( 0.0f, air_accel * step_wishspeed * pre.surface_friction * air_time );
 				const auto gain = std::fmin( step_accel, std::fmax( 0.0f, step_cap - velocity.dot( wish_dir ) ) );
 				velocity += wish_dir * gain;
 			}
+			if (landing && !ctx.auto_bunnyhopping && float(i+1)/k_max_subticks>=*landing) velocity.z=contact->velocity.z;
 			if ( ramp_active && velocity.dot( contact->normal ) < 0.0f )
 			{
 				velocity -= contact->normal * velocity.dot( contact->normal );
@@ -488,7 +493,7 @@ namespace features::movement {
 			// Without sv_subtick_movement_view_angles, silent basis alignment keeps
 			// one of the 8 discrete WASD directions pointed at the optimal accel
 			// angle on any server (low or high sv_airaccelerate) within +-22.5 deg.
-			const auto adaptive_yaw = !( contact && !contact->sliding_uphill ) &&
+			const auto adaptive_yaw = !ctx.fixed_antiaim && !( contact && !contact->sliding_uphill ) &&
 									  std::isfinite( command_yaw ) && std::isfinite( pitch_scale ) &&
 									  !( current_buttons & cstypes::command_buttons::in_use );
 			struct fixed_plan {
@@ -530,7 +535,7 @@ namespace features::movement {
 						}
 						on_ramp = true;
 					}
-					const auto slice_wishspeed = stamina_scaled_wishspeed( ctx.max_speed, stamina );
+					const auto slice_wishspeed = stamina_scaled_wishspeed( ctx.max_speed, stamina, ctx.duck_amount );
 					stamina = std::fmax( 0.0f, stamina - dt * ctx.stamina_recovery );
 
 					const auto on_landing = landing && interval_end >= *landing;
@@ -557,7 +562,7 @@ namespace features::movement {
 						if ( magnitude > 0.0001f )
 						{
 							simulate_air_accelerate( predicted.x, predicted.y, std::atan2( wish.y, wish.x ) / radians,
-													 dt, surface_friction,
+													 landing && ordinary_landing ? std::clamp((*landing-float(i)/k_max_subticks)*(1.f/64.f),0.f,dt) : dt, surface_friction,
 													 slice_wishspeed * std::fmin( magnitude, 1.0f ), sv_airaccelerate,
 													 sv_air_max_wishspeed );
 						}
@@ -589,6 +594,7 @@ namespace features::movement {
 							best_velocity = predicted;
 						}
 					}
+					if (on_landing && ordinary_landing) best_velocity.z=contact->velocity.z;
 					result.moves[ i ] = best_move;
 					result.velocities[ i ] = best_velocity;
 					simulated = best_velocity;
@@ -634,7 +640,7 @@ namespace features::movement {
 				add_candidate( command_yaw );
 				const auto speed = velocity.length_2d( );
 				const auto heading = std::atan2( velocity.y, velocity.x ) / radians;
-				const auto base_wishspeed = stamina_scaled_wishspeed( ctx.max_speed, prestate.stamina );
+				const auto base_wishspeed = stamina_scaled_wishspeed( ctx.max_speed, prestate.stamina, ctx.duck_amount );
 				for ( const auto& direction : directions )
 				{
 					const auto x = pitch_scale * direction.x, y = direction.y;
@@ -813,7 +819,7 @@ namespace features::movement {
 				ramp_active = true;
 			}
 
-			const auto slice_wishspeed = stamina_scaled_wishspeed( ctx.max_speed, stamina );
+			const auto slice_wishspeed = stamina_scaled_wishspeed( ctx.max_speed, stamina, ctx.duck_amount );
 			stamina = std::fmax( 0.0f, stamina - sub_frame * ctx.stamina_recovery );
 
 			const auto entry_side = ( ( this->m_substep_counter + i ) % 2 ) == 0;
@@ -887,7 +893,9 @@ namespace features::movement {
 			step->set_pitch_delta( 0.0f );
 			step->set_yaw_delta( yaw_delta );
 			acc_yaw = target_view_yaw;
-			simulate_air_accelerate( sim_vx, sim_vy, wishdir_yaw, sub_frame, surface_friction, slice_wishspeed,
+			const auto air_time=landing && ordinary_landing
+				? std::clamp((*landing-interval_start)*(1.f/64.f),0.f,sub_frame) : sub_frame;
+			simulate_air_accelerate( sim_vx, sim_vy, wishdir_yaw, air_time, surface_friction, slice_wishspeed,
 									 sv_airaccelerate, sv_air_max_wishspeed );
 			if ( ramp_active )
 			{
@@ -900,6 +908,7 @@ namespace features::movement {
 				sim_vy = projected.y;
 				sim_vz = projected.z;
 			}
+			if (landing && ordinary_landing && interval_end>=*landing) sim_vz=contact->velocity.z;
 			interval_start = interval_end;
 		}
 		if ( ctx.fixed_antiaim || terminal_when != endpoint )

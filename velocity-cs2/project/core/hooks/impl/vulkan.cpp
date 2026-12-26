@@ -50,6 +50,8 @@
 #include <utilities/hooking/callback_guard.hpp>
 #include <utilities/debug_log.hpp>
 #include <stdexcept>
+#include <cstdlib>
+#include <string_view>
 #define EXPORT extern "C" __attribute__( ( visibility( "default" ) ) )
 namespace {
 	std::atomic<PFN_vkQueuePresentKHR> cached_present{ };
@@ -587,13 +589,25 @@ namespace {
 	VkResult create_swapchain( VkDevice device, const VkSwapchainCreateInfoKHR* ci, const VkAllocationCallbacks* a, VkSwapchainKHR* out, PFN_vkCreateSwapchainKHR next )
 	{
 		velocity::callback_guard lock;
+		const auto found=devices.find(device);
+		if (found==devices.end() || !ci || !out) {
+			lock.unlock();
+			return next(device,ci,a,out);
+		}
+		const auto d=found->second;
+		const auto instance=instances.find(key(d.instance));
+		if (instance==instances.end()) {
+			lock.unlock();
+			return next(device,ci,a,out);
+		}
+		const auto next_i=instance->second.next;
+		lock.unlock();
+		if (!next_i) return next(device,ci,a,out);
 		auto info = *ci;
 		VkSurfaceCapabilitiesKHR caps{ };
-		const auto& d = devices.at( device );
-		auto next_i = instances.at( key( d.instance ) ).next;
 		auto get_caps = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(
 			next_i( d.instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR" ) );
-		bool drawable = get_caps( d.physical, ci->surface, &caps ) == VK_SUCCESS &&
+		bool drawable = get_caps && get_caps( d.physical, ci->surface, &caps ) == VK_SUCCESS &&
 						( caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT );
 		if ( drawable )
 		{
@@ -612,29 +626,32 @@ namespace {
 			info.imageUsage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 		}
 		const auto result = next( device, &info, a, out );
-		if ( result == VK_SUCCESS )
+		if ( result == VK_SUCCESS && *out )
 		{
 			uint32_t count = 0;
 			const auto images = vkGetSwapchainImagesKHR( device, *out, &count, nullptr );
 			drawable = drawable && images == VK_SUCCESS && count >= 2 && ci->imageExtent.width && ci->imageExtent.height;
-			swapchains[ *out ] = { device, ci->imageFormat, ci->imageExtent, count, drawable, blur, gamma_composite };
+			Swapchain chain{ device, ci->imageFormat, ci->imageExtent, count, drawable, blur, gamma_composite };
 			VkFormatProperties format{ };
 			vkGetPhysicalDeviceFormatProperties( d.physical, ci->imageFormat, &format );
 			const auto required = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
 				VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-			swapchains.at( *out ).transfer_dst = transfer_dst && ( format.optimalTilingFeatures & required ) == required;
+			chain.transfer_dst = transfer_dst && ( format.optimalTilingFeatures & required ) == required;
 			if ( drawable )
 			{
 				std::vector<VkImage> handles( count );
 				if ( vkGetSwapchainImagesKHR( device, *out, &count, handles.data( ) ) == VK_SUCCESS )
 				{
 					handles.resize( count );
-					swapchains.at( *out ).images = handles;
-					for ( std::uint32_t i = 0; i < count; ++i )
-					{
-						swapchain_images[ handles[ i ] ] = { *out, { ci->imageExtent, { { 0, 0 }, ci->imageExtent } } };
-					}
+					chain.images = std::move(handles);
 				}
+			}
+			// Publish copied metadata only after driver/WSI calls have returned.
+			velocity::callback_guard publish;
+			if (devices.contains(device)) {
+				for (const auto image:chain.images)
+					swapchain_images[image]={*out,{ci->imageExtent,{{0,0},ci->imageExtent}}};
+				swapchains[*out]=std::move(chain);
 			}
 		}
 		return result;
@@ -645,11 +662,13 @@ namespace {
 		if ( !lock.owns_lock( ) )
 		{
 			const auto next = cached_present.load( std::memory_order_acquire );
+			lock.unlock();
 			return next ? next( queue, ci ) : VK_ERROR_INITIALIZATION_FAILED;
 		}
 		if ( !ci || ci->swapchainCount != 1 || !ci->pSwapchains || !ci->pImageIndices )
 		{
 			const auto next = cached_present.load( std::memory_order_acquire );
+			lock.unlock();
 			return next ? next( queue, ci ) : VK_ERROR_INITIALIZATION_FAILED;
 		}
 		auto qi = queues.find( queue );
@@ -667,11 +686,13 @@ namespace {
 		const auto it = ci->swapchainCount == 1 ? swapchains.find( ci->pSwapchains[ 0 ] ) : swapchains.end( );
 		if ( it == swapchains.end( ) || !it->second.drawable )
 		{
+			lock.unlock();
 			return next( queue, ci );
 		}
 		frame_region frame{ it->second.size, { { 0, 0 }, it->second.size } };
 		if ( ci->pImageIndices[ 0 ] >= it->second.images.size( ) )
 		{
+			lock.unlock();
 			return next( queue, ci );
 		}
 		const auto image = swapchain_images.find( it->second.images[ ci->pImageIndices[ 0 ] ] );
@@ -684,6 +705,7 @@ namespace {
 			frame.content.extent.height != it->second.size.height;
 		if ( scaled && !it->second.transfer_dst )
 		{
+			lock.unlock();
 			return next( queue, ci );
 		}
 		xdraw::set_viewport( frame.size.width, frame.size.height );
@@ -720,11 +742,13 @@ namespace {
 			 !velocity::game::hud_active( ) && !velocity::game::visuals_active( ) &&
 			 !xdraw::post_process_active( ) )
 		{
+			lock.unlock();
 			return next( queue, ci );
 		}
 
 		if ( !velocity::supported_presentation( *ci ) )
 		{
+			lock.unlock();
 			return next( queue, ci );
 		}
 		auto* previous = ImGui::GetCurrentContext( );
@@ -1133,6 +1157,11 @@ EXPORT int SDL_PeepEvents( SDL_Event* events, int count, SDL_EventAction action,
 namespace hooks {
 	void initialize( )
 	{
+		if (const auto* disabled=std::getenv("VELOCITY_DISABLE_NATIVE_RENDER"); disabled && std::string_view(disabled)=="1") {
+			velocity::debug::log("stage: native Vulkan hooks disabled by VELOCITY_DISABLE_NATIVE_RENDER");
+			std::fprintf(stderr,"[velocity] native Vulkan hooks disabled by VELOCITY_DISABLE_NATIVE_RENDER\n");
+			return;
+		}
 		pthread_t worker{ };
 		if ( pthread_create( &worker, nullptr, native_bootstrap, nullptr ) == 0 )
 		{

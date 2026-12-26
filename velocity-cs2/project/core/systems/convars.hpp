@@ -39,7 +39,7 @@ namespace velocity::game {
 		std::optional<float> zoom_sensitivity, jump_impulse;
 		std::optional<bool> quantized_movement;
 		std::optional<bool> weapon_accuracy_nospread;
-		std::optional<float> acceleration, friction, stop_speed;
+		std::optional<float> acceleration, friction, stop_speed, max_unlag;
 		std::optional<float> gravity, standable_normal, jump_spam_penalty;
 		std::optional<bool> auto_bunnyhopping, unlimited_bunnyhopping, subtick_movement_angles;
 		std::optional<float> air_acceleration, air_max_wishspeed, max_speed, stamina_recovery;

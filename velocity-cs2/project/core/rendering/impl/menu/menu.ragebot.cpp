@@ -127,11 +127,11 @@ namespace rendering {
 			xui::combo( "pitch", aa.pitch.value, detail::pitch_items, 3 );
 
 			using yaw_mode = settings::combat::antiaim::yaw_mode;
-			constexpr const char* yaw_items[]{ "at target", "freestanding", "custom" };
-			constexpr yaw_mode yaw_modes[]{ yaw_mode::at_target, yaw_mode::freestanding, yaw_mode::custom };
-			enum class yaw_item { at_target, freestanding, custom };
+			constexpr const char* yaw_items[]{ "at target", "freestanding", "custom", "spin" };
+			constexpr yaw_mode yaw_modes[]{ yaw_mode::at_target, yaw_mode::freestanding, yaw_mode::custom, yaw_mode::spin };
+			enum class yaw_item { at_target, freestanding, custom, spin };
 			auto yaw_selection = aa.yaw == yaw_mode::freestanding ? yaw_item::freestanding :
-				aa.yaw == yaw_mode::custom ? yaw_item::custom : yaw_item::at_target;
+				aa.yaw == yaw_mode::custom ? yaw_item::custom : aa.yaw == yaw_mode::spin ? yaw_item::spin : yaw_item::at_target;
 			xui::combo( "yaw", yaw_selection, yaw_items, std::size( yaw_items ) );
 			aa.yaw = yaw_modes[ static_cast<int>( yaw_selection ) ];
 			if ( aa.yaw == settings::combat::antiaim::yaw_mode::custom )
@@ -139,13 +139,16 @@ namespace rendering {
 				xui::slider_float( "yaw degrees", aa.yaw_degrees, -180.0f, 180.0f, "%.0f" );
 			}
 
+			if ( aa.yaw == yaw_mode::spin )
+				xui::slider_float( "degrees per second", aa.spin_speed, 30.0f, 1440.0f, "%.0f" );
+
 			xui::checkbox( "compensate roll", aa.auto_yaw_adjust );
 			xui::checkbox( "force left", aa.manual_left );
 			xui::checkbox( "force right", aa.manual_right );
 			xui::checkbox( "hide shots", aa.hide_shots );
 			if ( xui::begin_popup( "##hideshots_popup", 220.0f ) )
 			{
-				static constexpr const char* hs_modes[]{ "safe (aa pose)", "hvh (pitch flip)", "adaptive" };
+				static constexpr const char* hs_modes[]{ "aa pose", "opposite yaw", "adaptive" };
 				xui::combo( "mode##hs", aa.hide_shots_mode.value, hs_modes, 3 );
 				xui::end_popup( );
 			}
@@ -166,6 +169,11 @@ namespace rendering {
 		if ( xui::begin_child( "##ragebot_otherbots", col_w ) )
 		{
 			xui::checkbox( "auto revolver", autos.revolver );
+			if ( xui::begin_popup( "##revolver_mode", 220.f ) ) {
+				constexpr const char* modes[]{"primary", "secondary"};
+				xui::combo("fire mode", autos.revolver_mode.value, modes, 2);
+				xui::end_popup();
+			}
 
 			xui::checkbox( "zeusbot", zb.enabled );
 			if ( xui::begin_popup( "##zb_settings", 220.0f ) )

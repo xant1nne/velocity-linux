@@ -277,6 +277,9 @@ namespace velocity::game {
 					spread_seed_function = candidates[ 0 ];
 			}
 			std::fprintf( stderr, "[velocity] native combat methods: spread=%u/%u inaccuracy=%u/%u accuracy=%u/%u punch=%zx/%u\n", spread_slot, spreads, inaccuracy_slot, inaccuracies, accuracy_slot, accuracies, punch_function ? punch_function - module.base : 0, punches );
+			std::fprintf( stderr, "[velocity] native firing dependencies: shot-punch=%s spread-seed=%s\n",
+				shot_punch_function ? "resolved" : "missing (fire unavailable)",
+				spread_seed_function ? "resolved" : "missing (spread correction unavailable)" );
 			return spreads == 1 && inaccuracies == 1 && accuracies == 1 && punches == 1 && spread_function;
 		}
 		std::atomic<bool> ready{};
@@ -378,14 +381,27 @@ namespace velocity::game {
 		return ballistic_surface{ *penetration, *damage, *material };
 	}
 
+	std::optional<spread_pattern> native_spread_pattern( int seed, float inaccuracy, float spread, float recoil, int item, int bullets, int mode )
+	{
+		if ( !combat_bindings_ready() || !std::isfinite(inaccuracy) || !std::isfinite(spread) || !std::isfinite(recoil) ||
+			inaccuracy < 0.f || spread < 0.f || recoil < 0.f || mode<0 || mode>1 ||
+			item<0 || item>65535 || bullets < 1 || bullets > spread_pattern::capacity ) return {};
+		std::array<float, spread_pattern::capacity> horizontal{}, vertical{};
+		using function = void (*)(std::int16_t, int, int, unsigned, float, float, float, float*, float*);
+		reinterpret_cast<function>(spread_function)(std::int16_t(item), bullets, mode, unsigned(seed)+1,
+			inaccuracy, spread, recoil, horizontal.data(), vertical.data());
+		spread_pattern result;
+		result.count = bullets;
+		for ( int i = 0; i < bullets; ++i ) {
+			if ( !std::isfinite(horizontal[i]) || !std::isfinite(vertical[i]) ) return {};
+			result.offsets[i] = { horizontal[i], vertical[i] };
+		}
+		return result;
+	}
 	std::optional<math::vector2> native_calculate_spread( int seed, float inaccuracy, float spread, float recoil, int item, int bullets, int mode )
 	{
-		if ( !combat_bindings_ready( ) || !std::isfinite( inaccuracy ) || !std::isfinite( spread ) || !std::isfinite( recoil ) || inaccuracy < 0 || spread < 0 || bullets < 1 || bullets > 32 ) return {};
-		std::array<float, 32> horizontal{}, vertical{};
-		using function = void ( * )( std::int16_t, int, int, unsigned, float, float, float, float*, float* );
-		reinterpret_cast<function>( spread_function )( std::int16_t( item ), bullets, mode, unsigned( seed ) + 1, inaccuracy, spread, recoil, horizontal.data( ), vertical.data( ) );
-		const math::vector2 result{ horizontal[ 0 ], vertical[ 0 ] };
-		return std::isfinite( result.x ) && std::isfinite( result.y ) ? std::optional{ result } : std::nullopt;
+		const auto pattern = native_spread_pattern(seed, inaccuracy, spread, recoil, item, bullets, mode);
+		return pattern ? std::optional{pattern->offsets[0]} : std::nullopt;
 	}
 	std::optional<std::uint32_t> native_spread_seed( const math::vector3& angles, int tick )
 	{

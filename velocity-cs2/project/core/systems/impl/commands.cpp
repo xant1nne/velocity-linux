@@ -1,3 +1,4 @@
+#include <core/features/combat/movement_prediction.hpp>
 #include <core/rendering/context.hpp>
 #include <core/systems/schemas.hpp>
 #include <core/systems/commands.hpp>
@@ -25,6 +26,7 @@
 #include <core/features/esp/player/history_settings.hpp>
 #include <core/settings.hpp>
 #include <core/systems/command_mutation.hpp>
+#include <core/systems/command_checkpoint.hpp>
 #include <core/systems/entities.hpp>
 #include <core/systems/convars.hpp>
 #include <utilities/addresses/runtime_data.hpp>
@@ -417,6 +419,8 @@ namespace velocity::game {
 						  { pre->networked_origin, pre->networked_velocity, *mins, *maxs, gravity * *scale, normal } };
 			}
 
+			command_checkpoint checkpoint(command);
+			if (!checkpoint.ready()) return false;
 			const auto functions = native_functions( client );
 			bool applied = false;
 			if ( edge == 0xffffffffu )
@@ -496,6 +500,7 @@ namespace velocity::game {
 			{
 				return false;
 			}
+			checkpoint.commit();
 			reinterpret_cast<std::size_t ( * )( std::uintptr_t )>( command_binding.command_size )(
 				reinterpret_cast<std::uintptr_t>( &command ) + proto::message_impl_offset );
 
@@ -671,6 +676,9 @@ namespace velocity::game {
 				ctx.air_max_wishspeed = physics[ 1 ];
 				ctx.stamina_recovery = physics[ 3 ];
 				ctx.gravity = physics[ 4 ];
+				const auto duck_fraction=memory::safe_read<float>(movement+duck_amount);
+				if (!duck_fraction || !std::isfinite(*duck_fraction) || *duck_fraction<0.f || *duck_fraction>1.f) return;
+				ctx.duck_amount=*duck_fraction;
 				ctx.airstrafe_enabled = ( options & 1 ) != 0;
 				ctx.fully_directional = ( options & 4 ) != 0;
 				ctx.quantized = ( policy & 1 ) != 0;
@@ -740,8 +748,25 @@ namespace velocity::game {
 				}
 				plan = next_strafer.on_create_move( ctx );
 			}
+			command_checkpoint checkpoint(command);
+			if (!checkpoint.ready()) return;
 			const auto functions = native_functions( client );
 			if ( plan && !features::movement::apply_strafe_plan( command, native_layout( client ), functions, *plan ) )
+			{
+				return;
+			}
+
+			if ( !plan ) {
+				if (!cached) { saved={pawn.object,pawn.handle,command.number,mode,fixed_aa,aa_yaw,plan}; strafer=next_strafer; owner=pawn.object; owner_handle=pawn.handle; pending={}; }
+				return;
+			}
+			auto outgoing = frame;
+			outgoing.angles = plan->angles;
+			outgoing.protobuf_buttons = command.buttons.value;
+			outgoing.protobuf_changed = command.buttons.changed;
+			outgoing.protobuf_scroll = command.buttons.scroll;
+			auto& base = *proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
+			if ( !assign_command_crc( base, outgoing, functions ) )
 			{
 				return;
 			}
@@ -765,20 +790,7 @@ namespace velocity::game {
 					pending = { };
 				}
 			}
-			if ( !plan )
-			{
-				return;
-			}
-			auto outgoing = frame;
-			outgoing.angles = plan->angles;
-			outgoing.protobuf_buttons = command.buttons.value;
-			outgoing.protobuf_changed = command.buttons.changed;
-			outgoing.protobuf_scroll = command.buttons.scroll;
-			auto& base = *proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
-			if ( !assign_command_crc( base, outgoing, functions ) )
-			{
-				return;
-			}
+			checkpoint.commit();
 			reinterpret_cast<std::size_t ( * )( std::uintptr_t )>( command_binding.command_size )(
 				reinterpret_cast<std::uintptr_t>( &command ) + proto::message_impl_offset );
 			last_air_strafe_seq = command.number;
@@ -1333,6 +1345,11 @@ namespace velocity::game {
 			params.pitch=static_cast<pitch_mode>(config.pitch.value);
 			params.at_target = config.yaw == yaw_mode::at_target || config.yaw == yaw_mode::freestanding;
 			params.custom_yaw = config.yaw_degrees.value;
+			if ( config.yaw == yaw_mode::spin ) {
+				if ( !local.current_time ) return {};
+				params.spin_yaw = spin_angle( *local.current_time, config.spin_speed.value );
+				if ( !params.spin_yaw ) return {};
+			}
 			params.avoid_backstab = config.avoid_backstab.value;
 			params.compensate_roll = config.auto_yaw_adjust.value;
 			params.manual_side = manual_side;
@@ -1870,10 +1887,27 @@ namespace velocity::game {
 				if ( combat || synthetic_attacks )
 				{
 					auto& command = *reinterpret_cast<native_command*>( expected );
+					command_checkpoint checkpoint(command);
+					if (!checkpoint.ready()) return;
+					bool command_accepted=false;
+					struct rejected_shot_guard {
+						bool& accepted;
+						native_command& command;
+						~rejected_shot_guard() {
+							if (!accepted && features::combat::g_rage.is_firing_this_tick()) {
+								features::misc::g_shot_logs.commit(command.number,false);
+								features::combat::g_rage.confirm_fire(false);
+								silent_hold=false; saved_input_angles.reset(); preserve_input_angles=false;
+							}
+						}
+					} cancel_unaccepted{command_accepted,command};
 					const auto camera_view = (silent_hold && saved_input_angles)
 						? *saved_input_angles
 						: read_input_angles_object(input,command_binding.input.layout).value_or(frame->angles);
-					features::combat::g_rage.on_create_move( &command, camera_view, !legit );
+					const auto shot_pose = !legit && settings::g_combat.m_antiaim.hide_shots.value
+						? antiaim_direction( camera_view, *local, *pawn, *entities, *layout ) : std::nullopt;
+					features::combat::g_rage.on_create_move( &command, camera_view, !legit,
+						shot_pose ? std::optional{ shot_pose->angles } : std::nullopt );
 					constexpr auto attacks = cstypes::command_buttons::in_attack | cstypes::command_buttons::in_second_attack;
 					auto* base = proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
 					const auto firing = features::combat::g_rage.is_firing_this_tick( );
@@ -1937,12 +1971,11 @@ namespace velocity::game {
 								const auto& wg = settings::g_combat.m_ragebot.get_group(weapon.weapon_type);
 								const bool slide_acc = wg.autostop_slide.value && !(weapon.weapon_type == cstypes::weapon_type::sniper && weapon.is_scoped);
 								const float target_speed = slide_acc ? (weapon.weapon_max_speed * 0.32f) : 0.f;
-								if (speed > target_speed + 2.f) {
-									const float brake_ratio = std::clamp((speed - target_speed) / (weapon.weapon_max_speed * 0.45f), 0.25f, 1.f);
-									last_assists.world_movement = vel_2d * (-brake_ratio / speed);
-								} else if (slide_acc) {
-									// Maintain smooth accurate cruise speed instead of freezing dead
-									last_assists.world_movement = vel_2d * (0.28f / speed);
+								const auto cv=velocity::game::latest_convars();
+								if (cv.friction && cv.stop_speed && cv.acceleration) {
+									const auto brake=features::combat::predict_brake(speed,target_speed,weapon.weapon_max_speed,
+										*cv.friction,*cv.stop_speed,*cv.acceleration,pre->surface_friction,cstypes::tick_interval);
+									if (brake) last_assists.world_movement=vel_2d*(-brake->input/speed);
 								}
 							} else {
 								// Proportional counter-air-strafe scaled to actual Source 2 air deceleration per tick
@@ -1995,7 +2028,7 @@ namespace velocity::game {
 					if (!legit && !firing && !grenade_throwing &&
 						!((command.buttons.value | physical_buttons) & antiaim_action_mask) &&
 						settings::g_combat.m_antiaim.enabled.value)
-						antiaim = antiaim_direction(camera_view, *local, *pawn, *entities, *layout);
+						antiaim = shot_pose ? shot_pose : antiaim_direction(camera_view, *local, *pawn, *entities, *layout);
 
 					const auto aa_flag_offset=combat_offset({"C_BaseEntity", "m_fFlags"});
 					const auto aa_flags=antiaim && aa_flag_offset ? memory::safe_read<std::uint32_t>(pawn->object+aa_flag_offset) : std::nullopt;
@@ -2105,7 +2138,8 @@ namespace velocity::game {
 							outgoing.protobuf_changed = command.buttons.changed;
 							outgoing.protobuf_scroll = command.buttons.scroll;
 							outgoing.angles = { angles->x( ), angles->y( ), angles->z( ) };
-							if ( firing )
+							const auto committed = assign_command_crc( *base, outgoing, functions );
+							if ( firing && committed )
 							{
 								if ( silent_cfg.silent.value || settings::g_combat.m_antiaim.enabled.value )
 								{
@@ -2132,7 +2166,9 @@ namespace velocity::game {
 									reinterpret_cast<void ( * )( std::uintptr_t, int, const math::vector3* )>( command_binding.input.setter )( input, 0, &camera_angles );
 								}
 							}
-							const auto committed = assign_command_crc( *base, outgoing, functions );
+							if (committed) { checkpoint.commit(); command_accepted=true; }
+							else if (firing) { silent_hold=false; saved_input_angles.reset(); preserve_input_angles=false; }
+
 #if defined(VELOCITY_DEVELOPMENT)
 							if ( antiaim_applied && !committed )
 								velocity::debug::log( "[aa-diag] crc_failed seq=%d", frame->sequence );
@@ -2157,14 +2193,10 @@ namespace velocity::game {
 							if ( committed && !firing && ( owned || edges ) )
 								last_synthetic = replay_synthetic_buttons{ frame->sequence, owned | edges, command.buttons.value, command.buttons.changed, command.buttons.scroll, edges, legit_trigger };
 							if ( firing ) features::misc::g_shot_logs.commit( command.number, committed );
-							if ( firing && committed )
-							{
-								const auto type = features::combat::g_shared.ctx( ).weapon_type;
-								if ( type >= cstypes::weapon_type::pistol && type <= cstypes::weapon_type::lmg )
-									features::combat::g_rage.confirm_fire( );
-							}
+							if ( firing ) features::combat::g_rage.confirm_fire(committed);
+
 							reinterpret_cast<std::size_t ( * )( std::uintptr_t )>( command_binding.command_size )( expected + proto::message_impl_offset );
-							if ( firing )
+							if ( firing && committed )
 							{
 								last_shot = capture_replay_shot( command, command_owner, owned );
 
@@ -2172,7 +2204,7 @@ namespace velocity::game {
 
 						}
 					}
-					synthetic_attacks = owned;
+					if (command_accepted) synthetic_attacks = owned;
 				}
 			}
 		}

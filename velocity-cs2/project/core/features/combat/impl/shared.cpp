@@ -1,5 +1,8 @@
+#include <core/features/combat/movement_prediction.hpp>
+#include <core/features/combat/aim_refinement.hpp>
 #include <core/features/combat/combat.hpp>
 #include <core/features/combat/accuracy.hpp>
+#include <core/features/combat/shot_geometry.hpp>
 #include <core/features/combat/nospread.hpp>
 #include <core/features/esp/player/history_pose.hpp>
 #include <core/features/combat/history_timing.hpp>
@@ -24,24 +27,26 @@ namespace features::combat {
 	using velocity::game::combat_offset;
 
 	namespace {
-		math::vector2 cached_spread( int seed, float accuracy, float spread, float recoil, int item, int bullets, int mode )
+		std::optional<velocity::game::spread_pattern> cached_pattern( std::uintptr_t weapon, int seed, float accuracy, float spread, float recoil, int item, int bullets, int mode )
 		{
 			struct sample_cache {
-				float accuracy{}, spread{}, recoil{}; int item{}, bullets{}, mode{};
-				std::array<math::vector2, 256> samples{};
+				std::uintptr_t weapon{};
+				float accuracy{}, spread{}, recoil{};
+				int item{}, bullets{}, mode{};
+				std::array<velocity::game::spread_pattern, 256> samples{};
 				std::array<bool, 256> valid{};
 			};
-			static thread_local sample_cache cache;
-			if ( cache.accuracy != accuracy || cache.spread != spread || cache.recoil != recoil ||
-				cache.item != item || cache.bullets != bullets || cache.mode != mode )
-			{
-				cache.accuracy = accuracy; cache.spread = spread; cache.recoil = recoil;
-				cache.item = item; cache.bullets = bullets; cache.mode = mode; cache.valid.fill( false );
+			static thread_local std::unique_ptr<sample_cache> cache_storage;
+			if ( !cache_storage ) cache_storage = std::make_unique<sample_cache>();
+			auto& cache = *cache_storage;
+			if ( cache.weapon != weapon || cache.accuracy != accuracy || cache.spread != spread || cache.recoil != recoil ||
+				cache.item != item || cache.bullets != bullets || cache.mode != mode ) {
+				cache.weapon = weapon; cache.accuracy = accuracy; cache.spread = spread; cache.recoil = recoil;
+				cache.item = item; cache.bullets = bullets; cache.mode = mode; cache.valid.fill(false);
 			}
-			if ( seed >= 0 && seed < 256 && cache.valid[ seed ] ) return cache.samples[ seed ];
-			const auto value = velocity::game::native_calculate_spread( seed, accuracy, spread, recoil, item, bullets, mode ).value_or( math::vector2{ INFINITY, INFINITY } );
-			if ( seed >= 0 && seed < 256 && std::isfinite( value.x ) && std::isfinite( value.y ) )
-				{ cache.samples[ seed ] = value; cache.valid[ seed ] = true; }
+			if ( seed >= 0 && seed < 256 && cache.valid[seed] ) return cache.samples[seed];
+			const auto value = velocity::game::native_spread_pattern(seed, accuracy, spread, recoil, item, bullets, mode);
+			if ( value && seed >= 0 && seed < 256 ) { cache.samples[seed] = *value; cache.valid[seed] = true; }
 			return value;
 		}
 		std::optional<velocity::game::trace_result> surface_exit( const velocity::game::trace_backend& backend, const velocity::game::trace_result& entry, const math::vector3& direction, std::uintptr_t skip, std::uint64_t mask, std::uint8_t layer )
@@ -75,9 +80,9 @@ namespace features::combat {
 		const auto meets_minimum = [&](float raw) {
 			if (!use_minimum) return true;
 			scale_damage(hitgroup, context->target_armor, context->has_helmet, context->target_team, context->armor_ratio, context->headshot_multiplier, context->scales, raw);
-			return !std::isfinite(raw) || raw >= minimum_damage;
+			return std::isfinite(raw) && raw >= minimum_damage;
 		};
-		if (!meets_minimum(m_weapon_data.damage)) return {};
+		if (!meets_minimum(m_weapon_data.damage)) return 0.f;
 		auto current = start;
 		auto damage = m_weapon_data.damage;
 		for ( int remaining = 4; remaining >= 0; --remaining )
@@ -86,48 +91,40 @@ namespace features::combat {
 				? velocity::game::execute_trace_line_batch( *line_batch, current, end )
 				: velocity::game::execute_trace( *backend, {}, current, end, skip, mask, layer );
 			if ( !trace ) return {};
-			if ( trace->all_solid ) return {};
-			damage *= std::pow( m_weapon_data.range_modifier, ( trace->end - current ).length( ) / 500.f );
-			// Further travel and penetration cannot increase the remaining damage.
-			if ( !meets_minimum(damage) ) return {};
-			// A world hit immediately before the intended hitbox is still an
-			// obstruction, especially at thin wall edges.
-			if ( !trace->hit || ( target && trace->hit_entity == target ) )
-				return damage >= 1 ? std::optional{ damage } : std::nullopt;
-			if ( !remaining || m_weapon_data.penetration <= 0 || ( trace->end - start ).length( ) > 3000 ) return {};
-			if ( context && context->require_native_penetration && ( !context->record || !context->record->current_pose || !context->record->pawn_handle || !target || !context->native_trace ) )
+			const bool obstruction = trace->all_solid || ( trace->hit && ( !target || trace->hit_entity != target ) );
+			if ( obstruction && context && context->require_native_penetration &&
+				( !context->record || !context->record->current_pose || !context->record->pawn_handle || !target || !context->native_trace ) ) return {};
+			if ( obstruction && !penetrated && context && context->record && context->record->current_pose &&
+				context->record->pawn_handle && target )
 			{
-				return {};
-			}
-
-			// The Windows implementation asks the engine to evaluate all surfaces.
-			// Use the same path for live poses, retaining the final native fire gate;
-			// historical poses are not installed in the native collision model.
-			if ( !penetrated && context && context->record && context->record->current_pose && context->record->pawn_handle && target )
-			{
-				const auto native = velocity::game::observe_native_bullet( -1, start, end + direction * std::min( 8.f, m_weapon_data.range - distance ), skip, context->record->pawn_handle,
-						local_team, m_weapon_data.damage, m_weapon_data.penetration, m_weapon_data.range_modifier, m_weapon_data.range, context->native_trace ? &*context->native_trace : nullptr );
-				if ( native && native->status == 1 ) return {};
-				if ( native && native->status == 0 )
-				{
-					if ( !native->matches_hit( hitgroup, true ) ) return {};
-					if ( !meets_minimum( native->damage ) ) return {};
-					penetrated = true;
+				const auto native = velocity::game::observe_native_bullet( -1, start, target_point ? *target_point : end,
+					skip, context->record->pawn_handle, local_team, m_weapon_data.damage, m_weapon_data.penetration,
+					m_weapon_data.range_modifier, m_weapon_data.range, context->native_trace ? &*context->native_trace : nullptr );
+				if ( native && native->status == 0 ) {
+					if ( native->hitgroup != hitgroup || !meets_minimum(native->damage) ) return 0.f;
+					penetrated = native->penetrated;
 					return native->damage;
 				}
+				if ( native && native->status == 1 ) return 0.f;
+				if ( context->require_native_penetration ) return {};
 			}
-			if ( context && context->require_native_penetration ) return {};
+			if ( obstruction && context && context->require_native_penetration ) return {};
+			if ( trace->all_solid ) return 0.f;
+			damage *= std::pow( m_weapon_data.range_modifier, ( trace->end - current ).length( ) / 500.f );
+			if ( !meets_minimum(damage) ) return 0.f;
+			if ( !obstruction ) return damage >= 1 ? damage : 0.f;
+			if ( !remaining || m_weapon_data.penetration <= 0 || ( trace->end - start ).length( ) > 3000 ) return 0.f;
 
 			const auto entry = velocity::game::read_ballistic_surface( trace->surface );
 			if ( !entry ) return {};
 			// This is already a hard rejection after exit discovery; reject before
 			// the reverse-ray search when the entry alone is impenetrable.
-			if ( entry->penetration < .1f ) return {};
+			if ( entry->penetration < .1f ) return 0.f;
 			const auto exit = surface_exit( *backend, *trace, direction, skip, mask, layer );
 			const auto leaving = exit ? velocity::game::read_ballistic_surface( exit->surface ) : std::nullopt;
 			if ( !exit ) return {};
 			if ( !leaving ) return {};
-			if ( entry->penetration < .1f || leaving->penetration < .1f ) return {};
+			if ( entry->penetration < .1f || leaving->penetration < .1f ) return 0.f;
 			auto modifier = ( entry->penetration + leaving->penetration ) * .5f;
 			auto damage_modifier = entry->damage;
 			if ( entry->material == 'Y' || entry->material == 'G' ) { modifier = 3; damage_modifier = .05f; }
@@ -138,10 +135,11 @@ namespace features::combat {
 			}
 			const auto thickness = ( exit->end - trace->end ).length_sqr( );
 			const auto lost = std::max( 0.f, damage * damage_modifier + 3.75f / m_weapon_data.penetration * ( 3.f / modifier ) + thickness / ( 24.f * modifier ) );
-			if ( !std::isfinite( lost ) || lost >= damage ) return {};
+			if ( !std::isfinite(lost) ) return {};
+			if ( lost >= damage ) return 0.f;
 			damage -= lost;
 			damage *= std::pow( m_weapon_data.range_modifier, std::sqrt( thickness ) / 500.f );
-			if ( !meets_minimum(damage) ) return {};
+			if ( !meets_minimum(damage) ) return 0.f;
 			current = exit->end + direction * .03125f;
 			if ( ( current - start ).dot( direction ) >= distance ) return {};
 			penetrated = true;
@@ -157,14 +155,16 @@ namespace features::combat {
 			return;
 		}
 
-		m_weapon_data = weapon_data{
-			.damage = static_cast<float>( memory::safe_read<int>( weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_nDamage" } ) ).value_or( 0 ) ),
-			.penetration = memory::safe_read<float>( weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flPenetration" } ) ).value_or( 0.0f ),
-			.range_modifier = memory::safe_read<float>( weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flRangeModifier" } ) ).value_or( 0.0f ),
-			.range = memory::safe_read<float>( weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flRange" } ) ).value_or( 0.0f ),
-			.armor_ratio = memory::safe_read<float>( weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flArmorRatio" } ) ).value_or( 0.0f ),
-			.headshot_multiplier = memory::safe_read<float>( weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flHeadshotMultiplier" } ) ).value_or( 0.0f )
-		};
+		const auto damage=memory::safe_read<int>(weapon_vdata+combat_offset({"CCSWeaponBaseVData","m_nDamage"}));
+		const auto penetration=memory::safe_read<float>(weapon_vdata+combat_offset({"CCSWeaponBaseVData","m_flPenetration"}));
+		const auto range_modifier=memory::safe_read<float>(weapon_vdata+combat_offset({"CCSWeaponBaseVData","m_flRangeModifier"}));
+		const auto range=memory::safe_read<float>(weapon_vdata+combat_offset({"CCSWeaponBaseVData","m_flRange"}));
+		const auto armor=memory::safe_read<float>(weapon_vdata+combat_offset({"CCSWeaponBaseVData","m_flArmorRatio"}));
+		const auto head=memory::safe_read<float>(weapon_vdata+combat_offset({"CCSWeaponBaseVData","m_flHeadshotMultiplier"}));
+		if (!damage || *damage<=0 || !penetration || !range_modifier || !range || !armor || !head) return;
+		for (float value : {*penetration,*range_modifier,*range,*armor,*head}) if (!std::isfinite(value) || value<0.f) return;
+		if (*range<=0.f || *range_modifier<=0.f || *range_modifier>1.f) return;
+		m_weapon_data={true,float(*damage),*penetration,*range_modifier,*range,*armor,*head};
 	}
 
 	shared::penetration::run_context shared::penetration::prepare_target( std::uintptr_t target_pawn, lagcomp::record* record ) const
@@ -186,125 +186,94 @@ namespace features::combat {
 			}
 		}
 
-		ctx.target_armor = memory::safe_read<int>( target_pawn + combat_offset( { "C_CSPlayerPawn", "m_ArmorValue" } ) ).value_or( 0 );
-		ctx.target_team = memory::safe_read<std::uint8_t>( target_pawn + combat_offset( { "C_BaseEntity", "m_iTeamNum" } ) ).value_or( 0 );
-
-		if ( ctx.target_armor > 0 )
-		{
-			const auto services = memory::safe_read<std::uintptr_t>( target_pawn + combat_offset( { "C_BasePlayerPawn", "m_pItemServices" } ) ).value_or( 0 );
-			if ( services )
-			{
-				ctx.has_helmet = memory::safe_read<bool>( services + combat_offset( { "CCSPlayer_ItemServices", "m_bHasHelmet" } ) ).value_or( false );
-			}
+		if (!record || record->bone_count<=0 || record->bone_count>128 || ctx.hitboxes.count<=0 || ctx.hitboxes.count>20) return ctx;
+		for (const auto& box:ctx.hitboxes) {
+			if (box.bone<0 || box.bone>=record->bone_count) return ctx;
+			const auto& bone=record->bones[box.bone];
+			if (!plausible_hitbox_bone(record->origin,bone.position) || !finite_vector(box.mins) || !finite_vector(box.maxs) ||
+				!std::isfinite(box.radius) || box.radius<0.f) return ctx;
+			auto rotation=box.translation_only ? math::quaternion{} : bone.rotation;
+			if (!std::isfinite(rotation.x) || !std::isfinite(rotation.y) || !std::isfinite(rotation.z) || !std::isfinite(rotation.w)) return ctx;
+			auto& shape=ctx.geometry[ctx.geometry_count++];
+			shape.start=rotation.rotate_vector(box.mins)+bone.position;
+			shape.end=rotation.rotate_vector(box.maxs)+bone.position;
+			shape.position=bone.position; shape.mins=box.mins; shape.maxs=box.maxs;
+			shape.radius=box.radius; shape.index=box.index;
+			shape.inverse=rotation; shape.inverse.x=-rotation.x; shape.inverse.y=-rotation.y; shape.inverse.z=-rotation.z;
 		}
-
-		const auto& convars = velocity::game::latest_convars( );
-		ctx.scales = damage_scales{
-			.ct_head = convars.damage_scale_ct_head.value_or( 1.0f ),
-			.t_head = convars.damage_scale_t_head.value_or( 1.0f ),
-			.ct_body = convars.damage_scale_ct_body.value_or( 1.0f ),
-			.t_body = convars.damage_scale_t_body.value_or( 1.0f )
-		};
-
-		ctx.armor_ratio = m_weapon_data.armor_ratio;
-		ctx.headshot_multiplier = m_weapon_data.headshot_multiplier;
+		const auto armor=memory::safe_read<int>(target_pawn+combat_offset({"C_CSPlayerPawn","m_ArmorValue"}));
+		const auto team=memory::safe_read<std::uint8_t>(target_pawn+combat_offset({"C_BaseEntity","m_iTeamNum"}));
+		if (!armor || *armor<0 || !team || *team<2 || *team>3 || !m_weapon_data.valid) return ctx;
+		ctx.target_armor=*armor; ctx.target_team=*team;
+		if (*armor>0) {
+			const auto services=memory::safe_read<std::uintptr_t>(target_pawn+combat_offset({"C_BasePlayerPawn","m_pItemServices"}));
+			const auto helmet=services && *services ? memory::safe_read<bool>(*services+combat_offset({"CCSPlayer_ItemServices","m_bHasHelmet"})) : std::nullopt;
+			if (!helmet) return ctx;
+			ctx.has_helmet=*helmet;
+		}
+		const auto cv=velocity::game::latest_convars();
+		if (!cv.damage_scale_ct_head || !cv.damage_scale_t_head || !cv.damage_scale_ct_body || !cv.damage_scale_t_body) return ctx;
+		for (float value : {*cv.damage_scale_ct_head,*cv.damage_scale_t_head,*cv.damage_scale_ct_body,*cv.damage_scale_t_body})
+			if (!std::isfinite(value) || value<0.f) return ctx;
+		ctx.scales={*cv.damage_scale_ct_head,*cv.damage_scale_t_head,*cv.damage_scale_ct_body,*cv.damage_scale_t_body};
+		ctx.armor_ratio=m_weapon_data.armor_ratio; ctx.headshot_multiplier=m_weapon_data.headshot_multiplier;
+		ctx.damage_known=true;
 
 		return ctx;
 	}
 
 	bool shared::penetration::run( const math::vector3& start, const math::vector3& end, const run_context& ctx, std::uintptr_t local_pawn, int local_team, result& out, std::uint64_t mask, std::uint8_t layer, float minimum_damage, int required_hitgroup, velocity::game::trace_line_batch* line_batch ) const
 	{
-		out = {};
-		if ( m_weapon_data.damage <= 0.0f )
+		const auto result = evaluate(start, end, ctx, local_pawn, local_team, mask, layer, minimum_damage, required_hitgroup, line_batch);
+		out = result.value_or(penetration::result{});
+		return result && result->damage > 0.f;
+	}
+
+	std::optional<shared::penetration::result> shared::penetration::evaluate( const math::vector3& start, const math::vector3& end, const run_context& ctx, std::uintptr_t local_pawn, int local_team, std::uint64_t mask, std::uint8_t layer, float minimum_damage, int required_hitgroup, velocity::game::trace_line_batch* line_batch, bool trace_world ) const
+	{
+		result out{};
+		if ( !ctx.damage_known || !m_weapon_data.valid || !ctx.record || !ctx.record->valid || ctx.record->bone_count <= 0 || ctx.record->bone_count > 128 ||
+			ctx.hitboxes.count <= 0 || ctx.hitboxes.count > 20 || !finite_vector(start) || !finite_vector(end) ||
+			!std::isfinite(m_weapon_data.damage) || m_weapon_data.damage <= 0.f )
 		{
-			return false;
+			return {};
 		}
 
 		const auto delta = end - start;
 		const auto distance = delta.length( );
-		if ( distance <= 0.001f || distance > m_weapon_data.range )
+		if ( distance <= 0.001f || distance > std::nextafter(m_weapon_data.range,INFINITY) )
 		{
-			return false;
+			return {};
 		}
 
 
 		int actual_hitbox = -1;
 		float closest_hitbox_fraction = 1.0f;
 
-		if ( ctx.record && ctx.hitboxes.count > 0 )
-		{
-			for ( const auto& hitbox : ctx.hitboxes )
-			{
-				if ( hitbox.bone < 0 || hitbox.bone >= ctx.record->bone_count )
-				{
-					continue;
-				}
-
-				auto bone = ctx.record->bones[ hitbox.bone ];
-				if ( !plausible_hitbox_bone( ctx.record->origin, bone.position ) ) continue;
-				if ( hitbox.translation_only ) bone.rotation = {};
-				float fraction = 1.0f;
-				bool intersects = false;
-
-				if ( hitbox.radius > 0.001f )
-				{
-					const auto capsule_start = bone.rotation.rotate_vector( hitbox.mins ) + bone.position;
-					const auto capsule_end = bone.rotation.rotate_vector( hitbox.maxs ) + bone.position;
-					intersects = g_shared.ray_vs_capsule( start, delta, capsule_start, capsule_end, hitbox.radius, fraction );
-				}
-				else
-				{
-					auto inverse = bone.rotation;
-					inverse.x = -inverse.x;
-					inverse.y = -inverse.y;
-					inverse.z = -inverse.z;
-
-					const auto local_origin = inverse.rotate_vector( start - bone.position );
-					const auto local_delta = inverse.rotate_vector( delta );
-					float entry = 0.0f;
-					float exit = 1.0f;
-
-					const auto intersect_axis = [ & ]( float origin_comp, float delta_comp, float min_comp, float max_comp ) {
-						if ( std::fabs( delta_comp ) < 1.0e-8f )
-						{
-							return origin_comp >= min_comp && origin_comp <= max_comp;
-						}
-						auto first = ( min_comp - origin_comp ) / delta_comp;
-						auto second = ( max_comp - origin_comp ) / delta_comp;
-						if ( first > second ) std::swap( first, second );
-						entry = std::max( entry, first );
-						exit = std::min( exit, second );
-						return entry <= exit;
-					};
-
-					intersects = intersect_axis( local_origin.x, local_delta.x, hitbox.mins.x, hitbox.maxs.x ) &&
-								 intersect_axis( local_origin.y, local_delta.y, hitbox.mins.y, hitbox.maxs.y ) &&
-								 intersect_axis( local_origin.z, local_delta.z, hitbox.mins.z, hitbox.maxs.z );
-					fraction = entry;
-				}
-
-				if ( intersects && fraction < closest_hitbox_fraction )
-				{
-					closest_hitbox_fraction = fraction;
-					actual_hitbox = hitbox.index;
-				}
+		if (ctx.geometry_count<=0 || ctx.geometry_count>20) return {};
+		for (int i=0;i<ctx.geometry_count;++i) {
+			float fraction=1.f;
+			if (ctx.geometry[i].intersect(start,delta,fraction) && fraction<=closest_hitbox_fraction) {
+				closest_hitbox_fraction=fraction; actual_hitbox=ctx.geometry[i].index;
 			}
 		}
 
 		if ( actual_hitbox < 0 )
 		{
-			return false;
+			return out;
 		}
 
 		const auto hitgroup = velocity::game::hitgroup_from_hitbox( actual_hitbox );
 		if ( required_hitgroup >= 0 && hitgroup != required_hitgroup )
 		{
-			return false;
+			return out;
 		}
 
 		const auto intercept = start + delta * std::min( 1.f, closest_hitbox_fraction + .03125f / distance );
-		const auto damage = this->trace_damage( start, intercept, local_pawn, ctx.target_pawn, out.penetrated, mask, layer, &ctx, hitgroup, minimum_damage, local_team, &end, line_batch );
-		if ( !damage ) { out.penetrated = false; return false; }
+		const auto damage = trace_world
+			? this->trace_damage( start, intercept, local_pawn, ctx.target_pawn, out.penetrated, mask, layer, &ctx, hitgroup, minimum_damage, local_team, &intercept, line_batch )
+			: std::optional{m_weapon_data.damage * std::pow(m_weapon_data.range_modifier, (intercept-start).length()/500.f)};
+		if ( !damage ) return {};
 		const auto current_damage = *damage;
 
 		out.hitbox = actual_hitbox;
@@ -314,8 +283,8 @@ namespace features::combat {
 		scale_damage( out.hitgroup, ctx.target_armor, ctx.has_helmet, ctx.target_team,
 					  ctx.armor_ratio, ctx.headshot_multiplier, ctx.scales, out.damage );
 
-		if ( !std::isfinite( out.damage ) || out.damage <= 0.f ) return false;
-		return true;
+		if ( !std::isfinite(out.damage) || out.damage < 0.f ) return {};
+		return out;
 	}
 
 	bool shared::penetration::can( const math::vector3& start, const math::vector3& direction, float& out_damage, const velocity::game::local_player& local ) const
@@ -369,7 +338,7 @@ namespace features::combat {
 		switch ( hitgroup )
 		{
 		case 1:
-			damage *= ( headshot_multiplier > 0.0f ? headshot_multiplier : 4.0f ) * head_scale;
+			damage *= headshot_multiplier * head_scale;
 			break;
 		case 2:
 		case 4:
@@ -591,8 +560,14 @@ namespace features::combat {
 			}
 			rec.pawn_handle = pawn.handle;
 			rec.current_pose = true;
+			rec.received_time = local->current_time;
 			if ( !records.empty( ) && rec.simulation_time == records.front( ).simulation_time )
 			{
+				rec.received_time = records.front().received_time;
+				rec.broke_lc = records.front().broke_lc;
+				rec.has_prev_kinematics = records.front().has_prev_kinematics;
+				rec.prev_velocity = records.front().prev_velocity;
+				rec.prev_sim_time = records.front().prev_sim_time;
 				records.front( ) = std::move( rec );
 			}
 			else
@@ -858,16 +833,23 @@ namespace features::combat {
 		m_ctx.range = memory::safe_read<float>(
 			m_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flRange" } ) ).value_or( 8192.0f );
 		m_ctx.weapon_type = memory::safe_read<std::uint32_t>(
-			m_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_WeaponType" } ) ).value_or( 0 );
+			m_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_WeaponType" } ) ).value_or( UINT32_MAX );
 		m_ctx.num_bullets = memory::safe_read<int>(
-			m_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_nNumBullets" } ) ).value_or( 1 );
+			m_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_nNumBullets" } ) ).value_or( 0 );
 		m_ctx.recoil_index = memory::safe_read<float>(
-			m_ctx.weapon + combat_offset( { "C_CSWeaponBase", "m_flRecoilIndex" } ) ).value_or( 0.0f );
+			m_ctx.weapon + combat_offset( { "C_CSWeaponBase", "m_flRecoilIndex" } ) ).value_or( INFINITY );
 		m_ctx.weapon_max_speed = memory::safe_read<float>(
-			m_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flMaxSpeed" } ) ).value_or( 250.0f );
+			m_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flMaxSpeed" } ) ).value_or( INFINITY );
 		m_ctx.valid = true;
 
 		m_pen.prepare( m_ctx.weapon_vdata, m_ctx.weapon );
+		if (m_ctx.weapon_type>=cstypes::weapon_type::pistol && m_ctx.weapon_type<=cstypes::weapon_type::lmg) {
+			const auto& data=m_pen.get_weapon_data();
+			m_ctx.valid=data.valid && m_ctx.item_def_idx!=0 && m_ctx.num_bullets>=1 && m_ctx.num_bullets<=32 &&
+				std::isfinite(m_ctx.recoil_index) && m_ctx.recoil_index>=0.f &&
+				std::isfinite(m_ctx.weapon_max_speed) && m_ctx.weapon_max_speed>0.f;
+			if (data.valid) m_ctx.range=data.range;
+		}
 	}
 
 	void shared::invalidate_if_needed( )
@@ -883,10 +865,17 @@ namespace features::combat {
 	}
 
 
-	math::vector2 shared::calculate_spread( int seed, float accuracy, float spread, float recoil_index, int item_def_idx, int num_bullets ) const
+	std::optional<velocity::game::spread_pattern> shared::calculate_pattern( int seed, float accuracy, float spread, float recoil, int item, int bullets, std::optional<int> supplied_mode ) const
 	{
-		const auto mode = item_def_idx == 64 ? memory::safe_read<int>( m_ctx.weapon + combat_offset( { "C_CSWeaponBase", "m_weaponMode" } ) ).value_or( 0 ) : 0;
-		return cached_spread( seed, accuracy, spread, recoil_index, item_def_idx, num_bullets, mode );
+		if ( !m_ctx.valid || !m_ctx.weapon || !velocity::game::combat_bindings_ready() ) return {};
+		const auto mode = supplied_mode ? supplied_mode : memory::safe_read<int>(m_ctx.weapon + combat_offset({"C_CSWeaponBase", "m_weaponMode"}));
+		if ( !mode || *mode<0 || *mode>1 ) return {};
+		return cached_pattern(m_ctx.weapon, seed, accuracy, spread, recoil, item, bullets, *mode);
+	}
+	math::vector2 shared::calculate_spread( int seed, float accuracy, float spread, float recoil, int item, int bullets ) const
+	{
+		const auto pattern = calculate_pattern(seed, accuracy, spread, recoil, item, bullets);
+		return pattern ? pattern->offsets[0] : math::vector2{INFINITY, INFINITY};
 	}
 
 	math::vector3 shared::get_aim_punch( std::uintptr_t local_pawn ) const
@@ -906,47 +895,38 @@ namespace features::combat {
 		if ( samples <= 0 ) return {};
 		auto bone = pose;
 		if ( hitbox.translation_only ) bone.rotation = {};
-		const float total = spread + inaccuracy;
-		if ( total < 0.0001f )
-		{
-			return 1.0f;
-		}
+		if ( !std::isfinite( m_ctx.range ) || m_ctx.range <= 0.f || m_ctx.range > 32768.f ) return {};
+		const bool no_spread = velocity::game::latest_convars( ).weapon_accuracy_nospread.value_or( false ) ||
+			( inaccuracy == 0.f && spread == 0.f );
+		samples = no_spread ? 1 : std::min( samples, 256 );
 		const auto capsule_start = bone.rotation.rotate_vector( hitbox.mins ) + bone.position;
 		const auto capsule_end = bone.rotation.rotate_vector( hitbox.maxs ) + bone.position;
 
 		math::vector3 forward{ }, left{ }, up{ };
 		math::helpers::angle_vectors_left( aim_angle, &forward, &left, &up );
-		const auto mode = m_ctx.item_def_idx == 64 ? memory::safe_read<int>( m_ctx.weapon + combat_offset( { "C_CSWeaponBase", "m_weaponMode" } ) ).value_or( 0 ) : 0;
 
 		int hits = 0;
 		for ( int i = 0; i < samples; ++i )
 		{
-			const auto calc_spread = cached_spread( i, inaccuracy, spread, m_ctx.recoil_index, m_ctx.item_def_idx, m_ctx.num_bullets, mode );
+			const auto calc_spread = no_spread ? math::vector2{} :
+				calculate_spread( i, inaccuracy, spread, m_ctx.recoil_index, m_ctx.item_def_idx, m_ctx.num_bullets );
 			if ( !std::isfinite( calc_spread.x ) || !std::isfinite( calc_spread.y ) ) return {};
 			const auto direction = ( forward + ( left * calc_spread.x ) + ( up * calc_spread.y ) ).normalized( );
 			if ( !finite_vector( direction ) ) return {};
-			const auto ray_end = direction * 8192.0f;
+			const auto ray_end = direction * m_ctx.range;
 
 			bool hit = false;
 			if ( is_capsule )
 			{
 				float fraction = 1.0f;
-				// Evaluate hitchance against a slightly inset capsule so grazing rim rays don't inflate HC
-				const float eval_radius = std::max( hitbox.radius * 0.70f, hitbox.radius * 0.90f - 0.25f );
-				hit = ray_vs_capsule( shoot_position, ray_end, capsule_start, capsule_end, eval_radius, fraction );
+				hit = ray_vs_capsule( shoot_position, ray_end, capsule_start, capsule_end, hitbox.radius, fraction );
 			}
 			else
 			{
 				auto inverse = bone.rotation; inverse.x = -inverse.x; inverse.y = -inverse.y; inverse.z = -inverse.z;
 				const auto origin = inverse.rotate_vector( shoot_position - bone.position ), ray = inverse.rotate_vector( ray_end );
-				float enter = 0, leave = 1;
-				const auto axis = [ & ]( float position, float delta, float minimum, float maximum ) {
-					if ( std::abs( delta ) < 1e-8f ) return position >= minimum && position <= maximum;
-					auto first = ( minimum - position ) / delta, second = ( maximum - position ) / delta;
-					if ( first > second ) std::swap( first, second );
-					enter = std::max( enter, first ); leave = std::min( leave, second ); return enter <= leave;
-				};
-				hit = axis( origin.x, ray.x, hitbox.mins.x, hitbox.maxs.x ) && axis( origin.y, ray.y, hitbox.mins.y, hitbox.maxs.y ) && axis( origin.z, ray.z, hitbox.mins.z, hitbox.maxs.z );
+				float fraction{};
+				hit = segment_box( origin, ray, hitbox.mins, hitbox.maxs, fraction );
 			}
 
 			if ( hit )
@@ -1045,9 +1025,8 @@ namespace features::combat {
 
 	float shared::get_air_inaccuracy( float vertical_speed, float jump_initial, float jump_apex ) const
 	{
-		constexpr float sqrt_threshold = 17.37795666f;
-		const float val = ( ( std::sqrt( std::fabs( vertical_speed ) ) - sqrt_threshold * 0.25f ) * ( jump_initial - jump_apex ) ) / ( sqrt_threshold * 0.75f ) + jump_apex;
-		return std::clamp( val, 0.0f, jump_initial * 2.0f );
+		const auto impulse=velocity::game::latest_convars().jump_impulse;
+		return impulse ? jump_inaccuracy(vertical_speed,jump_initial,jump_apex,*impulse).value_or(INFINITY) : INFINITY;
 	}
 
 	bool shared::can_shoot( velocity::game::native_command* cmd, std::uintptr_t local_controller, bool check_next_attack ) const
@@ -1063,7 +1042,7 @@ namespace features::combat {
 		}
 		if ( !check_next_attack ) return true;
 		const auto tick = memory::safe_read<int>( local_controller + combat_offset( { "CBasePlayerController", "m_nTickBase" } ) );
-		if ( !tick || *tick < m_last_shoot_tick + 2 ) return false;
+		if ( !tick || std::int64_t(*tick)-m_last_shoot_tick < 2 ) return false;
 		const auto* base = proto::impl_ptr<proto::base_usercmd_pb>( cmd->message.m_base );
 		const auto client_tick = base ? base->m_client_tick : *tick;
 		if ( m_ctx.weapon_type == cstypes::weapon_type::knife )
@@ -1073,27 +1052,11 @@ namespace features::combat {
 			const auto secondary = memory::safe_read<int>( m_ctx.weapon + combat_offset( { "C_BasePlayerWeapon", "m_nNextSecondaryAttackTick" } ) );
 			return secondary && ( client_tick >= *next || client_tick >= *secondary );
 		}
-		// On weapon change the local cycle timer has no history yet. Respect the
-		// weapon's initial ready tick before accepting the first shot. Once we
-		// have fired, prediction can leave that networked tick stale, so the
-		// per-weapon local cycle below remains authoritative for later shots.
-		if ( m_last_fire_time < 0.f )
-		{
-			const auto next = memory::safe_read<int>( m_ctx.weapon + combat_offset( { "C_BasePlayerWeapon", "m_nNextPrimaryAttackTick" } ) );
-			if ( next && *next > 0 && client_tick < *next ) return false;
-		}
-		if ( m_ctx.weapon_vdata && m_last_fire_time >= 0.0f )
-		{
-			const auto cycle = memory::safe_read<float>( m_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flCycleTime" } ) );
-			// current_time can lag tick_base by a tick; a boundary-equal command
-			// was sometimes sent before the weapon actually finished its cycle.
-			// Give the server one tick of margin instead of generating a dry shot.
-			if ( cycle && std::isfinite( *cycle ) && *cycle > 0.0f && m_ctx.current_time < m_last_fire_time + *cycle + cstypes::tick_interval ) return false;
-		}
-		// Linux prediction leaves this networked tick stale after a local shot.
-		// The local cycle gate above is the usable firearm cooldown; applying the
-		// stale tick as a second gate makes every later shot intermittent.
-		return true;
+		const auto next=memory::safe_read<int>(m_ctx.weapon+combat_offset({"C_BasePlayerWeapon","m_nNextPrimaryAttackTick"}));
+		if (!next) return false;
+		const auto cycle=m_ctx.weapon_vdata ? memory::safe_read<float>(m_ctx.weapon_vdata+combat_offset({"CCSWeaponBaseVData","m_flCycleTime"})) : std::nullopt;
+		return primary_ready(client_tick,*next,*tick,m_last_shoot_tick,m_ctx.current_time,m_last_fire_time,cycle);
+
 	}
 
 	bool shared::is_max_accuracy( float inaccuracy ) const
@@ -1105,6 +1068,10 @@ namespace features::combat {
 		if ( !pawn || !local ) return false;
 		const auto flags = memory::safe_read<std::uint32_t>( pawn->object + combat_offset( { "C_BaseEntity", "m_fFlags" } ) );
 		if ( !flags ) return false;
+		if ((*flags & 1u)!=0) {
+			const auto stationary=get_inaccuracy_at_velocity(pawn->object,{});
+			if (!std::isfinite(stationary) || stationary<0.f || inaccuracy>std::nextafter(stationary,INFINITY)) return false;
+		}
 		float apex = 0.f, penalty = 0.f;
 		if ( !( *flags & 1 ) )
 		{
@@ -1113,7 +1080,7 @@ namespace features::combat {
 			if ( !air || !current ) return false;
 			apex = *air; penalty = *current;
 		}
-		return maximum_accuracy( ( *flags & 1 ) != 0, ( *flags & 4 ) != 0,
+		return maximum_accuracy( ( *flags & 1 ) != 0, ( *flags & 2 ) != 0,
 			m_ctx.weapon_type == cstypes::weapon_type::sniper, m_ctx.is_scoped,
 			local->velocity.length_2d( ), m_ctx.weapon_max_speed, inaccuracy, apex, penalty );
 	}
@@ -1122,90 +1089,7 @@ namespace features::combat {
 								 const math::vector3& capsule_a, const math::vector3& capsule_b,
 								 float radius, float& out_fraction ) const
 	{
-		if ( !valid_capsule_ray( ray_origin, ray_dir, capsule_a, capsule_b, radius ) ) return false;
-		const auto ab = capsule_b - capsule_a;
-		const auto ab_sq = ab.dot( ab );
-		const auto oc = ray_origin - capsule_a;
-		const auto dir_sq = ray_dir.dot( ray_dir );
-
-		if ( dir_sq < 1e-8f )
-		{
-			return false;
-		}
-
-		float best_t = 1.0f;
-		bool hit = false;
-
-		if ( ab_sq > 1e-8f )
-		{
-			const float m = ab.dot( ray_dir ) / ab_sq;
-			const float n = ab.dot( oc ) / ab_sq;
-
-			const auto d_perp = ray_dir - ab * m;
-			const auto oc_perp = oc - ab * n;
-
-			const auto a = d_perp.dot( d_perp );
-			const auto half_b = d_perp.dot( oc_perp );
-			const auto c = oc_perp.dot( oc_perp ) - radius * radius;
-
-			if ( a > 1e-8f )
-			{
-				const auto disc = half_b * half_b - a * c;
-				if ( disc >= 0.0f )
-				{
-					const auto sqrt_disc = std::sqrt( disc );
-					for ( int r = 0; r < 2; ++r )
-					{
-						const auto t = ( -half_b + ( r == 0 ? -sqrt_disc : sqrt_disc ) ) / a;
-						if ( t < 0.0f || t >= best_t ) continue;
-
-						const auto s = m * t + n;
-						if ( s >= 0.0f && s <= 1.0f )
-						{
-							best_t = t;
-							hit = true;
-							break;
-						}
-					}
-				}
-			}
-		}
-
-		const math::vector3 caps[]{ capsule_a, capsule_b };
-		for ( int i = 0; i < 2; ++i )
-		{
-			const auto co = ray_origin - caps[ i ];
-			const auto half_b = co.dot( ray_dir );
-			const auto c = co.dot( co ) - radius * radius;
-			const auto disc = half_b * half_b - dir_sq * c;
-
-			if ( disc < 0.0f ) continue;
-			const auto sqrt_disc = std::sqrt( disc );
-
-			for ( int r = 0; r < 2; ++r )
-			{
-				const auto t = ( -half_b + ( r == 0 ? -sqrt_disc : sqrt_disc ) ) / dir_sq;
-				if ( t < 0.0f || t >= best_t ) continue;
-
-				if ( ab_sq > 1e-8f )
-				{
-					const auto hit_point = ray_origin + ray_dir * t - caps[ i ];
-					const auto sign = i == 0 ? -1.0f : 1.0f;
-					if ( sign * ab.dot( hit_point ) < 0.0f ) continue;
-				}
-
-				best_t = t;
-				hit = true;
-				break;
-			}
-		}
-
-		if ( hit )
-		{
-			out_fraction = best_t;
-		}
-
-		return hit;
+		return segment_capsule( ray_origin, ray_dir, capsule_a, capsule_b, radius, out_fraction );
 	}
 
 	void shared::apply_backtrack( proto::csgo_usercmd_pb& user_cmd, const lagcomp::record& rec, int target_ent_index )

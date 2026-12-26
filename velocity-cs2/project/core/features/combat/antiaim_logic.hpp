@@ -18,12 +18,32 @@ namespace features::combat::antiaim_logic {
 		pitch_mode pitch{pitch_mode::none};
 		bool at_target{}, avoid_backstab{}, compensate_roll{};
 		float custom_yaw{};
+		std::optional<float> spin_yaw;
 		int manual_side{};
 		std::optional<float> cover_yaw;
 	};
 	struct result { math::vector3 angles{}; float indicator_yaw{}; };
 	struct surface_sample { float penetration{}, damage{ .16f }; std::uint16_t material{}; };
 	inline float normalize_yaw(float yaw) { return std::remainder(yaw, 360.f); }
+	// Use simulation time, so prediction replay does not advance the phase.
+	inline std::optional<float> spin_angle( double time, float degrees_per_second )
+	{
+		if ( !std::isfinite( time ) || time < 0.0 || !std::isfinite( degrees_per_second ) ) return {};
+		const double speed = std::clamp( degrees_per_second, 30.f, 1440.f );
+		return float( std::remainder( std::fmod( time, 360.0 / speed ) * speed, 360.0 ) );
+	}
+	inline math::vector3 hide_shot_angles( const math::vector3& shot, const std::optional<math::vector3>& pose, int mode )
+	{
+		if ( !pose || !std::isfinite( pose->x ) || !std::isfinite( pose->y ) ) return shot;
+		auto out = *pose;
+		out.x = std::clamp( out.x, -89.f, 89.f );
+		out.y = normalize_yaw( out.y );
+		// Roll belongs to the spread solution and must survive a base-pose edit.
+		out.z = shot.z;
+		if ( mode == 1 ) out.y = normalize_yaw( shot.y + 180.f );
+		if ( mode == 2 && std::abs( normalize_yaw( pose->y - shot.y ) ) <= 45.f ) return shot;
+		return out;
+	}
 
 	inline float penetration_remaining( float damage, float weapon_penetration, const surface_sample& entry, const surface_sample& exit, float thickness_sqr )
 	{
@@ -203,7 +223,7 @@ namespace features::combat::antiaim_logic {
 			if (std::isfinite(score) && score < threat) { threat=score; threat_yaw=angle.y-180.f; }
 		}
 		if (knife_yaw) { out.indicator_yaw=normalize_yaw(*knife_yaw); out.angles.y=out.indicator_yaw; return out; }
-		float yaw = cfg.at_target ? threat_yaw.value_or(view.y-180.f) : view.y+cfg.custom_yaw;
+		float yaw = cfg.spin_yaw.value_or( cfg.at_target ? threat_yaw.value_or(view.y-180.f) : view.y+cfg.custom_yaw );
 		if ( cfg.manual_side ) yaw += std::clamp( cfg.manual_side, -1, 1 ) * 90.f;
 		else if ( cfg.cover_yaw ) yaw = *cfg.cover_yaw;
 		out.indicator_yaw=normalize_yaw(yaw);

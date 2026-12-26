@@ -14,7 +14,7 @@ namespace features::combat {
 		return finite_vector( origin ) && finite_vector( direction ) && finite_vector( a ) && finite_vector( b ) &&
 			std::isfinite( radius ) && radius > 0.f;
 	}
-	inline bool maximum_accuracy( bool grounded, bool crouched, bool sniper, bool scoped,
+	inline bool maximum_accuracy( bool grounded, bool, bool sniper, bool scoped,
 		float speed, float max_speed, float inaccuracy, float jump_apex, float penalty )
 	{
 		if ( !std::isfinite( speed ) || !std::isfinite( max_speed ) || !std::isfinite( inaccuracy ) ||
@@ -22,9 +22,7 @@ namespace features::combat {
 		if ( grounded )
 		{
 			if ( !sniper ) return speed <= max_speed * .34f;
-			if ( !scoped ) return false;
-			if ( crouched ) return std::floor( inaccuracy * 300.f ) / 300.f < inaccuracy;
-			return speed <= .1f && std::floor( inaccuracy * 170.f ) / 170.f < inaccuracy;
+			return scoped && speed <= .1f;
 		}
 		return std::isfinite( jump_apex ) && std::isfinite( penalty ) && jump_apex >= 0.f && penalty >= 0.f &&
 			inaccuracy <= penalty + jump_apex + .001f;

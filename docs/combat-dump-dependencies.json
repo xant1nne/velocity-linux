@@ -1,0 +1,544 @@
+{
+  "source": "User-supplied second-dump-audit-20261205.rar",
+  "rvas_are_reference_only": true,
+  "linux_native_abi_added": false,
+  "compiled": false,
+  "game_verified": false,
+  "disk_coefficient_comparison": {
+    "points": 64,
+    "coefficients": 128,
+    "max_absolute_error": 6.8613524793481595e-06,
+    "tolerance": 1e-05
+  },
+  "functions": [
+    {
+      "rva": "0x149c60",
+      "reference": "recovered/functions/149c60.c",
+      "sha256": "0bb8b3fbe4edf51e6c450a1b04ad449d0e3d9894a68909f02fc3379f406f5af6",
+      "direct_calls": [
+        "0x38e20",
+        "0xe9ed0",
+        "0xe9ef0",
+        "0xea6a0",
+        "0xea830",
+        "0x142140",
+        "0x142380",
+        "0x142420",
+        "0x145ba0",
+        "0x145ca0",
+        "0x145ef0",
+        "0x158690",
+        "0x158820",
+        "0x158ae0",
+        "0x158bc0",
+        "0x159270",
+        "0x1593c0",
+        "0x159440",
+        "0x159510",
+        "0x159680",
+        "0x15a690",
+        "0x15a720",
+        "0x15a7e0",
+        "0x15ab80",
+        "0x15b5e0",
+        "0x168e00",
+        "0x168e70",
+        "0x16d500",
+        "0x16de00",
+        "0x16e030",
+        "0x16ed00",
+        "0x17f250",
+        "0x186ec0",
+        "0x18a660",
+        "0x18bd40",
+        "0x18bfe0",
+        "0x18c180",
+        "0x18c450",
+        "0x361ab0",
+        "0x3aa440",
+        "0x3cfe00",
+        "0x3cfee0",
+        "0x3d00f0",
+        "0x3d0310",
+        "0x4a5f80",
+        "0x4a5f90",
+        "0x4a5fb0"
+      ],
+      "decompiler_warnings": [
+        "Removing unreachable block (ram,0x01721014a1ae)",
+        "Type propagation algorithm not settling",
+        "Globals starting with '_' overlap smaller symbols at the same address",
+        "Read-only address (ram,0x0172105801b0) is written",
+        "Read-only address (ram,0x0172105801b0) is written",
+        "Subroutine does not return",
+        "Subroutine does not return",
+        "Subroutine does not return",
+        "Subroutine does not return"
+      ]
+    },
+    {
+      "rva": "0x1518f0",
+      "reference": "recovered/functions/1518f0.c",
+      "sha256": "e3e9cc2ad73eed8ab103a3cab9ea748db227636b4ac7d481b0d6b33edd8e3cf4",
+      "direct_calls": [
+        "0x7890",
+        "0x38e20",
+        "0xe9ef0",
+        "0xea6a0",
+        "0x10bd80",
+        "0x11e070",
+        "0x11fab0",
+        "0x124a60",
+        "0x126400",
+        "0x140550",
+        "0x1408d0",
+        "0x140a10",
+        "0x1411d0",
+        "0x142380",
+        "0x145ba0",
+        "0x145ca0",
+        "0x145ef0",
+        "0x157e70",
+        "0x159680",
+        "0x15f630",
+        "0x163b40",
+        "0x16ed00",
+        "0x18c450",
+        "0x18ead0",
+        "0x18ff80",
+        "0x1906c0",
+        "0x3aa440",
+        "0x3cfe00",
+        "0x3cfee0",
+        "0x3d00f0",
+        "0x3d0310",
+        "0x4a5f80",
+        "0x4a5fb0"
+      ],
+      "decompiler_warnings": [
+        "Type propagation algorithm not settling",
+        "Subroutine does not return",
+        "Subroutine does not return",
+        "Subroutine does not return",
+        "Subroutine does not return",
+        "Subroutine does not return",
+        "Subroutine does not return"
+      ]
+    },
+    {
+      "rva": "0x158bc0",
+      "reference": "recovered/functions/158bc0.c",
+      "sha256": "38adf5fa87e200b863d2d145af15782a40610c81344cdc8970dbfe63f2751400",
+      "direct_calls": [
+        "0x391f0",
+        "0x142380",
+        "0x142bb0",
+        "0x142c30",
+        "0x144170",
+        "0x145ca0",
+        "0x145ef0",
+        "0x157e70",
+        "0x18c7c0",
+        "0x3d00f0",
+        "0x3d0310",
+        "0x4a5e80",
+        "0x4a5fb0",
+        "0x4a6040"
+      ],
+      "decompiler_warnings": [
+        "Subroutine does not return"
+      ]
+    },
+    {
+      "rva": "0x16e030",
+      "reference": "recovered/functions/16e030.c",
+      "sha256": "8c271f678e1c1b4cb7dfcd6d76f82336c240223672d46770ad6782c4eeb7320d",
+      "direct_calls": [
+        "0x144170",
+        "0x144410",
+        "0x1704b0",
+        "0x170d70",
+        "0x171110",
+        "0x17aed0",
+        "0x17b500",
+        "0x3aa440",
+        "0x3cfee0",
+        "0x3d00f0",
+        "0x3d0310"
+      ],
+      "decompiler_warnings": [
+        "Subroutine does not return"
+      ]
+    },
+    {
+      "rva": "0x1704b0",
+      "reference": "recovered/functions/1704b0.c",
+      "sha256": "d70ea9130a8c487009312ed6a3466f27d7d142ca2491faf50f2bf6eb33801bbd",
+      "direct_calls": [
+        "0x1709d0",
+        "0x170b60",
+        "0x4a5f40",
+        "0x4a5f80",
+        "0x4a60b0"
+      ],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x170d70",
+      "reference": "recovered/functions/170d70.c",
+      "sha256": "48a68d38ab9857a29d4251652d3dc34925235fca20a11842abb4102636f6bce9",
+      "direct_calls": [
+        "0x171390"
+      ],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x171110",
+      "reference": "recovered/functions/171110.c",
+      "sha256": "5786512ca71be1457ac29d2bfdbad9ca26224a77b8cfcc2554b431111a10660c",
+      "direct_calls": [
+        "0x37240",
+        "0x1714c0",
+        "0x172a60",
+        "0x175460",
+        "0x3cfee0"
+      ],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x172a60",
+      "reference": "recovered/functions/172a60.c",
+      "sha256": "810187e8fd774713971cd06a17bcac2b9eafa5eb31e6e70c417c41b8010e27c1",
+      "direct_calls": [
+        "0x177cb0",
+        "0x178af0",
+        "0x17ad70",
+        "0x3cfee0",
+        "0x4a5e00",
+        "0x4a5e30",
+        "0x4a5e70",
+        "0x4a5ee0",
+        "0x4a5f00",
+        "0x4a6030",
+        "0x4a6060"
+      ],
+      "decompiler_warnings": [
+        "Globals starting with '_' overlap smaller symbols at the same address",
+        "Read-only address (ram,0x0172105808c0) is written"
+      ]
+    },
+    {
+      "rva": "0x177cb0",
+      "reference": "recovered/functions/177cb0.c",
+      "sha256": "412f57b8e8e5571a64e57c49a77e35a3e2ce1b77fc3fe193ebd4087b5e7dd6a8",
+      "direct_calls": [
+        "0x178c10",
+        "0x179470",
+        "0x179580",
+        "0x3cfe00",
+        "0x3cfee0",
+        "0x4a5ee0",
+        "0x4a5f80"
+      ],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x175460",
+      "reference": "recovered/functions/175460.c",
+      "sha256": "d43ecf5146992d49efca2c3602a5423f274ebc874a3f30f420995a5df8bcbe18",
+      "direct_calls": [
+        "0x37f40",
+        "0x1789c0"
+      ],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x17aed0",
+      "reference": "recovered/functions/17aed0.c",
+      "sha256": "58e8b0114dfe52c37dcee08f47e3ef1d1b6a13f0049940cfcf60d5ddaea2ecb2",
+      "direct_calls": [
+        "0x6c880",
+        "0x17c240",
+        "0x17c360",
+        "0x17c450",
+        "0x17caa0",
+        "0x3cfe00",
+        "0x3cfee0",
+        "0x4a5fa0"
+      ],
+      "decompiler_warnings": [
+        "Subroutine does not return"
+      ]
+    },
+    {
+      "rva": "0x17b500",
+      "reference": "recovered/functions/17b500.c",
+      "sha256": "a353c9bd8d9030176d77f7ed7e40ef4d81fc496c9f5d6d9d7fc81a28906183cf",
+      "direct_calls": [
+        "0x37c90",
+        "0x17cf60",
+        "0x17eef0",
+        "0x17f010",
+        "0x17f250",
+        "0x17f4c0",
+        "0x17fbe0",
+        "0x17fce0",
+        "0x185d40",
+        "0x4a5e40",
+        "0x4a5fa0",
+        "0x4a60c0"
+      ],
+      "decompiler_warnings": [
+        "Globals starting with '_' overlap smaller symbols at the same address",
+        "Read-only address (ram,0x017210580ef0) is written"
+      ]
+    },
+    {
+      "rva": "0x17f4c0",
+      "reference": "recovered/functions/17f4c0.c",
+      "sha256": "30c51df117d7cc24832a3c4fc5a5263d0d8eb8409d1222a3af4b3bd187a7afea",
+      "direct_calls": [
+        "0x39fa0",
+        "0x1462c0",
+        "0x186270",
+        "0x4a5fa0"
+      ],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x186ec0",
+      "reference": "recovered/functions/186ec0.c",
+      "sha256": "93b9b16386fbfa2fe19425ef5c9a84157b77f63235774245d62f0f90705ae08a",
+      "direct_calls": [
+        "0x175920",
+        "0x17f250",
+        "0x1873d0",
+        "0x1874c0",
+        "0x4a5e60"
+      ],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x37c90",
+      "reference": "recovered/functions/37c90.c",
+      "sha256": "0ff7c22e8ab5231ec38642132e552689f6fe2cb2ce790bf310229a95f28c2dba",
+      "direct_calls": [
+        "0x37f40",
+        "0x38220",
+        "0x1424c0",
+        "0x4a5e90"
+      ],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x38220",
+      "reference": "recovered/functions/38220.c",
+      "sha256": "7c4c6aa52b0eaba41417b6fa4bdf1085220baa8669f8196f5241c3a58500fe8c",
+      "direct_calls": [
+        "0x38590",
+        "0x1427d0",
+        "0x1428a0",
+        "0x142b10",
+        "0x3d221c",
+        "0x4a5fa0"
+      ],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x38590",
+      "reference": "recovered/functions/38590.c",
+      "sha256": "e1afab16c40628bf72d1f492224ed282921033014d9ebae0dd3fb9e9555ec620",
+      "direct_calls": [
+        "0x142900",
+        "0x142970",
+        "0x142ac0",
+        "0x4a5f90"
+      ],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x1424c0",
+      "reference": "recovered/functions/1424c0.c",
+      "sha256": "8261d826b50542ea68e680adfa7101a00fe034df2caad17030f75803fdb4e36a",
+      "direct_calls": [],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x1427d0",
+      "reference": "recovered/functions/1427d0.c",
+      "sha256": "a3224dc9fc9b4ae57b9c6eb4e71916f22afae1423d91c39bf60e08e3808d9ba0",
+      "direct_calls": [],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x1428a0",
+      "reference": "recovered/functions/1428a0.c",
+      "sha256": "fef0a0dff96a1c1522e24c1b79142e141d9473a87623e7e52e3ceff77eb5b652",
+      "direct_calls": [
+        "0x10bd80",
+        "0x3d00f0",
+        "0x3d0310"
+      ],
+      "decompiler_warnings": [
+        "Subroutine does not return"
+      ]
+    },
+    {
+      "rva": "0x142ac0",
+      "reference": "recovered/functions/142ac0.c",
+      "sha256": "abb87e0f494b9683f2871357d2f3c1d4dc25dbb1b695716698b95a08939d86f4",
+      "direct_calls": [],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x142b10",
+      "reference": "recovered/functions/142b10.c",
+      "sha256": "27341be760ccefac99850dfacbaf79908cc5310b66bd9338538d8cf584c1c6fa",
+      "direct_calls": [],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x142bb0",
+      "reference": "recovered/functions/142bb0.c",
+      "sha256": "ffcd256d5154b6479c507d5f0fc23a3982a5da05475f0721a448d76cdc65db15",
+      "direct_calls": [],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x142c30",
+      "reference": "recovered/functions/142c30.c",
+      "sha256": "211bc0078e5faca3f1e79fa6faf313c9435feb8bf13e06394a6fb7de9dc144e4",
+      "direct_calls": [],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x145ca0",
+      "reference": "recovered/functions/145ca0.c",
+      "sha256": "28cf5cb13c0540453dd5269593f41cc9756428b58c849e19f3672fbfeab44fc1",
+      "direct_calls": [
+        "0x4a5fd0",
+        "0x4a6060"
+      ],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x145ef0",
+      "reference": "recovered/functions/145ef0.c",
+      "sha256": "566780ddf4217335bfb80930677568b69a8aff9725cc63c033ff32361e4cc057",
+      "direct_calls": [
+        "0x1460d0",
+        "0x4a5fb0"
+      ],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x159680",
+      "reference": "recovered/functions/159680.c",
+      "sha256": "8057275ebcf46cbb2a71fb742e5b75258db147a4b12c8ea58a8a74aa58cb8319",
+      "direct_calls": [
+        "0x391f0",
+        "0xe9ef0",
+        "0x107370",
+        "0x142240",
+        "0x145ef0",
+        "0x16d3a0",
+        "0x18a640",
+        "0x18e4a0",
+        "0x4a5e30",
+        "0x4a5e80",
+        "0x4a5ed0",
+        "0x4a5fb0",
+        "0x4a6040"
+      ],
+      "decompiler_warnings": [
+        "Removing unreachable block (ram,0x01721015a4f9)",
+        "Removing unreachable block (ram,0x01721015a083)",
+        "Removing unreachable block (ram,0x01721015a46a)",
+        "Globals starting with '_' overlap smaller symbols at the same address",
+        "Read-only address (ram,0x017210581470) is written",
+        "Read-only address (ram,0x017210581470) is written"
+      ]
+    },
+    {
+      "rva": "0x15f630",
+      "reference": "recovered/functions/15f630.c",
+      "sha256": "828bdbd5d9731b239e8e73734b1113f1fe175062aa029348fcd78a2676ba63b7",
+      "direct_calls": [
+        "0x391f0",
+        "0x4a5e10",
+        "0x4a5e30",
+        "0x4a5e80",
+        "0x4a5ed0",
+        "0x4a5fb0",
+        "0x4a6040"
+      ],
+      "decompiler_warnings": [
+        "Globals starting with '_' overlap smaller symbols at the same address",
+        "Read-only address (ram,0x0172105819d0) is written"
+      ]
+    },
+    {
+      "rva": "0x18bfe0",
+      "reference": "recovered/functions/18bfe0.c",
+      "sha256": "c8318c046b555e7d2ab6fd253868f721383d3f75d76dbe5dfdba66a321ad6cd1",
+      "direct_calls": [],
+      "decompiler_warnings": [
+        "Removing unreachable block (ram,0x01721018c13d)"
+      ]
+    },
+    {
+      "rva": "0x1408d0",
+      "reference": "recovered/functions/1408d0.c",
+      "sha256": "d5279f1a819d4b858c5703c9cc51f076376e03aedc850690e79e89ce65a1313b",
+      "direct_calls": [
+        "0x10bdf0",
+        "0x144a50",
+        "0x144a90"
+      ],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x140a10",
+      "reference": "recovered/functions/140a10.c",
+      "sha256": "bb6e7f4a98a324062a1cdc3532f21899a4fd97b663d85e479142b0562027e9c2",
+      "direct_calls": [
+        "0x10bdf0",
+        "0x144820",
+        "0x144880",
+        "0x1448d0"
+      ],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x142900",
+      "reference": "recovered/functions/142900.c",
+      "sha256": "e95ca13752a011284a7251429c19db4c032760dc39a3692a44ee78d039780012",
+      "direct_calls": [],
+      "decompiler_warnings": []
+    },
+    {
+      "rva": "0x142970",
+      "reference": "recovered/functions/142970.c",
+      "sha256": "251a72038b3e293571ff2c27c647c94c2c243705ec8c472f45f6a38c8727868c",
+      "direct_calls": [
+        "0x10bd80",
+        "0x3d00f0",
+        "0x3d0310"
+      ],
+      "decompiler_warnings": [
+        "Subroutine does not return"
+      ]
+    }
+  ],
+  "historical_rebuild_followup": {
+    "rebuild_wrapper_rva": "0x142ac0",
+    "dispatch_global": "DAT_17211d6ec58",
+    "callee_implementation": "external game module; absent from supplied payload",
+    "linux_game_module_available": false,
+    "prepared_component": "core/systems/historical_trace_plan.hpp",
+    "component_has_production_caller": false,
+    "historical_wallbangs_enabled": false,
+    "compiled": false,
+    "game_verified": false
+  }
+}

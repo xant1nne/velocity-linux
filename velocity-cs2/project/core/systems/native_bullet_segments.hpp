@@ -45,8 +45,11 @@ namespace velocity::game::native_bullet_protocol {
 			if ( !surface ) return {segment_status::invalid,0,0,-1,false,"surface_index",index};
 			const auto stopped = process(trace, bullet, entry);
 			if ( !stopped || !std::isfinite(bullet.damage) ) return {segment_status::invalid,0,0,-1,false,"process_or_damage",index};
-			if ( *stopped || bullet.stopped || bullet.penetration_count <= 0 || bullet.damage < 1.f ) return {segment_status::no_hit,0,0,-1,false,"bullet_stopped",index};
-			if ( surface->entity_handle == target_handle )
+			// Supplied dump 0x38220: process first, then recognize a non-exit
+			// target contact. A spent penetration budget alone does not erase
+			// a target reached after the last permitted wall traversal.
+			if ( *stopped || bullet.stopped || bullet.damage < 1.f ) return {segment_status::no_hit,0,0,-1,false,"bullet_stopped",index};
+			if ( (entry.flags & 1u) == 0 && surface->entity_handle == target_handle )
 			{
 				if ( surface->kind != 1 || !surface->hitbox_data ) return {segment_status::invalid,0,0,-1,false,"missing_hitbox",index};
 				const auto hitbox = read_hitbox(surface->hitbox_data);

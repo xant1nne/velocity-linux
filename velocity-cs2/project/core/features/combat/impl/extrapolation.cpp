@@ -8,6 +8,7 @@
 #include <core/features/combat/combat.hpp>
 #include <core/features/combat/accuracy.hpp>
 #include <core/features/combat/history_timing.hpp>
+#include <core/features/combat/network_timing.hpp>
 #include <core/systems/tracing.hpp>
 #include <core/systems/convars.hpp>
 #include <core/systems/schemas.hpp>
@@ -156,47 +157,12 @@ namespace features::combat {
 		const auto local = velocity::game::latest_local_player( );
 		if ( !local || !local->current_time ) return std::nullopt;
 
-		const float gap = *local->current_time - latest.simulation_time;
-		if ( !std::isfinite( gap ) || gap < -0.05f || gap > 0.30f )
-		{
-			return std::nullopt;
-		}
-
-		// Detect whether target is genuinely behind current server time (choking / lagging)
-		// or broke lagcomp (>64u delta between consecutive records).
-		// On LC-break, include one-way outgoing latency so the extrapolated pose lands when the shot arrives.
-		bool lc_broken = latest.broke_lc;
-		if ( !lc_broken && it->second.size( ) > 1 && it->second[ 1 ].valid )
-		{
-			const float sq_dist = ( latest.origin - it->second[ 1 ].origin ).length_sqr( );
-			lc_broken = ( sq_dist > 4096.0f );
-		}
-		float effective_gap = gap;
-		if ( lc_broken )
-		{
-			float one_way_ping = 0.0f;
-			const auto ents = velocity::game::runtime_entities( );
-			const auto* pl = velocity::game::current_player_bindings( );
-			if ( ents && pl && pl->ping )
-			{
-				if ( const auto ctrl = ents->by_handle( local->controller_handle ) )
-				{
-					if ( const auto ping_ms = memory::safe_read<int>( ctrl->object + pl->ping );
-						 ping_ms && *ping_ms > 0 && *ping_ms < 500 )
-					{
-						one_way_ping = std::clamp( static_cast<float>( *ping_ms ) * 0.0005f, 0.0f, 0.10f );
-					}
-				}
-			}
-			effective_gap += one_way_ping;
-		}
-		int gap_ticks = static_cast<int>( std::floor( effective_gap / cstypes::tick_interval + 0.15f ) );
-		if ( gap_ticks <= 0 && !lc_broken )
-		{
-			return std::nullopt;
-		}
-
-		const int ticks_to_extrapolate = std::clamp( std::max( 1, gap_ticks ), 1, configured_max );
+		// Network age includes ordinary latency and interpolation. Predict only
+		// the time this particular update has actually stopped advancing locally.
+		if ( !latest.received_time || latest.broke_lc ) return std::nullopt;
+		const int ticks_to_extrapolate = stalled_update_ticks( *local->current_time,
+			*latest.received_time, cstypes::tick_interval, configured_max );
+		if ( ticks_to_extrapolate <= 1 ) return std::nullopt;
 
 		const auto velocity = latest.velocity;
 		if ( !std::isfinite( velocity.x ) || !std::isfinite( velocity.y ) || !std::isfinite( velocity.z ) )

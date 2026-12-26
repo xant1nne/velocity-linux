@@ -25,6 +25,7 @@ namespace features::movement {
 	struct strafe_context {
 		systems::prediction::state pre{ };
 		math::vector3 physical_angles{ }, command_angles{ };
+		float duck_amount{ };
 		float forward{ }, left{ }, max_speed{ }, air_acceleration{ }, air_max_wishspeed{ }, gravity{ },
 			stamina_recovery{ };
 		std::uint64_t buttons{ };

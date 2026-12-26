@@ -118,9 +118,7 @@ bool native_snapshot( )
 	{
 		return false;
 	}
-	instances[ ik ] = { instance, gipa };
-	instances[ pk ] = { instance, gipa };
-	devices[ device ] = { instance, physical, gdpa };
+	std::array<std::pair<VkQueue,std::uint32_t>,2> captured{};
 	bool queue_ready = false;
 	for ( unsigned i = 0; i < 2; i++ )
 	{
@@ -128,16 +126,22 @@ bool native_snapshot( )
 		const auto family = native_read<std::uint32_t>( rd + native_layout.family_offset + 4 * i );
 		if ( queue && family < 64 && native_read<void*>( reinterpret_cast<std::uintptr_t>( queue ) ) )
 		{
-			queues[ queue ] = { device, family };
+			captured[i]={queue,family};
 			queue_ready = true;
 		}
 	}
+	// Resolve SDL/driver dispatches before taking the shared callback lock.
+	velocity::callback_guard lock(true);
+	if (!lock.owns_lock()) return false;
+	instances[ ik ] = { instance, gipa };
+	instances[ pk ] = { instance, gipa };
+	devices[ device ] = { instance, physical, gdpa };
+	for (const auto& [queue,family]:captured) if (queue) queues[queue]={device,family};
 	return queue_ready;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL native_create_device( VkPhysicalDevice physical, const VkDeviceCreateInfo* ci, const VkAllocationCallbacks* a, VkDevice* out )
 {
-	velocity::callback_guard lock;
 	const auto result = native_real_create_device( physical, ci, a, out );
 	if ( result == VK_SUCCESS && out && *out )
 	{
@@ -151,6 +155,7 @@ VKAPI_ATTR VkResult VKAPI_CALL native_create_device( VkPhysicalDevice physical, 
 							  : nullptr;
 		if ( gdpa )
 		{
+			velocity::callback_guard lock;
 			instances[ key( instance ) ] = { instance, gipa };
 			instances[ key( physical ) ] = { instance, gipa };
 			devices[ *out ] = { instance, physical, gdpa };
@@ -161,13 +166,15 @@ VKAPI_ATTR VkResult VKAPI_CALL native_create_device( VkPhysicalDevice physical, 
 }
 VKAPI_ATTR void VKAPI_CALL native_get_queue( VkDevice device, std::uint32_t family, std::uint32_t index, VkQueue* out )
 {
-	velocity::callback_guard lock;
 	native_real_queue( device, family, index, out );
 	if ( out && *out )
 	{
+		velocity::callback_guard lock;
 		if ( !devices.contains( device ) )
 		{
+			lock.unlock();
 			native_snapshot( );
+			return;
 		}
 		if ( devices.contains( device ) )
 		{
@@ -186,10 +193,8 @@ VKAPI_ATTR VkResult VKAPI_CALL native_present( VkQueue queue, const VkPresentInf
 	{
 		if ( !queues.contains( queue ) )
 		{
+			lock.unlock();
 			native_snapshot( );
-		}
-		if ( !queues.contains( queue ) )
-		{
 			return native_real_present( queue, ci );
 		}
 
@@ -219,14 +224,12 @@ VKAPI_ATTR VkResult VKAPI_CALL native_present( VkQueue queue, const VkPresentInf
 }
 VKAPI_ATTR VkResult VKAPI_CALL native_create_swapchain( VkDevice d, const VkSwapchainCreateInfoKHR* ci, const VkAllocationCallbacks* a, VkSwapchainKHR* out )
 {
-	velocity::callback_guard lock;
-	if ( !devices.contains( d ) )
 	{
-		native_snapshot( );
-	}
-	if ( !devices.contains( d ) )
-	{
-		return native_real_create( d, ci, a, out );
+		velocity::callback_guard lock;
+		if (!devices.contains(d)) {
+			lock.unlock();
+			native_snapshot();
+		}
 	}
 	return create_swapchain( d, ci, a, out, native_real_create );
 }
@@ -239,6 +242,7 @@ VKAPI_ATTR void VKAPI_CALL native_destroy_swapchain( VkDevice d, VkSwapchainKHR 
 	}
 	std::erase_if( swapchain_images, [ & ]( const auto& item ) { return item.second.swapchain == handle; } );
 	swapchains.erase( handle );
+	lock.unlock();
 	native_real_destroy( d, handle, a );
 }
 VKAPI_ATTR void VKAPI_CALL native_destroy_device( VkDevice d, const VkAllocationCallbacks* a )
@@ -256,6 +260,7 @@ VKAPI_ATTR void VKAPI_CALL native_destroy_device( VkDevice d, const VkAllocation
 	} );
 	std::erase_if( swapchains, [ & ]( const auto& item ) { return item.second.device == d; } );
 	devices.erase( d );
+	lock.unlock();
 	native_real_destroy_device( d, a );
 }
 VKAPI_ATTR VkResult VKAPI_CALL native_acquire( VkDevice d, VkSwapchainKHR handle, std::uint64_t timeout, VkSemaphore semaphore, VkFence fence, std::uint32_t* index )
@@ -305,6 +310,18 @@ void* native_bootstrap( void* )
 	{
 		for ( ;; )
 		{
+			// Early renderer hooks run inside the game's module initialization.
+			// Leave that path untouched until module discovery reports the client.
+			if (!memory::find_module("libclient.so")) {
+				static bool reported=false;
+				if (!reported) {
+					reported=true;
+					std::fprintf(stderr,"[velocity] native Vulkan hooks deferred until libclient.so is loaded\n");
+					velocity::debug::log("stage: native Vulkan hooks deferred until libclient.so");
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(100));
+				continue;
+			}
 			const auto module = memory::find_module( "librendersystemvulkan.so" );
 			if ( module )
 			{
@@ -340,7 +357,8 @@ void* native_bootstrap( void* )
 					std::fprintf( stderr, "[velocity] native Vulkan context discovered from named dispatches and "
 										  "live RTTI; no renderer RVA catalog\n" );
 				}
-				velocity::callback_guard lock;
+				// dispatch installation calls dlopen: never hold callback_guard
+				// while entering the dynamic loader (loader/callback lock inversion).
 				native_base = module->base;
 				{
 					const bool context_ready = native_snapshot( );

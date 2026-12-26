@@ -1,5 +1,6 @@
 #pragma once
 #include <utilities/fnv1a.hpp>
+#include <core/systems/spread_pattern.hpp>
 #include <utilities/math/math.hpp>
 #include <optional>
 #include <cstdint>
@@ -17,6 +18,7 @@ namespace velocity::game {
 	[[nodiscard]] std::optional<ballistic_surface> read_ballistic_surface( std::uintptr_t surface, const ballistic_surface_binding& binding );
 	[[nodiscard]] std::optional<ballistic_surface> read_ballistic_surface( std::uintptr_t surface );
 	void poll_combat_bindings( );
+	[[nodiscard]] std::optional<spread_pattern> native_spread_pattern( int seed, float inaccuracy, float spread, float recoil, int item, int bullets, int mode );
 	[[nodiscard]] std::optional<math::vector2> native_calculate_spread( int seed, float inaccuracy, float spread, float recoil, int item, int bullets, int mode );
 	[[nodiscard]] std::optional<std::uint32_t> native_spread_seed( const math::vector3& angles, int tick );
 	void record_spread_diagnostic( int command, int tick, std::uintptr_t pawn, std::uintptr_t weapon, const math::vector3& corrected, const math::vector3& punch, const math::vector3& eye, const math::vector3& target, int item, float inaccuracy, float spread, float recoil );

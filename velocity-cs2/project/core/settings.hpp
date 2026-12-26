@@ -258,10 +258,12 @@ namespace settings {
 			enum class yaw_mode : std::uint8_t {
 				at_target,
 				custom,
-				freestanding
+				freestanding,
+				spin
 			};
 			config::enm<yaw_mode> yaw{ yaw_mode::at_target, "anti aim", "yaw mode" };
 			config::val<float> yaw_degrees{ 180.0f, "anti aim", "custom yaw" };
+			config::val<float> spin_speed{ 360.0f, "anti aim", "spin degrees per second" };
 			config::enm<pitch_mode> pitch{ pitch_mode::down, "anti aim", "pitch" };
 			xui::setting auto_yaw_adjust{
 				true, { }, "correct yaw to compensate for the models inherit sideways roll", "anti aim"
@@ -315,6 +317,7 @@ namespace settings {
 
 		struct autos {
 			xui::setting revolver{ true, { }, "auto revolver", "autos" };
+			config::val<int> revolver_mode{ 0, "autos", "revolver fire mode" };
 			xui::setting scope{ true, { }, "auto scope", "autos" };
 		} m_autos{ };
 
