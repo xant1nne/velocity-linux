@@ -12,6 +12,7 @@ namespace xdraw {
 		VkDescriptorSet descriptor{ };
 		int width{ }, height{ };
 		uint32_t mip_levels{ 1 };
+		VkFormat view_format{ VK_FORMAT_UNDEFINED };
 		bool uploaded{ };
 		bool owns_image{ true };
 		void release( );

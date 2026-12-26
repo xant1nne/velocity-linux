@@ -116,7 +116,7 @@ namespace xdraw {
 		{
 			vkFreeMemory( device, memory, nullptr );
 		}
-		descriptor = {}; sampler = {}; view = {}; image = {}; memory = {}; device = {}; uploaded = false; owns_image = true;
+		descriptor = {}; sampler = {}; view = {}; image = {}; memory = {}; device = {}; view_format = VK_FORMAT_UNDEFINED; uploaded = false; owns_image = true;
 	}
 	std::shared_ptr<texture> create_render_texture( int width, int height, VkImageUsageFlags usage, VkFormat format,
 													uint32_t mip_levels, VkFilter filter )
@@ -153,6 +153,7 @@ namespace xdraw {
 		vi.format = ci.format;
 		vi.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, mip_levels, 0, 1 };
 		check( vkCreateImageView( device, &vi, nullptr, &t->view ) );
+		t->view_format = vi.format;
 		VkSamplerCreateInfo si{ VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
 		si.magFilter = si.minFilter = filter;
 		si.mipmapMode = filter == VK_FILTER_LINEAR ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -183,10 +184,22 @@ namespace xdraw {
 		t->width = width;
 		t->height = height;
 		t->mip_levels = 1;
+		VkFormat view_format = format;
+		if ( !srgb_target )
+		{
+			if ( format == VK_FORMAT_R8G8B8A8_SRGB )
+			{
+				view_format = VK_FORMAT_R8G8B8A8_UNORM;
+			}
+			else if ( format == VK_FORMAT_B8G8R8A8_SRGB )
+			{
+				view_format = VK_FORMAT_B8G8R8A8_UNORM;
+			}
+		}
 		VkImageViewCreateInfo vi{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
 		vi.image = external_image;
 		vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-		vi.format = format;
+		vi.format = view_format;
 		if ( force_opaque_alpha )
 		{
 			vi.components = { VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
@@ -195,8 +208,17 @@ namespace xdraw {
 		vi.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
 		if ( vkCreateImageView( device, &vi, nullptr, &t->view ) != VK_SUCCESS )
 		{
-			return { };
+			if ( view_format == format )
+			{
+				return { };
+			}
+			vi.format = format;
+			if ( vkCreateImageView( device, &vi, nullptr, &t->view ) != VK_SUCCESS )
+			{
+				return { };
+			}
 		}
+		t->view_format = vi.format;
 		VkSamplerCreateInfo si{ VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
 		si.magFilter = si.minFilter = filter;
 		si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;

@@ -1,5 +1,6 @@
 #include <core/features/changer/panorama_preview.hpp>
 #include <core/features/misc/scoreboard_weapons.hpp>
+#include <core/systems/player_discovery.hpp>
 #include <utilities/debug_log.hpp>
 #include <utilities/hooking/relative_call.hpp>
 #include <utilities/memory/memory.hpp>
@@ -27,10 +28,14 @@ namespace features::changer {
 			};
 			inline constexpr std::uintptr_t get_device_specific_texture_rva = 0x5a9140;
 
-			// CPanoramaRenderTarget layout (verified at 0x3a4d3a..0x3a5127 in libpanorama.so)
+			// CPanoramaRenderTarget layout (verified at 0x3a4d3a..0x3a5127 and 0x3a6f13/0x3a6fe5/0x3b602f in libpanorama.so)
+			// Display texture selection in libpanorama.so: (+0x88 != 0) ? +0x90 : +0x98 (panorama_rt_%s.vtex).
+			// +0xA0 (panorama_rt_pp_%s.vtex) is only a post-process scratch target and stays empty without blur/filters.
 			inline constexpr std::size_t rt_name_flags_off = 0x0C;
 			inline constexpr std::size_t rt_name_data_off = 0x10;
 			inline constexpr std::size_t rt_flags_off = 0x18;
+			inline constexpr std::size_t rt_ext_handle_off = 0x88;
+			inline constexpr std::size_t rt_ext_binding_off = 0x90;
 			inline constexpr std::size_t rt_color_binding_off = 0x98;
 			inline constexpr std::size_t rt_pp_binding_off = 0xA0;
 			inline constexpr std::size_t rt_uv_scale_x_off = 0xB0;
@@ -72,6 +77,7 @@ namespace features::changer {
 		int g_last_kit{ -2 };
 		int g_last_seed{ -1 };
 		float g_last_wear{ -1.0f };
+		int g_last_context_in_game{ -1 };
 		float g_rot_yaw{ 0.0f };
 		float g_rot_pitch{ 0.0f };
 		std::chrono::steady_clock::time_point g_last_rot_push{};
@@ -132,11 +138,15 @@ namespace features::changer {
 			if ( expected_name != name ) return;
 
 			const auto rt_flags = memory::safe_read<std::uint32_t>( base + build_10955::rt_flags_off );
+			const auto ext_handle = memory::safe_read<std::uintptr_t>( base + build_10955::rt_ext_handle_off );
+			const auto ext_binding = memory::safe_read<std::uintptr_t>( base + build_10955::rt_ext_binding_off );
 			const auto color_binding = memory::safe_read<std::uintptr_t>( base + build_10955::rt_color_binding_off );
 			const auto pp_binding = memory::safe_read<std::uintptr_t>( base + build_10955::rt_pp_binding_off );
-			if ( !rt_flags || !color_binding || !pp_binding ) return;
+			if ( !rt_flags || !color_binding ) return;
 
-			const auto binding = ( ( *rt_flags & 0x2u ) && *pp_binding ) ? *pp_binding : *color_binding;
+			const auto binding = ( ext_handle && *ext_handle && ext_binding && *ext_binding )
+									 ? *ext_binding
+									 : *color_binding;
 			if ( !binding ) return;
 
 			const auto dev_ptr_addr = g_render_device_ptr_addr.load( std::memory_order_acquire );
@@ -148,13 +158,12 @@ namespace features::changer {
 			const auto desc_addr = get_tex( render_device, binding, static_cast<std::int8_t>( -1 ) );
 			if ( !desc_addr ) return;
 
-			const auto alt_binding = ( binding == *color_binding ) ? *pp_binding : *color_binding;
-			std::uintptr_t alt_img = 0;
-			if ( alt_binding && alt_binding != binding )
+			std::uintptr_t pp_img = 0;
+			if ( pp_binding && *pp_binding && *pp_binding != binding )
 			{
-				if ( const auto alt_desc = get_tex( render_device, alt_binding, static_cast<std::int8_t>( -1 ) ) )
+				if ( const auto pp_desc = get_tex( render_device, *pp_binding, static_cast<std::int8_t>( -1 ) ) )
 				{
-					alt_img = memory::safe_read<std::uintptr_t>( alt_desc + build_10955::vk_tex_image_off ).value_or( 0 );
+					pp_img = memory::safe_read<std::uintptr_t>( pp_desc + build_10955::vk_tex_image_off ).value_or( 0 );
 				}
 			}
 
@@ -178,10 +187,10 @@ namespace features::changer {
 				g_captured = { *vk_image, *vk_format, *width, *height, uv_x, uv_y, expected_gen };
 			}
 			g_status.store( "ready", std::memory_order_release );
-			velocity::debug::log( "[panorama_preview] captured layer=%s flags=0x%x img=0x%llx alt_img=0x%llx fmt=%d %dx%d uv=%.3f,%.3f",
+			velocity::debug::log( "[panorama_preview] captured layer=%s flags=0x%x color_img=0x%llx pp_img=0x%llx fmt=%d %dx%d uv=%.3f,%.3f",
 				name, *rt_flags,
 				static_cast<unsigned long long>( reinterpret_cast<std::uintptr_t>( *vk_image ) ),
-				static_cast<unsigned long long>( alt_img ),
+				static_cast<unsigned long long>( pp_img ),
 				static_cast<int>( *vk_format ), *width, *height, uv_x, uv_y );
 		}
 
@@ -272,13 +281,24 @@ namespace features::changer {
 		if ( !initialize( ) ) return;
 
 		std::uint64_t gen = 0;
+		std::uint64_t req_seq = 0;
 		std::string tex_name;
 		bool reuse_panel = false;
 		float yaw = 0.0f, pitch = 0.0f;
 		const auto now = std::chrono::steady_clock::now( );
+		const auto lp = velocity::game::latest_local_player( );
+		const int ctx_in_game = ( lp.has_value( ) && lp->team >= 1 ) ? 1 : 0;
 		{
 			std::lock_guard lock( g_state_mutex );
-			const bool same_item = ( def_index == g_last_def && paint_kit_id == g_last_kit &&
+			const bool context_changed = ( g_last_context_in_game != -1 && g_last_context_in_game != ctx_in_game );
+			if ( context_changed )
+			{
+				g_active_texture_name.clear( );
+				g_captured = {};
+			}
+			g_last_context_in_game = ctx_in_game;
+			const bool same_item = !context_changed &&
+								   ( def_index == g_last_def && paint_kit_id == g_last_kit &&
 									 seed == g_last_seed && std::abs( wear - g_last_wear ) < 0.0005f );
 			if ( same_item )
 			{
@@ -294,6 +314,7 @@ namespace features::changer {
 			g_last_wear = wear;
 			yaw = g_rot_yaw;
 			pitch = g_rot_pitch;
+			req_seq = ++g_generation;
 			if ( !g_active_texture_name.empty( ) && g_captured.image != VK_NULL_HANDLE )
 			{
 				reuse_panel = true;
@@ -301,7 +322,7 @@ namespace features::changer {
 			}
 			else
 			{
-				gen = ++g_generation;
+				gen = req_seq;
 				tex_name = "velocity_p3d_" + std::to_string( gen );
 				g_active_texture_name = tex_name;
 				g_captured = {};
@@ -313,6 +334,9 @@ namespace features::changer {
 		{
 			g_status.store( "loading 3D...", std::memory_order_release );
 		}
+		velocity::debug::log( "[panorama_preview] request def=%d paint=%d reuse=%d seq=%llu",
+			static_cast<int>( def_index ), std::max( 0, paint_kit_id ), reuse_panel ? 1 : 0,
+			static_cast<unsigned long long>( req_seq ) );
 
 		char js[ 4096 ]{};
 		std::snprintf( js, sizeof( js ),
@@ -331,25 +355,27 @@ namespace features::changer {
 			"if(m[dn]!==undefined)return m[dn];"
 			"if(dn.indexOf('weapon_knife')===0||dn==='weapon_bayonet')return '2';"
 			"var cat='';try{cat=InventoryAPI.GetLoadoutCategory(itemId);}catch(e){}"
+			"if(cat==='clothing'||cat==='clothing_hands')return 'gloves';"
 			"if(cat==='secondary')return '0';if(cat==='smg')return '2';return '3';}"
+			"function setupLights(panel){try{for(var i=1;i<=10;i++){"
+			"panel.FireEntityInput('light_item'+i,'Disable');panel.FireEntityInput('light_item_new'+i,'Disable');}"
+			"panel.FireEntityInput('light_item_new','Disable');"
+			"panel.FireEntityInput('sun','SetLightBrightness','1.25');}catch(e){}}"
 			"var existing=root.FindChildTraverse('velocity_p3d_panel');"
 			"if(existing&&existing.IsValid()){"
-			"try{existing.SetReadyForDisplay(false);existing.SetActiveItem(0);existing.SetItemItemId(id,'');"
+			"try{existing.Data().velSeq=%llu;existing.Data().velItemId=id;"
+			"if(typeof existing.RemoveItemModel==='function')existing.RemoveItemModel();"
+			"existing.SetActiveItem(0);existing.SetItemItemId(id,'');setupLights(existing);"
 			"existing.SetRotation(%.2f,%.2f,0.0);existing.FireEntityInput('item','SetAngles','%.2f %.2f 0');"
 			"existing.SetReadyForDisplay(true);"
 			"if(typeof existing.TransitionToCamera==='function')existing.TransitionToCamera('cam_'+getWeaponCam(id),0);}catch(e){}"
 			"return;}"
 			"var old=root.FindChildTraverse('velocity_p3d_container');"
 			"if(old&&old.IsValid()){try{old.DeleteAsync(0.0);}catch(e){}}"
-			"var mapName='';"
-			"try{if(typeof GameInterfaceAPI!=='undefined'&&typeof GameInterfaceAPI.GetSettingString==='function'){"
-			"mapName=GameInterfaceAPI.GetSettingString('ui_inspect_bkgnd_map');"
-			"if(!mapName||mapName==='mainmenu')mapName=GameInterfaceAPI.GetSettingString('ui_mainmenu_bkgnd_movie');}}catch(e){}"
-			"if(!mapName||mapName==='mainmenu')mapName='de_mirage';"
-			"if(!mapName.endsWith('_vanity'))mapName=mapName+'_vanity';"
+			"var mapName='de_mirage_vanity';"
 			"var c=$.CreatePanel('Panel',root,'velocity_p3d_container',{"
 			"hittest:false,"
-			"style:'position: 0px 0px 0px; align: start start; width: 1280px; height: 512px; opacity: 0.02; z-index: -99999;'"
+			"style:'position: 0px 0px 0px; horizontal-align: left; vertical-align: top; width: 1280px; height: 512px; opacity: 0.01; z-index: -99999;'"
 			"});"
 			"if(!c)return;"
 			"c.hittest=false;c.hittestchildren=false;"
@@ -358,29 +384,33 @@ namespace features::changer {
 			"'composition-layer-texture-name':'%s',"
 			"'transparent-background':'false',"
 			"'disable-depth-of-field':'true',"
-			"hide_while_waiting_for_composite_materials:'true',"
 			"'pin-fov':'vertical',camera:'cam_default',player:'true',map:mapName,initial_entity:'item',"
 			"mouse_rotate:'false',panzoom_enabled:'true',rotation_limit_x:'360',rotation_limit_y:'90',auto_recenter:false,"
 			"style:'width: 100%%; height: 100%%; opacity: 1.0;'"
 			"});"
 			"if(!p)return;"
 			"p.hittest=false;p.hittestchildren=false;"
+			"p.Data().velSeq=%llu;p.Data().velItemId=id;"
 			"try{if(typeof p.SetRenderInterval==='function')p.SetRenderInterval(1);}catch(e){}"
 			"try{p.SetHideStaticGeometry(true);p.SetHideParticles(true);p.SetTransparentBackground(true);}catch(e){}"
-			"try{p.SetReadyForDisplay(false);}catch(e){}"
-			"try{p.SetActiveItem(0);p.SetItemItemId(id,'');"
+			"try{p.SetActiveItem(0);p.SetItemItemId(id,'');setupLights(p);"
 			"p.SetRotation(%.2f,%.2f,0.0);p.FireEntityInput('item','SetAngles','%.2f %.2f 0');"
 			"p.SetReadyForDisplay(true);}catch(e){$.Msg('[p3d] err: '+e);}"
 			"try{if(typeof p.TransitionToCamera==='function')p.TransitionToCamera('cam_'+getWeaponCam(id),0);}catch(e){}"
-			"try{$.Schedule(0.25,function(){try{if(!p||!p.IsValid())return;"
+			"function settle(){try{if(!p||!p.IsValid())return;"
+			"var curId=p.Data().velItemId||id;"
 			"p.SetHideStaticGeometry(true);p.SetHideParticles(true);p.SetTransparentBackground(true);"
-			"p.SetItemItemId(id,'');p.SetReadyForDisplay(true);"
-			"if(typeof p.TransitionToCamera==='function')p.TransitionToCamera('cam_'+getWeaponCam(id),0);"
-			"}catch(e){}});}catch(e){}"
+			"setupLights(p);p.SetReadyForDisplay(true);"
+			"if(typeof p.TransitionToCamera==='function')p.TransitionToCamera('cam_'+getWeaponCam(curId),0);"
+			"}catch(e){}}"
+			"try{$.Schedule(0.15,settle);$.Schedule(0.40,settle);}catch(e){}"
 			"}catch(e){}})();",
 			static_cast<int>( def_index ), std::max( 0, paint_kit_id ),
+			static_cast<unsigned long long>( req_seq ),
 			yaw, pitch, pitch, yaw,
-			tex_name.c_str( ), yaw, pitch, pitch, yaw );
+			tex_name.c_str( ),
+			static_cast<unsigned long long>( req_seq ),
+			yaw, pitch, pitch, yaw );
 
 		velocity::game::panorama_scripts::enqueue_main_menu( js );
 	}
@@ -424,6 +454,7 @@ namespace features::changer {
 			g_active_texture_name.clear( );
 			g_last_def = -1;
 			g_last_kit = -2;
+			g_last_context_in_game = -1;
 			g_captured = {};
 		}
 		if ( had_active )
@@ -460,10 +491,12 @@ namespace features::changer {
 				g_wrapped_tex.reset( );
 			}
 			g_wrapped_tex = xdraw::wrap_external_image( snap.image, snap.format, snap.width, snap.height, VK_FILTER_LINEAR, false );
-			velocity::debug::log( "[panorama_preview] wrap_external_image %s img=0x%llx fmt=%d %dx%d",
+			velocity::debug::log( "[panorama_preview] wrap_external_image %s img=0x%llx src_fmt=%d view_fmt=%d %dx%d",
 				g_wrapped_tex ? "OK" : "FAILED",
 				static_cast<unsigned long long>( reinterpret_cast<std::uintptr_t>( snap.image ) ),
-				static_cast<int>( snap.format ), snap.width, snap.height );
+				static_cast<int>( snap.format ),
+				g_wrapped_tex ? static_cast<int>( g_wrapped_tex->view_format ) : 0,
+				snap.width, snap.height );
 			g_wrapped_image = snap.image;
 			g_wrapped_format = snap.format;
 			g_wrapped_w = snap.width;
