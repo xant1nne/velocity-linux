@@ -88,7 +88,7 @@ namespace velocity::game {
 		std::array<std::atomic<float>, 6> strafe_physics{ };
 		std::atomic<float> bhop_gravity{ }, bhop_standable_normal{ }, bhop_spam_penalty{ }, jump_impulse{ };
 		std::atomic<unsigned> physics_generation{ };
-		std::atomic<bool> physics_ready{ }, quantized_movement{ };
+		std::atomic<bool> physics_ready{ }, quantized_movement{ }, strafe_chain_invalidate{ };
 		std::atomic<float> acceleration{ }, friction{ }, stop_speed{ };
 		std::atomic<std::uint64_t> context{ };
 		std::atomic<bool> movement_schema_ready{};
@@ -606,6 +606,10 @@ namespace velocity::game {
 					}
 					return;
 				}
+				if ( strafe_chain_invalidate.exchange( false, std::memory_order_acq_rel ) )
+				{
+					pending = { };
+				}
 				raw_pre = *pre;
 				effective_pre = *pre;
 				if ( pending.pawn == pawn.object && pending.handle == pawn.handle &&
@@ -765,36 +769,12 @@ namespace velocity::game {
 			{
 				return;
 			}
-			auto& base = *proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
-			// sv_quantize_movement_input 1 fix: sync discrete WASD button bits to match the strafer's
-			// chosen forward/left direction so the server never overrides our strafe with raw WASD keys.
-			if ( quantized_movement.load( std::memory_order_relaxed ) )
-			{
-				constexpr std::uint64_t k_wasd_mask = 8ull | 16ull | 512ull | 1024ull;
-				std::uint64_t new_wasd = 0;
-				if ( plan->forward > 0.25f ) new_wasd |= 8ull;
-				else if ( plan->forward < -0.25f ) new_wasd |= 16ull;
-				if ( plan->left > 0.25f ) new_wasd |= 512ull;
-				else if ( plan->left < -0.25f ) new_wasd |= 1024ull;
-				const auto prev_wasd = command.buttons.value & k_wasd_mask;
-				if ( prev_wasd != new_wasd )
-				{
-					command.buttons.changed |= ( prev_wasd ^ new_wasd );
-					command.buttons.value = ( command.buttons.value & ~k_wasd_mask ) | new_wasd;
-					if ( auto* btns = command_button_message( base, native_layout( client ), functions ) )
-					{
-						btns->set_buttonstate1( command.buttons.value );
-						btns->set_buttonstate2( command.buttons.changed );
-					}
-				}
-			}
 			auto outgoing = frame;
 			outgoing.angles = plan->angles;
-			outgoing.forward = plan->forward;
-			outgoing.left = plan->left;
 			outgoing.protobuf_buttons = command.buttons.value;
 			outgoing.protobuf_changed = command.buttons.changed;
 			outgoing.protobuf_scroll = command.buttons.scroll;
+			auto& base = *proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
 			if ( !assign_command_crc( base, outgoing, functions ) )
 			{
 				return;
@@ -1523,7 +1503,10 @@ namespace velocity::game {
 		}
 		struct combat_assist_plan {
 			std::optional<math::vector3> world_movement;
+			std::optional<math::vector3> reference_angles;
+			std::optional<math::vector3> previous_impulses;
 			std::optional<bool> duck;
+			bool on_ground{ true };
 		};
 		bool apply_combat_assists(native_command& command, const combat_assist_plan& plan)
 		{
@@ -1531,12 +1514,68 @@ namespace velocity::game {
 			if (!base || !base->viewangles()) return false;
 			bool changed=false;
 			if (plan.world_movement) {
+				if (last_air_strafe_seq == command.number) {
+					strafe_chain_invalidate.store(true, std::memory_order_release);
+					if (strafe_aa_state.sequence == command.number) strafe_aa_state.applied = false;
+					if (plan.reference_angles && std::isfinite(plan.reference_angles->x) && std::isfinite(plan.reference_angles->y)) {
+						auto* va = base->mutable_viewangles();
+						va->set_x(plan.reference_angles->x);
+						va->set_y(plan.reference_angles->y);
+						va->set_z(plan.reference_angles->z);
+						const auto hcount = command.message.input_history_size();
+						if (hcount > 0 && hcount <= 64 && repeated_valid(command.message.m_input_history)) {
+							for (int i = 0; i < hcount; ++i) {
+								auto* entry = command.message.mutable_input_history(i);
+								if (entry && entry->m_view_angles && proto::impl_ptr<proto::msg_qangle>(entry->m_view_angles)) {
+									auto* hva = entry->mutable_view_angles();
+									hva->set_x(plan.reference_angles->x);
+									hva->set_y(plan.reference_angles->y);
+									hva->set_z(plan.reference_angles->z);
+								}
+							}
+						}
+					}
+				}
 				math::vector3 forward{},left{};
 				math::helpers::angle_vectors_2d(base->viewangles()->y(),forward,left);
-				const math::vector2 wanted{forward.dot(*plan.world_movement),left.dot(*plan.world_movement)};
+				math::vector2 wanted{forward.dot(*plan.world_movement),left.dot(*plan.world_movement)};
+				const float mag = std::hypot(wanted.x, wanted.y);
+				if (mag > 1.f) { wanted.x /= mag; wanted.y /= mag; }
 				if (set_command_movement(*base,command_binding.layout,wanted)) {
+					auto final_move = wanted;
+					const bool use_quant = physics_ready.load(std::memory_order_relaxed) &&
+						quantized_movement.load(std::memory_order_relaxed) && plan.previous_impulses.has_value();
+					if (use_quant) {
+						const float fw = wanted.x, lm = wanted.y;
+						const float major = std::max(std::abs(fw), std::abs(lm));
+						const float minor = std::min(std::abs(fw), std::abs(lm));
+						constexpr float q = .70710678118f;
+						const float diagonal_time = major > .0001f ? minor / (q * major + (1.f - q) * minor) : 0.f;
+						const float duty = std::clamp(std::hypot(fw, lm), 0.f, 1.f);
+						const math::vector2 diagonal{ fw >= 0.f ? 1.f : -1.f, lm >= 0.f ? 1.f : -1.f };
+						const math::vector2 axis = std::abs(fw) >= std::abs(lm) ? math::vector2{ diagonal.x, 0.f } : math::vector2{ 0.f, diagonal.y };
+						const auto initial = major <= .0001f ? math::vector2{} : diagonal_time >= .99999f ? diagonal : axis;
+						math::vector2 prev{ std::clamp(plan.previous_impulses->x, -1.f, 1.f), std::clamp(plan.previous_impulses->y, -1.f, 1.f) };
+						std::array<proto::subtick_move_step, 8> schedule{};
+						int count = 0;
+						const auto emit = [&](float when, math::vector2 value) {
+							auto& step = schedule[count++];
+							step.set_when(when);
+							step.set_analog_forward_delta(value.x - prev.x);
+							step.set_analog_left_delta(value.y - prev.y);
+							prev = value;
+						};
+						emit(0.f, initial);
+						if (diagonal_time > .00001f && diagonal_time < .99999f) emit(duty * (1.f - diagonal_time), diagonal);
+						if (major > .0001f && duty < .99999f) emit(duty, {});
+						if (replace_command_steps(*base, command_binding.layout, command_binding.protobuf.functions, 0x618, 0x78, std::span{ schedule.data(), std::size_t(count) })) {
+							base->set_forwardmove(prev.x);
+							base->set_leftmove(prev.y);
+							final_move = prev;
+						}
+					}
 					const auto old=command.buttons.value;
-					command.buttons.value=command_direction_buttons(old,wanted.x,wanted.y);
+					command.buttons.value=command_direction_buttons(old,final_move.x,final_move.y);
 					command.buttons.changed|=(old^command.buttons.value)&0x618;
 					changed=true;
 				}
@@ -1556,8 +1595,9 @@ namespace velocity::game {
 		}
 		bool apply_antiaim_pose(features::combat::antiaim_transaction& tx, native_command& command,
 			const math::vector3& source, const math::vector3& angles, bool on_ground, std::uint64_t actions,
-			const entity_record& pawn, std::uintptr_t input, bool assisted)
+			const entity_record& pawn, std::uintptr_t input, const std::optional<math::vector3>& assisted_world_movement)
 		{
+			const bool assisted = assisted_world_movement.has_value();
 			const auto movement_offset=combat_offset({"C_BasePlayerPawn", "m_pMovementServices"});
 			const auto movement=movement_offset ? memory::safe_read<std::uintptr_t>(pawn.object+movement_offset).value_or(0) : 0;
 			struct direction_cache { std::uintptr_t pawn{}; int sequence{-1}; std::optional<std::uint64_t> previous; std::optional<math::vector3> impulses; std::optional<float> camera_yaw; };
@@ -1581,7 +1621,15 @@ namespace velocity::game {
 			}
 			const auto previous=cache.impulses;
 			features::combat::antiaim_transaction::quantization q{previous.value_or(math::vector3{}), &command_binding.layout, &command_binding.protobuf.functions};
-			if (!assisted && command_binding.held_buttons) {
+			if (assisted) {
+				math::vector3 ref_f{}, ref_l{};
+				math::helpers::angle_vectors_2d(source.y, ref_f, ref_l);
+				math::vector2 w{ ref_f.dot(*assisted_world_movement), ref_l.dot(*assisted_world_movement) };
+				const float m = std::hypot(w.x, w.y);
+				if (m > 1.f) { w.x /= m; w.y /= m; }
+				q.camera_movement = w;
+				q.camera_yaw = source.y;
+			} else if (command_binding.held_buttons) {
 				const auto physical=memory::safe_read<std::uint64_t>(input+command_binding.held_buttons);
 				if (physical) {
 					q.camera_movement=math::vector2{
@@ -1590,7 +1638,7 @@ namespace velocity::game {
 					q.camera_yaw=cache.camera_yaw;
 				}
 			}
-			const bool quantized=on_ground && previous &&
+			const bool quantized=(on_ground || assisted) && previous &&
 				physics_ready.load(std::memory_order_relaxed) && quantized_movement.load(std::memory_order_relaxed);
 
 			// Quantized movement needs the native subtick allocator and a valid
@@ -1628,10 +1676,12 @@ namespace velocity::game {
 				entry->has_player_tick_fraction() ? entry->player_tick_fraction() : 0.f };
 		}
 
-		bool apply_legit_recoil( native_command& command, const math::vector3& angles )
+		bool apply_legit_recoil( native_command& command, const std::optional<math::vector3>& angles, const std::optional<float>& backtrack_sim_time = std::nullopt )
 		{
+			if ( !angles && !backtrack_sim_time ) return false;
 			auto& history = command.message.m_input_history;
 			if ( history.m_current_size <= 0 || history.m_current_size > 64 || !repeated_valid(history) ) return false;
+			std::array<proto::input_history_entry*, 64> entries{};
 			std::array<proto::msg_qangle*, 64> views{};
 			for ( int i = 0; i < history.m_current_size; ++i )
 			{
@@ -1640,15 +1690,45 @@ namespace velocity::game {
 				if ( !address || memory::safe_read<std::uintptr_t>(*address) != command_binding.layout.history_vtable ) return false;
 				const auto entry = memory::safe_read<proto::input_history_entry>(*address + proto::message_impl_offset);
 				if ( !entry ) return false;
-				const auto view = reinterpret_cast<std::uintptr_t>(entry->m_view_angles);
-				if ( memory::safe_read<std::uintptr_t>(view) != command_binding.layout.angles_vtable ) return false;
-				views[std::size_t(i)] = proto::impl_ptr<proto::msg_qangle>(entry->m_view_angles);
+				entries[std::size_t(i)] = proto::impl_ptr<proto::input_history_entry>(reinterpret_cast<void*>(*address));
+				if ( angles )
+				{
+					const auto view = reinterpret_cast<std::uintptr_t>(entry->m_view_angles);
+					if ( memory::safe_read<std::uintptr_t>(view) != command_binding.layout.angles_vtable ) return false;
+					views[std::size_t(i)] = proto::impl_ptr<proto::msg_qangle>(entry->m_view_angles);
+				}
 			}
 			for ( int i = 0; i < history.m_current_size; ++i )
 			{
-				auto* view = views[std::size_t(i)];
-				view->set_x(angles.x);
-				view->set_y(angles.y);
+				if ( angles )
+				{
+					auto* view = views[std::size_t(i)];
+					view->set_x(angles->x);
+					view->set_y(angles->y);
+					if ( std::abs(angles->z) > 1e-4f )
+						view->set_z(angles->z);
+				}
+				if ( backtrack_sim_time && *backtrack_sim_time > 0.f )
+				{
+					auto* entry = entries[std::size_t(i)];
+					const auto record_time = cstypes::tick_fraction::from_value( *backtrack_sim_time / cstypes::tick_interval );
+					entry->set_render_tick_count( record_time.tick + 1 );
+					entry->set_render_tick_fraction( 0.0f );
+					if ( entry->has_sv_interp0( ) )
+					{
+						auto* i0 = entry->mutable_sv_interp0( );
+						i0->set_src_tick( -1 );
+						i0->set_dst_tick( -1 );
+						i0->set_frac( 0.0f );
+					}
+					if ( entry->has_sv_interp1( ) )
+					{
+						auto* i1 = entry->mutable_sv_interp1( );
+						i1->set_src_tick( -1 );
+						i1->set_dst_tick( -1 );
+						i1->set_frac( 0.0f );
+					}
+				}
 			}
 			reinterpret_cast<std::size_t ( * )( std::uintptr_t )>(command_binding.command_size)(
 				reinterpret_cast<std::uintptr_t>(&command) + proto::message_impl_offset);
@@ -1699,6 +1779,7 @@ namespace velocity::game {
 						auto* pb=replay_base ? command_button_message(*replay_base,command_binding.layout,command_binding.protobuf.functions) : nullptr;
 						if (pb && replay_base->viewangles()) {
 							pb->set_buttonstate1(replay.buttons.value); pb->set_buttonstate2(replay.buttons.changed); pb->set_buttonstate3(replay.buttons.scroll);
+							replay_base->m_has_bits.bits[0] |= 2;
 							const auto* v=replay_base->viewangles(); auto outgoing=*frame; outgoing.angles={v->x(),v->y(),v->z()};
 							outgoing.protobuf_buttons=replay.buttons.value; outgoing.protobuf_changed=replay.buttons.changed; outgoing.protobuf_scroll=replay.buttons.scroll;
 							assign_command_crc(*replay_base,outgoing,command_binding.protobuf.functions);
@@ -1740,7 +1821,7 @@ namespace velocity::game {
 					if (current) {
 						features::combat::antiaim_transaction transaction;
 						const math::vector3 source{current->x(),current->y(),current->z()};
-						if (apply_antiaim_pose(transaction,command,source,replay_angles,replay_on_ground,last_antiaim->actions,*pawn,input,last_assists.world_movement.has_value())) {
+						if (apply_antiaim_pose(transaction,command,source,replay_angles,replay_on_ground,last_antiaim->actions,*pawn,input,last_assists.world_movement)) {
 							auto* buttons=command_button_message(*base,command_binding.layout,command_binding.protobuf.functions);
 							auto outgoing=*frame; outgoing.angles=replay_angles;
 							outgoing.protobuf_buttons=command.buttons.value; outgoing.protobuf_changed=command.buttons.changed; outgoing.protobuf_scroll=command.buttons.scroll;
@@ -1785,7 +1866,7 @@ namespace velocity::game {
 			if ( ( combat || history_chams || synthetic_attacks ) && combat_bindings_ready( ) )
 			{
 				ensure_shared_combat_updated( local->identity( ), frame->sequence );
-				if ( settings::g_combat.m_ragebot.enabled.value || settings::g_combat.m_knifebot.enabled.value || settings::g_combat.m_zeusbot.enabled.value || history_chams ) features::combat::g_shared.lc( ).run( );
+				if ( settings::g_combat.m_ragebot.enabled.value || settings::g_combat.m_knifebot.enabled.value || settings::g_combat.m_zeusbot.enabled.value || history_chams || legit ) features::combat::g_shared.lc( ).run( );
 				if ( combat || synthetic_attacks )
 				{
 					auto& command = *reinterpret_cast<native_command*>( expected );
@@ -1806,7 +1887,9 @@ namespace velocity::game {
 						( features::combat::g_shared.ctx().item_def_idx == 64 || !( synthetic_attacks & legit_button ) );
 					if ( legit_trigger ) command.buttons.value |= legit_button;
 					if ( legit_plan.cock_revolver ) command.buttons.value |= cstypes::command_buttons::in_attack;
-					if ( legit_plan.shot_angles && apply_legit_recoil(command, *legit_plan.shot_angles) )
+					if ( ( legit_plan.shot_angles || legit_plan.backtrack_sim_time ) &&
+						 apply_legit_recoil(command, legit_plan.shot_angles, legit_plan.backtrack_sim_time) &&
+						 legit_plan.shot_angles )
 						last_legit_recoil = legit_plan.shot_angles;
 					if ( legit_plan.camera && !legit_trigger )
 					{
@@ -1835,7 +1918,7 @@ namespace velocity::game {
 						math::vector3 forward{},left{}; math::helpers::angle_vectors_2d(frame->angles.y,forward,left);
 						last_assists.world_movement=forward*peek.movement->x+left*peek.movement->y;
 					}
-					if (!firing && pre && features::combat::g_rage.should_stop()) {
+					if (!firing && pre && (features::combat::g_rage.should_stop() || legit_plan.want_stop)) {
 						const auto speed = pre->networked_velocity.length_2d();
 						if (std::isfinite(speed) && speed > 1.f && weapon.weapon_max_speed > 1.f) {
 							const math::vector3 vel_2d{ pre->networked_velocity.x, pre->networked_velocity.y, 0.f };
@@ -1851,10 +1934,25 @@ namespace velocity::game {
 									last_assists.world_movement = vel_2d * (0.28f / speed);
 								}
 							} else {
-								// Smart Air-Stop: proportional counter-air-strafe right into the jump apex (never overshoots backward)
-								const float air_brake = std::clamp(speed / 30.f, 0.f, 1.f);
+								// Proportional counter-air-strafe scaled to actual Source 2 air deceleration per tick
+								const auto& cv = velocity::game::latest_convars();
+								const float air_accel = cv.air_acceleration.value_or(12.f);
+								const float surf_friction = (std::isfinite(pre->surface_friction) && pre->surface_friction > 0.05f) ? pre->surface_friction : 1.f;
+								const float decel_per_tick = std::max(weapon.weapon_max_speed * air_accel * surf_friction * cstypes::tick_interval, 15.f);
+								const float air_brake = std::clamp(speed / decel_per_tick, 0.f, 1.f);
 								last_assists.world_movement = vel_2d * (-air_brake / speed);
 							}
+						}
+					}
+					if (last_assists.world_movement) {
+						last_assists.reference_angles = camera_view;
+						last_assists.on_ground = on_ground;
+						if (pre) {
+							auto prev_imp = pre->last_movement_impulses;
+							if (!std::isfinite(prev_imp.x) || !std::isfinite(prev_imp.y) || std::abs(prev_imp.x) > 1.01f || std::abs(prev_imp.y) > 1.01f) {
+								prev_imp = {};
+							}
+							last_assists.previous_impulses = prev_imp;
 						}
 					}
 					const bool assists_applied=apply_combat_assists(command,last_assists);
@@ -1895,7 +1993,8 @@ namespace velocity::game {
 						!last_assists.world_movement.has_value()) {
 						antiaim->angles.y = strafe_aa_state.selected_yaw;
 					}
-					const bool antiaim_applied=antiaim && aa_flags && apply_antiaim_pose(antiaim_tx,command,frame->angles,antiaim->angles,aa_on_ground,antiaim_action_mask,*pawn,input,last_assists.world_movement.has_value());
+					const auto aa_source_angles = last_assists.reference_angles.value_or(frame->angles);
+					const bool antiaim_applied=antiaim && aa_flags && apply_antiaim_pose(antiaim_tx,command,aa_source_angles,antiaim->angles,aa_on_ground,antiaim_action_mask,*pawn,input,last_assists.world_movement);
 					const bool reverted_strafe_aa=!antiaim && !firing && !assists_applied &&
 						strafe_aa_state.sequence == frame->sequence && strafe_aa_state.applied &&
 						antiaim_tx.apply(command,frame->angles,camera_view,false,0);

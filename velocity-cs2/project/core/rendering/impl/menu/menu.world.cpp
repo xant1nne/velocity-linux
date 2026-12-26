@@ -138,6 +138,12 @@ namespace rendering {
 				{
 					if ( xui::begin_popup( "##inferno_cfg", 220.0f ) )
 					{
+						xui::checkbox( "3d fire area##inf", proj.m_overlay.m_infernos.area_3d );
+						if ( proj.m_overlay.m_infernos.area_3d.value )
+						{
+							xui::slider_float( "3d height##inf", proj.m_overlay.m_infernos.area_3d_height, 16.0f, 96.0f,
+											   "%.0fu" );
+						}
 						xui::color_picker( "fill color##inf", proj.m_overlay.m_infernos.fill_color );
 						xui::color_picker( "outline color##inf", proj.m_overlay.m_infernos.outline_color );
 						xui::slider_float( "outline thickness##inf", proj.m_overlay.m_infernos.outline_thickness, 0.5f,

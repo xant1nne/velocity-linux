@@ -389,9 +389,11 @@ namespace velocity::game {
 			{
 				return false;
 			}
-			step->m_has_bits.bits[ 0 ] &= ~0x18u;
+			step->m_has_bits.bits[ 0 ] &= ~0x78u;
 			step->m_analog_forward_delta = 0;
 			step->m_analog_left_delta = 0;
+			step->m_pitch_delta = 0;
+			step->m_yaw_delta = 0;
 			if ( step->m_has_bits.bits[ 0 ] & 1 )
 			{
 				step->m_button &= ~std::uint64_t( 0x618 );

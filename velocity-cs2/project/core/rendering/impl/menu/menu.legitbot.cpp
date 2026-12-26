@@ -50,21 +50,37 @@ namespace rendering {
 			xui::combo( "fov mode##lb", wg.fov_mode.value, fov_modes, 2 );
 			xui::slider_float( "fov", wg.fov, 0.5f, 30.0f, "%.1f°" );
 			xui::slider_int( "smooth", wg.smooth, 0, 100, "%d" );
+			xui::slider_int( "humanize curve", wg.smooth_curve, 0, 100, "%d%%" );
+			xui::slider_float( "deadzone", wg.deadzone, 0.0f, 3.0f, "%.2f°" );
+
+			xui::checkbox( "silent aim", wg.silent_aim );
+			if ( xui::begin_popup( "##silent_popup", 220.0f ) )
+			{
+				xui::slider_float( "silent fov##lb", wg.silent_fov, 0.5f, 10.0f, "%.1f°" );
+				xui::end_popup( );
+			}
+
+			xui::slider_int( "backtrack", wg.backtrack_ms, 0, 200, "%d ms" );
 			xui::multicombo( "hitboxes", wg.hitboxes, detail::hitbox_names_legit, std::size( detail::hitbox_names_legit ) );
 			xui::combo( "priority", wg.priority_group.value, detail::priority_groups, std::size( detail::priority_groups ) );
+
+			xui::slider_int( "reaction delay", wg.reaction_delay, 0, 250, "%d ms" );
+			xui::slider_int( "kill delay", wg.kill_delay, 0, 500, "%d ms" );
 
 			xui::checkbox( "anti-preaim", wg.anti_preaim );
 			if ( xui::begin_popup( "##antipreaim_popup", 220.0f ) )
 			{
 				xui::slider_int( "visible delay##ap", wg.anti_preaim_delay, 0, 300, "%d ms" );
+				xui::slider_float( "wall repel fov##ap", wg.anti_preaim_fov, 4.0f, 18.0f, "%.1f°" );
 				xui::end_popup( );
 			}
 
 			xui::checkbox( "draw fov", wg.visualize_fov );
-
 			if ( xui::begin_popup( "##fov_color_popup", 220.0f ) )
 			{
 				xui::color_picker( "color##fov", wg.fov_color );
+				xui::checkbox( "dynamic fov##lb", wg.dynamic_fov );
+				xui::checkbox( "draw silent fov##lb", wg.draw_silent_fov );
 				xui::end_popup( );
 			}
 
@@ -75,6 +91,9 @@ namespace rendering {
 		{
 			xui::checkbox( "rcs", wg.rcs );
 			xui::checkbox( "standalone rcs", wg.standalone_rcs );
+			xui::slider_int( "rcs pitch", wg.rcs_pitch, 0, 100, "%d%%" );
+			xui::slider_int( "rcs yaw", wg.rcs_yaw, 0, 100, "%d%%" );
+			xui::slider_int( "start after shot", wg.rcs_start_shot, 1, 5, "%d" );
 
 			xui::end_child( );
 		}
@@ -85,10 +104,21 @@ namespace rendering {
 		{
 			xui::checkbox( "triggerbot", wg.triggerbot );
 			xui::slider_int( "delay", wg.trigger_delay, 0, 250, "%d ms" );
-			xui::slider_int( "hitchance", wg.trigger_hitchance, 0, 100, "%d%%" );
+			if ( wg.spread_mode.value == 0 )
+			{
+				xui::slider_int( "hitchance", wg.trigger_hitchance, 0, 100, "%d%%" );
+			}
 
 			xui::checkbox( "head only", wg.trigger_head_only );
-			xui::checkbox( "seed prediction", wg.give_me_your_seed );
+			xui::checkbox( "auto stop", wg.trigger_autostop );
+
+			xui::end_child( );
+		}
+
+		if ( xui::begin_child( "##legitbot_spread", col_w ) )
+		{
+			static constexpr const char* spread_modes[]{ "none", "seed check", "nospread" };
+			xui::combo( "spread##lb", wg.spread_mode.value, spread_modes, 3 );
 
 			xui::end_child( );
 		}
@@ -101,6 +131,10 @@ namespace rendering {
 				xui::slider_int( "min damage##aw", wg.min_damage, 1, 125, "%d" );
 				xui::end_popup( );
 			}
+
+			xui::checkbox( "on fire only", wg.only_while_firing );
+			xui::checkbox( "air check", wg.air_check );
+			xui::checkbox( "scope only", wg.scope_only );
 
 			xui::end_child( );
 		}

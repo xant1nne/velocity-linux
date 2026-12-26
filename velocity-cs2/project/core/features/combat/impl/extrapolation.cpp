@@ -165,8 +165,8 @@ namespace features::combat {
 		// Detect whether target is genuinely behind current server time (choking / lagging)
 		// or broke lagcomp (>64u delta between consecutive records).
 		// On LC-break, include one-way outgoing latency so the extrapolated pose lands when the shot arrives.
-		bool lc_broken = false;
-		if ( it->second.size( ) > 1 && it->second[ 1 ].valid )
+		bool lc_broken = latest.broke_lc;
+		if ( !lc_broken && it->second.size( ) > 1 && it->second[ 1 ].valid )
 		{
 			const float sq_dist = ( latest.origin - it->second[ 1 ].origin ).length_sqr( );
 			lc_broken = ( sq_dist > 4096.0f );
@@ -219,17 +219,19 @@ namespace features::combat {
 		// Estimate smooth yaw curvature (airstrafing / turning) and speed trend (accelerating vs braking)
 		float direction_change = 0.0f;
 		float speed_delta_per_tick = 0.0f;
-		if ( it->second.size( ) > 1 && it->second[ 1 ].valid )
+		const bool has_prev_rec = ( it->second.size( ) > 1 && it->second[ 1 ].valid );
+		if ( has_prev_rec || latest.has_prev_kinematics )
 		{
-			const auto& prev = it->second[ 1 ];
-			const float dt = latest.simulation_time - prev.simulation_time;
+			const math::vector3 prev_vel = has_prev_rec ? it->second[ 1 ].velocity : latest.prev_velocity;
+			const float prev_sim = has_prev_rec ? it->second[ 1 ].simulation_time : latest.prev_sim_time;
+			const float dt = latest.simulation_time - prev_sim;
 			if ( dt > 0.001f && dt < 0.25f )
 			{
 				const float dt_ticks = dt / cstypes::tick_interval;
-				const float prev_speed = std::hypot( prev.velocity.x, prev.velocity.y );
+				const float prev_speed = std::hypot( prev_vel.x, prev_vel.y );
 				if ( speed > 10.0f && prev_speed > 10.0f )
 				{
-					const float prev_dir = std::atan2f( prev.velocity.y, prev.velocity.x ) * ( 180.0f / std::numbers::pi_v<float> );
+					const float prev_dir = std::atan2f( prev_vel.y, prev_vel.x ) * ( 180.0f / std::numbers::pi_v<float> );
 					float angle_diff = std::remainderf( direction - prev_dir, 360.0f );
 					const float max_turn = grounded ? 10.0f : 18.0f;
 					if ( std::fabsf( angle_diff ) <= 60.0f )

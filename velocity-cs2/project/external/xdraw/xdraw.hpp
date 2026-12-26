@@ -161,6 +161,8 @@ namespace xdraw {
 									bool aa = true );
 		void circle_filled( float cx, float cy, float radius, color col, int segments = 0, bool aa = true );
 		void triangle_filled( float x0, float y0, float x1, float y1, float x2, float y2, color col, bool aa = true );
+		void quad_filled_gradient( float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3,
+								   color c0, color c1, color c2, color c3 );
 		void convex_filled( std::span<const float> points, color col, bool aa = true );
 
 		void rect( float x, float y, float w, float h, color col, float thickness = 1.0f, bool aa = true );

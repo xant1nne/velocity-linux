@@ -718,6 +718,24 @@ namespace xdraw {
 		this->emit_idx( a, b, c );
 	}
 
+	void draw_list::quad_filled_gradient( float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3,
+										  color c0, color c1, color c2, color c3 )
+	{
+		if ( c0.a == 0 && c1.a == 0 && c2.a == 0 && c3.a == 0 )
+		{
+			return;
+		}
+
+		this->ensure_cmd( nullptr );
+
+		const auto v0 = this->emit_vtx( x0, y0, 0, 0, c0 );
+		const auto v1 = this->emit_vtx( x1, y1, 0, 0, c1 );
+		const auto v2 = this->emit_vtx( x2, y2, 0, 0, c2 );
+		const auto v3 = this->emit_vtx( x3, y3, 0, 0, c3 );
+
+		this->emit_quad( v0, v1, v2, v3 );
+	}
+
 	void draw_list::convex_filled( std::span<const float> points, color col, bool aa )
 	{
 		const auto count = static_cast<int>( points.size( ) ) / 2;

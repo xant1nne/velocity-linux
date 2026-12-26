@@ -576,7 +576,19 @@ namespace features::combat {
 				continue;
 			}
 			if ( !records.empty( ) && history_discontinuity( records.front( ).game_scene_node, rec.game_scene_node,
-				records.front( ).origin, rec.origin, records.front( ).simulation_time, rec.simulation_time ) ) records.clear( );
+				records.front( ).origin, rec.origin, records.front( ).simulation_time, rec.simulation_time ) )
+			{
+				const auto& prev = records.front( );
+				if ( prev.game_scene_node == rec.game_scene_node && rec.simulation_time >= prev.simulation_time &&
+					 ( rec.origin - prev.origin ).length_sqr( ) > 4096.f )
+				{
+					rec.broke_lc = true;
+					rec.has_prev_kinematics = true;
+					rec.prev_velocity = prev.velocity;
+					rec.prev_sim_time = prev.simulation_time;
+				}
+				records.clear( );
+			}
 			rec.pawn_handle = pawn.handle;
 			rec.current_pose = true;
 			if ( !records.empty( ) && rec.simulation_time == records.front( ).simulation_time )

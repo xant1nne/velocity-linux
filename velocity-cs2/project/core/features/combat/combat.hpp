@@ -53,6 +53,12 @@ namespace features::combat {
 				bool was_valid{ false };
 				bool is_applied{ false };
 				bool extrapolated{ false };
+				// Set when the entity teleports >64u on the same scene node (LC break),
+				// preserving previous kinematics across the stale-record flush.
+				bool broke_lc{ false };
+				bool has_prev_kinematics{ false };
+				math::vector3 prev_velocity{ };
+				float prev_sim_time{ 0.0f };
 				// Refreshed from a non-dormant pawn in this command callback.
 				// Its network simulation time can stop advancing while it stands still.
 				bool current_pose{ false };
@@ -284,7 +290,7 @@ namespace features::combat {
 		void clear_duckpeek_reduck( ) noexcept { this->m_duckpeek_reduck = false; }
 
 		static constexpr auto k_max_lagcomp_records{ 16 };
-		static constexpr auto k_max_scan_records{ 4 };
+		static constexpr auto k_max_scan_records{ 6 };
 
 	private:
 		void run_command( velocity::game::native_command* cmd, const math::vector3& camera_view, bool allow_rage );

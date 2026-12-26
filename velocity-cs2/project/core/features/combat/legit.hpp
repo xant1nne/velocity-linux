@@ -21,8 +21,9 @@ namespace features::combat {
 	struct legit_plan {
 		std::optional<math::vector3> camera;
 		bool attack{};
-		bool cock_revolver{}, secondary{};
+		bool cock_revolver{}, secondary{}, want_stop{};
 		std::optional<math::vector3> shot_angles;
+		std::optional<float> backtrack_sim_time;
 	};
 	struct legit_shot_view {
 		math::vector3 angles;

@@ -133,18 +133,29 @@ namespace settings {
 			static constexpr auto k_group_count{ 6u };
 
 			struct weapon_group {
-				xui::setting aimbot{ false, { input_keys::mouse_x2, xui::bind_mode::hold_on }, "aimbot", "legitbot" };
+				xui::setting aimbot{ false, { }, "aimbot", "legitbot" };
 				config::val<float> fov{ 5.0f };
 				config::val<int> fov_mode{ 0 }; // 0 = crosshair, 1 = hitbox surface
 				config::val<int> smooth{ 5 };
+				config::val<int> smooth_curve{ 0 };
+				config::val<float> deadzone{ 0.0f };
+				xui::setting silent_aim{ false, { }, "silent aim", "legitbot" };
+				config::val<float> silent_fov{ 2.0f };
+				config::val<int> backtrack_ms{ 0 };
+				config::val<int> reaction_delay{ 0 };
+				config::val<int> kill_delay{ 0 };
 				config::bools<5> hitboxes{ { true, false, false, false, false } };
 				config::val<int> priority_group{ 0 }; // Closest, then the groups in hitboxes order.
 
 				xui::setting anti_preaim{ false, { }, "anti-preaim", "legitbot" };
 				config::val<int> anti_preaim_delay{ 110 };
+				config::val<float> anti_preaim_fov{ 8.5f };
 
 				xui::setting rcs{ false, { }, "standalone rcs", "legitbot" };
 				xui::setting standalone_rcs{ false, { }, "independent rcs", "legitbot" };
+				config::val<int> rcs_pitch{ 100 };
+				config::val<int> rcs_yaw{ 100 };
+				config::val<int> rcs_start_shot{ 1 };
 
 				xui::setting triggerbot{
 					false, { input_keys::mouse_x1, xui::bind_mode::hold_on }, "triggerbot", "legitbot"
@@ -152,12 +163,18 @@ namespace settings {
 				config::val<int> trigger_delay{ 5 };
 				config::val<int> trigger_hitchance{ 80 };
 				xui::setting trigger_head_only{ false, { }, "trigger head only", "legitbot" };
-				xui::setting give_me_your_seed{ false, { }, "trigger seed mode", "legitbot" };
+				xui::setting trigger_autostop{ false, { }, "trigger autostop", "legitbot" };
+				config::val<int> spread_mode{ 0 }; // 0 = none, 1 = seed check, 2 = nospread
 
 				xui::setting autowall{ true, { }, "autowall", "legitbot" };
 				config::val<int> min_damage{ 101 };
+				xui::setting only_while_firing{ false, { }, "on fire only", "legitbot" };
+				xui::setting air_check{ false, { }, "air check", "legitbot" };
+				xui::setting scope_only{ false, { }, "scope only", "legitbot" };
 
 				xui::setting visualize_fov{ true, { }, "visualize fov", "legitbot" };
+				xui::setting dynamic_fov{ false, { }, "dynamic fov", "legitbot" };
+				xui::setting draw_silent_fov{ false, { }, "draw silent fov", "legitbot" };
 				config::col fov_color{ { 255, 255, 255, 150 } };
 
 				void init( std::string_view cat )
@@ -165,23 +182,40 @@ namespace settings {
 					const auto s = std::string( cat );
 
 					this->aimbot.category = s;
+					this->silent_aim.category = s;
 					this->anti_preaim.category = s;
 					this->rcs.category = s;
 					this->standalone_rcs.category = s;
 					this->triggerbot.category = s;
 					this->trigger_head_only.category = s;
-					this->give_me_your_seed.category = s;
+					this->trigger_autostop.category = s;
 					this->autowall.category = s;
+					this->only_while_firing.category = s;
+					this->air_check.category = s;
+					this->scope_only.category = s;
 					this->visualize_fov.category = s;
+					this->dynamic_fov.category = s;
+					this->draw_silent_fov.category = s;
 
 					this->fov.reg( s, "fov" );
 					this->fov_mode.reg( s, "fov mode" );
 					this->smooth.reg( s, "smooth" );
+					this->smooth_curve.reg( s, "smooth curve" );
+					this->deadzone.reg( s, "deadzone" );
+					this->silent_fov.reg( s, "silent fov" );
+					this->backtrack_ms.reg( s, "backtrack ms" );
+					this->reaction_delay.reg( s, "reaction delay" );
+					this->kill_delay.reg( s, "kill delay" );
 					this->anti_preaim_delay.reg( s, "anti preaim delay" );
+					this->anti_preaim_fov.reg( s, "anti preaim fov" );
+					this->rcs_pitch.reg( s, "rcs pitch" );
+					this->rcs_yaw.reg( s, "rcs yaw" );
+					this->rcs_start_shot.reg( s, "rcs start shot" );
 					this->hitboxes.reg( s, "hitboxes" );
 					this->priority_group.reg( s, "priority group" );
 					this->trigger_delay.reg( s, "trigger delay" );
 					this->trigger_hitchance.reg( s, "trigger hitchance" );
+					this->spread_mode.reg( s, "spread mode" );
 					this->min_damage.reg( s, "min damage" );
 					this->fov_color.reg( s, "fov color" );
 				}
@@ -1065,6 +1099,8 @@ namespace settings {
 					config::val<float> outline_thickness{ 1.5f, "esp inferno", "outline thickness" };
 					xui::setting glow{ true, { }, "glow", "esp inferno" };
 					config::val<float> glow_strength{ 0.55f, "esp inferno", "glow strength" };
+					xui::setting area_3d{ true, { }, "3d area", "esp inferno" };
+					config::val<float> area_3d_height{ 42.0f, "esp inferno", "3d height" };
 				} m_infernos{ };
 
 				struct indicator {

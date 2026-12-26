@@ -55,7 +55,7 @@ namespace features::combat {
 			const auto count=command.message.input_history_size(), steps=base_->subtick_moves_size();
 			if (count < 0 || count > capacity || steps < 0 || steps > capacity) return VELOCITY_AA_REJECT("bad_counts", count, steps);
 			if ((count > 0 && !velocity::game::repeated_valid(command.message.m_input_history)) || !velocity::game::repeated_valid(base_->m_subtick_moves)) return VELOCITY_AA_REJECT("invalid_repeated", count, steps);
-			if (quant && on_ground) {
+			if (quant) {
 				constexpr int max_quant_steps = 6;
 				if (!quant->layout || !quant->functions || !std::isfinite(quant->previous.x) || !std::isfinite(quant->previous.y) || steps + max_quant_steps > capacity) return VELOCITY_AA_REJECT("quant_params", steps, capacity);
 				const int original_size=base_->m_subtick_moves.m_current_size;
@@ -81,7 +81,7 @@ namespace features::combat {
 				if (!std::isfinite(step->analog_forward_delta()) || !std::isfinite(step->analog_left_delta())) return VELOCITY_AA_REJECT("step_nonfinite", i, steps);
 				steps_[i]={step,*step}; old_step_order_[i]=base_->m_subtick_moves.m_rep->elements[i];
 			}
-			step_order_count_=steps+(quant && on_ground ? 6 : 0);
+			step_order_count_=steps+(quant ? 6 : 0);
 			for (int i=0;i<step_order_count_;++i) old_step_order_[i]=base_->m_subtick_moves.m_rep->elements[i];
 			old_base_=*base_; old_view_=*view_; buttons_=&command.buttons; old_buttons_=command.buttons;
 			buttons_pb_=proto::impl_ptr<proto::in_button_state_pb>(base_->m_buttons_pb);
@@ -116,7 +116,7 @@ namespace features::combat {
 				const auto world=old_f*step->analog_forward_delta()+old_r*step->analog_left_delta();
 				step->set_analog_forward_delta(new_f.dot(world)); step->set_analog_left_delta(new_r.dot(world));
 			}
-			if (quant && on_ground) {
+			if (quant) {
 				const auto fw=move->x, lm=move->y;
 				const auto major=std::max(std::abs(fw),std::abs(lm)), minor=std::min(std::abs(fw),std::abs(lm));
 				{
@@ -131,14 +131,14 @@ namespace features::combat {
 					const auto emit=[&](float when,math::vector2 value) { auto& step=schedule[count++]; step.set_when(when); step.set_analog_forward_delta(value.x-previous.x); step.set_analog_left_delta(value.y-previous.y); previous=value; };
 					bool jumping=(command.buttons.value | command.buttons.changed) & cstypes::command_buttons::in_jump;
 					for (int i=0;i<step_count_;++i) jumping |= (steps_[i].old.button() & cstypes::command_buttons::in_jump) != 0;
-					const int cycles=major <= .0001f || jumping ? 1 : 2;
+					const int cycles=major <= .0001f || jumping || !on_ground ? 1 : 2;
 					for (int i=0;i<cycles;++i) {
 						const float start=float(i)/float(cycles);
 						emit(start,initial);
 						if (diagonal_time>.00001f && diagonal_time<.99999f) emit(start+duty*(1.f-diagonal_time)/float(cycles),diagonal);
 						if (major>.0001f && duty<.99999f) emit(start+duty/float(cycles),{});
 					}
-					if (!velocity::game::replace_command_steps(*base_,*quant->layout,*quant->functions,0x618,0x18,std::span{schedule.data(),std::size_t(count)})) { rollback(); return VELOCITY_AA_REJECT("quant_replace", count, steps); }
+					if (!velocity::game::replace_command_steps(*base_,*quant->layout,*quant->functions,0x618,0x78,std::span{schedule.data(),std::size_t(count)})) { rollback(); return VELOCITY_AA_REJECT("quant_replace", count, steps); }
 					base_->set_forwardmove(previous.x); base_->set_leftmove(previous.y);
 					update_direction_buttons(previous.x, previous.y);
 				}

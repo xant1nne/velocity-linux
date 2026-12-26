@@ -228,6 +228,49 @@ namespace features::combat {
 	{
 		const auto& shared_ctx = g_shared.ctx( );
 		const auto speed = local.velocity.length_2d( );
+		if ( !ctx.on_ground )
+		{
+			const auto& cfg_group = settings::g_combat.m_ragebot.get_group( shared_ctx.weapon_type );
+			if ( !cfg_group.autostop_air.value || speed <= 4.0f )
+			{
+				return std::nullopt;
+			}
+			const auto& cv = velocity::game::latest_convars( );
+			const auto sv_gravity = cv.gravity.value_or( 800.0f );
+			const auto air_accel = cv.air_acceleration.value_or( 12.0f );
+			const auto entities = velocity::game::runtime_entities( );
+			const auto pawn_rec = entities ? entities->by_handle( local.pawn_handle ) : std::nullopt;
+			const auto local_pawn = pawn_rec ? pawn_rec->object : 0;
+			const auto movement_services = local_pawn
+				? memory::safe_read<std::uintptr_t>( local_pawn + combat_offset( { "C_BasePlayerPawn", "m_pMovementServices" } ) ).value_or( 0 )
+				: 0;
+			const auto prestate = systems::prediction::capture_prestate( local_pawn, movement_services );
+			const auto surface_friction = ( prestate && std::isfinite( prestate->surface_friction ) && prestate->surface_friction > 0.05f )
+				? prestate->surface_friction : 1.0f;
+			const float decel_per_tick = std::max( shared_ctx.weapon_max_speed * air_accel * surface_friction * cstypes::tick_interval, 15.0f );
+			const int stop_ticks = std::clamp( static_cast<int>( std::ceil( speed / decel_per_tick ) ), 1, 10 );
+
+			auto sim_vel = local.velocity;
+			auto sim_eye = current_eye;
+			for ( int i = 0; i < stop_ticks; ++i )
+			{
+				const float s = sim_vel.length_2d( );
+				if ( s > 0.001f )
+				{
+					const float ns = std::max( s - decel_per_tick, 0.0f );
+					sim_vel.x *= ( ns / s );
+					sim_vel.y *= ( ns / s );
+				}
+				sim_vel.z -= sv_gravity * cstypes::tick_interval;
+				sim_eye += sim_vel * cstypes::tick_interval;
+			}
+			const auto inac_jump_initial = memory::safe_read<float>( shared_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flInaccuracyJumpInitial" } ) ).value_or( 0.0f );
+			const auto inac_jump_apex = memory::safe_read<float>( shared_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flInaccuracyJumpApex" } ) ).value_or( 0.0f );
+			const float future_inac = g_shared.get_inaccuracy_at_velocity( local_pawn, { sim_vel.x, sim_vel.y, 0.0f } ) +
+									  g_shared.get_air_inaccuracy( sim_vel.z, inac_jump_initial, inac_jump_apex );
+			return stop_prediction{ .eye = sim_eye, .inaccuracy = future_inac };
+		}
+
 		const auto will_stop = ctx.on_ground && ( speed > ctx.accurate_threshold || ( ctx.is_scoped && speed > 1.0f ) );
 
 		if ( !will_stop )
@@ -544,6 +587,10 @@ namespace features::combat {
 		if ( allow_fire && cmd && settings::g_combat.m_autos.scope.value && settings::g_combat.m_ragebot.enabled.value &&
 			 shared_ctx.weapon_type == cstypes::weapon_type::sniper && !shared_ctx.is_scoped && best.valid )
 		{
+			if ( autostop_enabled && !ctx.on_ground && this->should_stop_movement( ctx ) )
+			{
+				this->m_should_stop = true;
+			}
 			// Scope is a toggle. Wait for the predicted/networked state before retrying;
 			// issuing a fresh click for every target scan can immediately undo the zoom.
 			static std::uintptr_t scope_weapon{};
@@ -582,7 +629,7 @@ namespace features::combat {
 				const auto future_offset = stop->eye - primary_eye;
 				auto planned_hits = scan_from_eye_candidates( future_offset, stop->inaccuracy );
 				const auto planned = this->select_best( ctx, planned_hits, stop->inaccuracy );
-				this->m_should_stop = this->m_should_stop || planned.valid;
+				this->m_should_stop = this->m_should_stop || planned.valid || best.valid;
 			}
 			else
 			{
@@ -1362,29 +1409,40 @@ namespace features::combat {
 				found_viable = found_viable || passes_hitchance;
 				auto score = passes_hitchance ? 1000000.0f : 0.0f;
 
+				const bool target_airborne = !( h.record->flags & 1u );
+				const float target_speed = h.record->velocity.length_2d( );
+				const bool is_body = ( h.hitbox_index >= 2 && h.hitbox_index <= 6 );
+
 				if ( can_kill )
 				{
 					score += 100000.0f + hc * 15000.0f;
-					// Prefer guaranteed high-hitchance lethal body shots over risky head shots.
-					if ( h.hitbox_index >= 2 && h.hitbox_index <= 6 && passes_hitchance &&
-						 ( hc >= needed_hc + 0.06f || h.is_center ) )
+					// Prefer guaranteed high-hitchance lethal body shots over risky head shots,
+					// especially against airborne or fast-strafing targets.
+					if ( is_body && passes_hitchance &&
+						 ( hc >= needed_hc + 0.06f || h.is_center || target_airborne || target_speed > 180.0f ) )
 					{
-						score += 6500.0f;
+						score += target_airborne ? 11500.0f : 7000.0f;
 					}
 				}
 				else
 				{
-					score += h.damage * hc * 115.0f + h.damage * 6.0f;
-					if ( h.hitbox_index == 0 && passes_hitchance )
+					score += h.damage * hc * 120.0f + h.damage * 6.5f;
+					if ( h.hitbox_index == 0 && passes_hitchance && !target_airborne )
 					{
 						score += 5500.0f;
 					}
+					else if ( is_body && passes_hitchance && target_airborne )
+					{
+						score += 3200.0f;
+					}
 				}
 
-				score += h.penetrated ? 0.0f : 650.0f;
-				score += h.is_center ? 1400.0f : 0.0f;
-				// Always prefer verified observed/lagcomp records over extrapolated guesses when both pass hitchance
+				score += h.penetrated ? 0.0f : 1200.0f;
+				score += h.is_center ? 1600.0f : 0.0f;
+				// Prefer verified observed/lagcomp records over extrapolated guesses when both pass hitchance
 				score += h.record->extrapolated ? -4500.0f : 0.0f;
+				// Favor finishing low-HP threats cleanly on near-ties
+				score += std::clamp( ( 100.0f - hp ) * 8.0f, 0.0f, 800.0f );
 				score += static_cast<float>( hitgroup_priority( h.hitbox_index ) ) * 4.0f;
 				score -= h.fov * 0.1f;
 
@@ -2365,7 +2423,10 @@ namespace features::combat {
 
 		if ( shared_ctx.weapon_type == cstypes::weapon_type::sniper && !ctx.is_scoped )
 		{
-			return false;
+			if ( ctx.on_ground || ( !settings::g_combat.m_autos.scope.value && shared_ctx.item_def_idx != 40 ) )
+			{
+				return false;
+			}
 		}
 
 		if ( ctx.on_ground )
@@ -2390,22 +2451,8 @@ namespace features::combat {
 			return false;
 		}
 
-		// Smart Air-Stop: works for jumpscout / snipers and accurate mid-air weapons (deagle/revolver)
-		const bool air_capable = shared_ctx.weapon_type == cstypes::weapon_type::sniper ||
-								 shared_ctx.item_def_idx == 1 || shared_ctx.item_def_idx == 64;
-		if ( !air_capable )
-		{
-			return false;
-		}
-
-		// Never kill jump momentum right at takeoff — wait until approaching apex
-		if ( velocity.z > 175.0f )
-		{
-			return false;
-		}
-
 		const auto speed_2d = velocity.length_2d( );
-		if ( speed_2d <= 6.0f )
+		if ( speed_2d <= 4.0f )
 		{
 			return false;
 		}
@@ -2419,20 +2466,26 @@ namespace features::combat {
 		const auto shootable_threshold = inac_jump_apex + 0.002f;
 		const auto air_inaccuracy = g_shared.get_air_inaccuracy( velocity.z, inac_jump_initial, inac_jump_apex );
 
-		// Already inside the apex accuracy window: brake smoothly to keep zero horizontal drift
-		if ( air_inaccuracy <= shootable_threshold || std::abs( velocity.z ) <= 75.0f )
+		// Inside apex accuracy window or descending just past apex: brake cleanly to zero horizontal drift.
+		if ( air_inaccuracy <= shootable_threshold || ( velocity.z <= 90.0f && velocity.z >= -160.0f ) )
 		{
 			return true;
 		}
 
-		// Compute exact ticks until jump apex / shootable air inaccuracy window
+		// Falling too fast off a high drop without apex accuracy.
+		if ( velocity.z < -160.0f )
+		{
+			return false;
+		}
+
+		// Rising toward apex: compute ticks until apex accuracy window and start braking on time.
 		auto sim_vz = velocity.z;
 		auto ticks_to_shootable{ 0 };
-		for ( auto i = 1; i <= 28; ++i )
+		for ( auto i = 1; i <= 32; ++i )
 		{
 			sim_vz -= sv_gravity * cstypes::tick_interval;
 			if ( g_shared.get_air_inaccuracy( sim_vz, inac_jump_initial, inac_jump_apex ) <= shootable_threshold ||
-				 std::abs( sim_vz ) <= 65.0f )
+				 std::abs( sim_vz ) <= 85.0f )
 			{
 				ticks_to_shootable = i;
 				break;
@@ -2443,18 +2496,12 @@ namespace features::combat {
 			return false;
 		}
 
-		// Source 2 air deceleration per tick (sv_airaccelerate * 30u air wishspeed cap)
-		const float decel_per_tick = std::clamp( air_accel * 30.0f * cstypes::tick_interval, 3.5f, 18.0f );
+		// Source 2 AirAccelerate braking uses weapon wishspeed (not the 30u addspeed cap).
 		const float max_speed = memory::safe_read<float>( shared_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flMaxSpeed" } ) ).value_or( 250.0f );
-		const float target_air_speed = ( shared_ctx.weapon_type == cstypes::weapon_type::sniper ) ? 12.0f : ( max_speed * 0.30f );
-		if ( speed_2d <= target_air_speed )
-		{
-			return false;
-		}
-		const int ticks_to_brake = static_cast<int>( std::ceil( ( speed_2d - target_air_speed ) / decel_per_tick ) );
+		const float decel_per_tick = std::max( max_speed * air_accel * cstypes::tick_interval, 15.0f );
+		const int ticks_to_brake = static_cast<int>( std::ceil( speed_2d / decel_per_tick ) );
 
-		// Start braking right on time so we hit target_air_speed exactly at the apex window
-		return ticks_to_shootable <= ticks_to_brake + 1;
+		return ticks_to_shootable <= ticks_to_brake + 2;
 	}
 
 	float rage::get_min_damage( const settings::combat::ragebot::weapon_group& config, int target_health, bool override_active ) const

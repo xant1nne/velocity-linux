@@ -327,28 +327,6 @@ namespace features::movement {
 		auto setup_prev = pre.has_setup_impulses ? pre.setup_impulses : validate_prev;
 		auto injected = 0;
 
-		// Lock strafe side once per tick with hysteresis (eliminates 64Hz / intra-tick jitter).
-		static float last_side = 1.0f;
-		static float smooth_wish_yaw = 0.0f;
-		static bool has_smooth_yaw = false;
-		const float init_speed = velocity.length_2d( );
-		if ( !ctx.wants_stop && init_speed > air_cap && init_speed > 0.001f )
-		{
-			const float init_vel_yaw = std::atan2( velocity.y, velocity.x ) / radians;
-			float init_delta = desired_yaw - init_vel_yaw;
-			math::helpers::normalize_angle( init_delta );
-			if ( std::abs( init_delta ) > 6.0f )
-			{
-				last_side = ( init_delta > 0.0f ) ? 1.0f : -1.0f;
-			}
-			else if ( ( this->m_substep_counter % 12 ) == 0 )
-			{
-				last_side = -last_side;
-			}
-		}
-		const float smooth_pct = std::clamp( settings::g_movement.airstrafe_smoothness.value, 0.0f, 100.0f );
-		const float yaw_blend = std::clamp( 1.0f - ( smooth_pct / 100.0f ) * 0.78f, 0.18f, 1.0f );
-
 		for ( auto i = 0; i < k_max_subticks; ++i )
 		{
 			if ( contact && contact->sliding_uphill && !ramp_active &&
@@ -390,9 +368,14 @@ namespace features::movement {
 			else if ( speed > cap && speed > 0.001f )
 			{
 				const auto velocity_yaw = std::atan2( velocity.y, velocity.x ) / radians;
+				auto delta = desired_yaw - velocity_yaw;
+				math::helpers::normalize_angle( delta );
 				const auto theta =
 					std::acos( std::clamp( std::fmax( 0.0f, cap - accel ) / speed, -1.0f, 1.0f ) ) / radians;
-				wish_yaw = velocity_yaw + last_side * theta;
+				// Alternate subtick pairs (+1/-1) when aligned so net lateral drift cancels to 0 within 1 tick.
+				const auto side = std::abs( delta ) > 2.0f ? ( delta > 0.0f ? 1.0f : -1.0f )
+														   : ( ( this->m_substep_counter + i ) % 2 ? 1.0f : -1.0f );
+				wish_yaw = velocity_yaw + side * theta;
 			}
 
 			if ( !ctx.wants_stop && landing && static_cast<float>( i + 1 ) / k_max_subticks >= *landing &&
@@ -400,33 +383,10 @@ namespace features::movement {
 			{
 				wish_yaw = std::atan2( velocity.y, velocity.x ) / radians;
 			}
-			if ( !ctx.wants_stop && ramp_active )
+			if ( !ctx.wants_stop && ramp_active && settings::g_movement.airstrafe_ramp_slide.value )
 			{
 				wish_yaw = ramp_wish_yaw( velocity, contact->normal, wish_yaw, desired_yaw, dt, pre.surface_friction,
 										  max_speed, air_accel, air_cap );
-			}
-
-			math::helpers::normalize_angle( wish_yaw );
-			if ( !ctx.wants_stop && smooth_pct > 1.0f )
-			{
-				if ( !has_smooth_yaw )
-				{
-					smooth_wish_yaw = wish_yaw;
-					has_smooth_yaw = true;
-				}
-				else
-				{
-					float diff = wish_yaw - smooth_wish_yaw;
-					math::helpers::normalize_angle( diff );
-					smooth_wish_yaw += diff * yaw_blend;
-					math::helpers::normalize_angle( smooth_wish_yaw );
-					wish_yaw = smooth_wish_yaw;
-				}
-			}
-			else
-			{
-				smooth_wish_yaw = wish_yaw;
-				has_smooth_yaw = true;
 			}
 
 			const math::vector3 wish{ std::cos( wish_yaw * radians ), std::sin( wish_yaw * radians ), 0.0f };
@@ -606,13 +566,13 @@ namespace features::movement {
 							predicted -= contact->normal * predicted.dot( contact->normal );
 						}
 						if ( !adaptive_yaw && !ctx.fixed_antiaim && !on_landing &&
-							 predicted.length_2d( ) + 1.5f < simulated.length_2d( ) )
+							 predicted.length_2d( ) < simulated.length_2d( ) )
 						{
 							continue;
 						}
 						if ( adaptive_yaw && !on_landing && !on_ramp &&
 							 simulated.length_2d( ) >= sv_air_max_wishspeed &&
-							 predicted.length_2d( ) + 1.5f < simulated.length_2d( ) )
+							 predicted.length_2d( ) + 0.001f < simulated.length_2d( ) )
 						{
 							continue;
 						}
@@ -856,21 +816,9 @@ namespace features::movement {
 			const auto slice_wishspeed = stamina_scaled_wishspeed( ctx.max_speed, stamina );
 			stamina = std::fmax( 0.0f, stamina - sub_frame * ctx.stamina_recovery );
 
-			const auto entry_side = ( this->m_substep_counter & 1 ) == 0;
+			const auto entry_side = ( ( this->m_substep_counter + i ) % 2 ) == 0;
 			auto wishdir_yaw = compute_wish_yaw( sim_vx, sim_vy, target_yaw, sub_frame, entry_side, slice_wishspeed,
 												 sv_airaccelerate, sv_air_max_wishspeed, surface_friction );
-			// Apply strafe smoothness (0% = instant snap, 100% = smooth curve).
-			const float smooth_pct = std::clamp( settings::g_movement.airstrafe_smoothness.value, 0.0f, 100.0f ) * 0.01f;
-			if ( smooth_pct > 0.01f && std::hypot( sim_vx, sim_vy ) > 20.0f )
-			{
-				const float vel_yaw = std::atan2( sim_vy, sim_vx ) * ( 180.0f / std::numbers::pi_v<float> );
-				float delta = wishdir_yaw - vel_yaw;
-				math::helpers::normalize_angle( delta );
-				// Dampen aggressive turn spikes while preserving optimal acceleration angle
-				const float blend = 1.0f - smooth_pct * 0.45f;
-				wishdir_yaw = vel_yaw + delta * blend;
-				math::helpers::normalize_angle( wishdir_yaw );
-			}
 			if ( landing && ( ordinary_landing ? interval_start >= *landing : interval_end >= *landing ) )
 			{
 				wishdir_yaw = std::atan2( sim_vy, sim_vx ) * ( 180.0f / std::numbers::pi_v<float> );
@@ -921,7 +869,9 @@ namespace features::movement {
 					step = plan.acquire( );
 					if ( step && is_last )
 					{
-						const math::vector2 end_move = player_move;
+						// Keep lateral push along velocity on landing ticks so ground contact does not brake;
+						// zero impulse on mid-air ticks so rotated acc_yaw never applies backward braking.
+						const math::vector2 end_move = landing ? math::vector2{ 0.0f, lateral_input } : math::vector2{ 0.0f, 0.0f };
 						emit_bounded_impulse_delta( *step, setup_prev, validate_prev, end_move );
 					}
 				}
@@ -962,7 +912,7 @@ namespace features::movement {
 			terminal->set_when( terminal_when );
 			terminal->set_button( 0 );
 			terminal->set_pressed( false );
-			const math::vector2 end_move = player_move;
+			const math::vector2 end_move = landing ? math::vector2{ 0.0f, lateral_input } : math::vector2{ 0.0f, 0.0f };
 			emit_bounded_impulse_delta( *terminal, setup_prev, validate_prev, end_move );
 			terminal->set_pitch_delta( 0.0f );
 			terminal->set_yaw_delta( 0.0f );

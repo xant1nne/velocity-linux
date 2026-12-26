@@ -252,6 +252,214 @@ namespace velocity::game {
 			return;
 		}
 
+		if ( active_count > 0 )
+		{
+			state.last_avg_pos = avg_pos * ( 1.0f / static_cast<float>( active_count ) );
+		}
+
+		if ( cfg.area_3d.value && world_points.size( ) >= 3 )
+		{
+			// Build true 3D world-space XY convex hull (preserving each vertex's world Z)
+			auto sorted_wp = world_points;
+			std::ranges::sort( sorted_wp, []( const math::vector3& a, const math::vector3& b ) {
+				return a.x < b.x || ( a.x == b.x && a.y < b.y );
+			} );
+
+			std::vector<math::vector3> hull_lower;
+			std::vector<math::vector3> hull_upper;
+			hull_lower.reserve( sorted_wp.size( ) );
+			hull_upper.reserve( sorted_wp.size( ) );
+
+			const auto cross_xy = []( const math::vector3& o, const math::vector3& a, const math::vector3& b ) {
+				return ( a.x - o.x ) * ( b.y - o.y ) - ( a.y - o.y ) * ( b.x - o.x );
+			};
+
+			for ( const auto& p : sorted_wp )
+			{
+				while ( hull_lower.size( ) >= 2 &&
+						cross_xy( hull_lower[ hull_lower.size( ) - 2 ], hull_lower.back( ), p ) <= 0.0f )
+				{
+					hull_lower.pop_back( );
+				}
+				hull_lower.push_back( p );
+			}
+			for ( auto it = sorted_wp.rbegin( ); it != sorted_wp.rend( ); ++it )
+			{
+				while ( hull_upper.size( ) >= 2 &&
+						cross_xy( hull_upper[ hull_upper.size( ) - 2 ], hull_upper.back( ), *it ) <= 0.0f )
+				{
+					hull_upper.pop_back( );
+				}
+				hull_upper.push_back( *it );
+			}
+			if ( !hull_lower.empty( ) ) hull_lower.pop_back( );
+			if ( !hull_upper.empty( ) ) hull_upper.pop_back( );
+			hull_lower.insert( hull_lower.end( ), hull_upper.begin( ), hull_upper.end( ) );
+
+			if ( hull_lower.size( ) >= 3 )
+			{
+				// Subdivide long 3D perimeter edges so perspective walls & curved wave rims stay smooth
+				std::vector<math::vector3> ring;
+				ring.reserve( hull_lower.size( ) * 2 );
+				for ( std::size_t i = 0; i < hull_lower.size( ); ++i )
+				{
+					const auto& a = hull_lower[ i ];
+					const auto& b = hull_lower[ ( i + 1 ) % hull_lower.size( ) ];
+					ring.push_back( a );
+					const float edge_len = std::hypot( b.x - a.x, b.y - a.y );
+					const int splits = std::clamp( static_cast<int>( edge_len / 28.0f ), 0, 4 );
+					for ( int s = 1; s <= splits; ++s )
+					{
+						const float t = static_cast<float>( s ) / static_cast<float>( splits + 1 );
+						ring.push_back( math::vector3{
+							a.x + ( b.x - a.x ) * t,
+							a.y + ( b.y - a.y ) * t,
+							a.z + ( b.z - a.z ) * t } );
+					}
+				}
+
+				const auto alpha_scale = state.fade_alpha;
+				const auto& fill_col = cfg.fill_color.value;
+				const auto& out_col = cfg.outline_color.value;
+				const float wall_h = std::clamp( cfg.area_3d_height.value, 16.0f, 96.0f );
+				const float anim_t =
+					std::chrono::duration<float>( std::chrono::steady_clock::now( ) - state.spawn_time ).count( );
+				const float fire_frac =
+					entity.lifetime > 0.01f ? std::clamp( 1.0f - anim_t / entity.lifetime, 0.0f, 1.0f ) : 1.0f;
+
+				math::vector3 center_3d{ };
+				for ( const auto& p : ring ) center_3d = center_3d + p;
+				center_3d = center_3d * ( 1.0f / static_cast<float>( ring.size( ) ) );
+
+				const std::size_t n = ring.size( );
+				std::vector<math::vector2> bot_2d( n );
+				std::vector<math::vector2> top_2d( n );
+				std::vector<bool> bot_ok( n, false );
+				std::vector<bool> top_ok( n, false );
+				std::vector<float> floor_poly;
+				floor_poly.reserve( n * 2 );
+
+				for ( std::size_t i = 0; i < n; ++i )
+				{
+					const float phase = static_cast<float>( i ) * 0.75f;
+					const float wave = 0.80f + 0.20f * std::sinf( anim_t * 3.8f + phase );
+					const float h = wall_h * wave * ( 0.45f + 0.55f * std::sqrtf( std::max( fire_frac, 0.05f ) ) );
+					const math::vector3 bp{ ring[ i ].x, ring[ i ].y, ring[ i ].z + 1.5f };
+					const math::vector3 tp{ ring[ i ].x, ring[ i ].y, ring[ i ].z + 1.5f + h };
+
+					const auto pb = visual_camera.project( bp );
+					const auto pt = visual_camera.project( tp );
+					if ( visual_camera.projection_valid( pb ) )
+					{
+						bot_2d[ i ] = pb;
+						bot_ok[ i ] = true;
+						floor_poly.push_back( pb.x );
+						floor_poly.push_back( pb.y );
+					}
+					if ( visual_camera.projection_valid( pt ) )
+					{
+						top_2d[ i ] = pt;
+						top_ok[ i ] = true;
+					}
+				}
+
+				// Layer 1: 3D ground glowing pool + perspective-accurate concentric heat rings
+				if ( floor_poly.size( ) >= 6 )
+				{
+					const auto base_fa = static_cast<std::uint8_t>(
+						std::clamp( static_cast<float>( fill_col.a ) * 1.15f * alpha_scale, 0.0f, 255.0f ) );
+					draw_list.convex_filled( floor_poly, xdraw::color{ fill_col.r, fill_col.g, fill_col.b, base_fa } );
+
+					constexpr int inner_rings = 3;
+					for ( int r = 1; r <= inner_rings; ++r )
+					{
+						const float shrink = static_cast<float>( r ) * 0.24f;
+						std::vector<float> inner_poly;
+						inner_poly.reserve( n * 2 );
+						for ( std::size_t i = 0; i < n; ++i )
+						{
+							const math::vector3 ip{
+								ring[ i ].x + ( center_3d.x - ring[ i ].x ) * shrink,
+								ring[ i ].y + ( center_3d.y - ring[ i ].y ) * shrink,
+								ring[ i ].z + ( center_3d.z - ring[ i ].z ) * shrink + 1.8f };
+							const auto pi = visual_camera.project( ip );
+							if ( visual_camera.projection_valid( pi ) )
+							{
+								inner_poly.push_back( pi.x );
+								inner_poly.push_back( pi.y );
+							}
+						}
+						if ( inner_poly.size( ) >= 6 )
+						{
+							const auto ia = static_cast<std::uint8_t>(
+								std::clamp( static_cast<float>( out_col.a ) * ( 0.14f / static_cast<float>( r ) ) * alpha_scale, 0.0f, 255.0f ) );
+							draw_list.convex_filled( inner_poly, xdraw::color{ out_col.r, out_col.g, out_col.b, ia } );
+						}
+					}
+				}
+
+				// Layer 2: 3D rising translucent gradient flame curtain walls
+				const auto wall_bot_a = static_cast<std::uint8_t>(
+					std::clamp( std::max( static_cast<float>( fill_col.a ) * 1.45f, static_cast<float>( out_col.a ) * 0.42f ) * alpha_scale, 0.0f, 185.0f ) );
+				const auto wall_bot = xdraw::color{
+					static_cast<std::uint8_t>( ( int( fill_col.r ) + int( out_col.r ) ) / 2 ),
+					static_cast<std::uint8_t>( ( int( fill_col.g ) + int( out_col.g ) ) / 2 ),
+					static_cast<std::uint8_t>( ( int( fill_col.b ) + int( out_col.b ) ) / 2 ),
+					wall_bot_a };
+				const auto wall_top = xdraw::color{ out_col.r, out_col.g, out_col.b, 0 };
+				const auto base_line_col = xdraw::color{
+					out_col.r, out_col.g, out_col.b,
+					static_cast<std::uint8_t>( static_cast<float>( out_col.a ) * alpha_scale ) };
+				const auto top_line_col = xdraw::color{
+					out_col.r, out_col.g, out_col.b,
+					static_cast<std::uint8_t>( static_cast<float>( out_col.a ) * 0.32f * alpha_scale ) };
+				const auto rib_col = xdraw::color{
+					out_col.r, out_col.g, out_col.b,
+					static_cast<std::uint8_t>( static_cast<float>( out_col.a ) * 0.20f * alpha_scale ) };
+
+				for ( std::size_t i = 0; i < n; ++i )
+				{
+					const std::size_t j = ( i + 1 ) % n;
+					if ( bot_ok[ i ] && bot_ok[ j ] )
+					{
+						if ( top_ok[ i ] && top_ok[ j ] )
+						{
+							draw_list.quad_filled_gradient(
+								bot_2d[ i ].x, bot_2d[ i ].y,
+								bot_2d[ j ].x, bot_2d[ j ].y,
+								top_2d[ j ].x, top_2d[ j ].y,
+								top_2d[ i ].x, top_2d[ i ].y,
+								wall_bot, wall_bot, wall_top, wall_top );
+
+							draw_list.line( top_2d[ i ].x, top_2d[ i ].y, top_2d[ j ].x, top_2d[ j ].y,
+											top_line_col, std::max( 1.0f, cfg.outline_thickness * 0.65f ) );
+						}
+						draw_list.line( bot_2d[ i ].x, bot_2d[ i ].y, bot_2d[ j ].x, bot_2d[ j ].y,
+										base_line_col, cfg.outline_thickness );
+
+						if ( ( i % 3 ) == 0 && top_ok[ i ] )
+						{
+							draw_list.line( bot_2d[ i ].x, bot_2d[ i ].y, top_2d[ i ].x, top_2d[ i ].y, rib_col, 1.0f );
+						}
+					}
+				}
+
+				// Layer 3: Glow pass on the 3D ground perimeter
+				if ( cfg.glow.value && floor_poly.size( ) >= 6 )
+				{
+					auto& glow = xdraw::get_glow( );
+					const auto ga = static_cast<std::uint8_t>(
+						std::clamp( static_cast<float>( out_col.a ) * cfg.glow_strength * alpha_scale, 0.0f, 255.0f ) );
+					const auto gfa = static_cast<std::uint8_t>(
+						std::clamp( static_cast<float>( fill_col.a ) * cfg.glow_strength * 0.85f * alpha_scale, 0.0f, 255.0f ) );
+					glow.convex_filled( floor_poly, xdraw::color{ fill_col.r, fill_col.g, fill_col.b, gfa } );
+					glow.polyline( floor_poly, xdraw::color{ out_col.r, out_col.g, out_col.b, ga }, true,
+								   cfg.outline_thickness + 2.2f );
+				}
+			}
+		}
+		else
+		{
 		std::vector<math::vector2> points;
 		points.reserve( world_points.size( ) );
 
@@ -376,6 +584,7 @@ namespace velocity::game {
 					glow.polyline( hull_span, glow_col, true, cfg.outline_thickness + 2.0f );
 				}
 			}
+		}
 		}
 
 		const auto& ind_cfg = settings::g_esp.m_projectile.m_overlay.m_indicator.get_group( 2 );

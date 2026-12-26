@@ -1,6 +1,7 @@
 #include <core/features/misc/hud.hpp>
 #include <core/features/misc/camera.hpp>
 #include <core/features/combat/combat.hpp>
+#include <core/features/combat/legit.hpp>
 #include <utilities/animation.hpp>
 #include <map>
 #include <core/settings.hpp>
@@ -426,7 +427,30 @@ namespace velocity::game {
 				return;
 			}
 
-			list.circle( width * .5f, height * .5f, *radius, group->fov_color.value, 1.5f, 64 );
+			float cx = width * .5f;
+			float cy = height * .5f;
+			if ( group->dynamic_fov.value )
+			{
+				const auto punch = features::combat::legit_recoil_camera( local.identity( ) );
+				if ( std::isfinite( punch.x ) && std::isfinite( punch.y ) )
+				{
+					const auto px_per_deg = legit_fov_radius( visual_camera, 1.f, width ).value_or( 0.f );
+					cx -= punch.y * px_per_deg;
+					cy += punch.x * px_per_deg;
+				}
+			}
+
+			list.circle( cx, cy, *radius, group->fov_color.value, 1.5f, 64 );
+
+			if ( group->draw_silent_fov.value && group->silent_aim.value && group->silent_fov.value > 0.1f )
+			{
+				if ( const auto s_rad = legit_fov_radius( visual_camera, group->silent_fov.value, width ) )
+				{
+					const auto c = group->fov_color.value;
+					const auto sa = static_cast<std::uint8_t>( std::min( 255, int( c.a ) * 3 / 4 ) );
+					list.circle( cx, cy, *s_rad, xdraw::color{ c.r, c.g, c.b, sa }, 1.0f, 48 );
+				}
+			}
 		}
 
 		bool have_active_binds( )
@@ -549,7 +573,7 @@ namespace velocity::game {
 			for ( auto i = 0u; i < settings::combat::legitbot::k_group_count; ++i )
 			{
 				const auto& g = settings::g_combat.m_legitbot.groups[ i ];
-				if ( setting == &g.aimbot || setting == &g.rcs || setting == &g.standalone_rcs || setting == &g.triggerbot || setting == &g.autowall || setting == &g.visualize_fov || setting == &g.trigger_head_only || setting == &g.give_me_your_seed )
+				if ( setting == &g.aimbot || setting == &g.silent_aim || setting == &g.rcs || setting == &g.standalone_rcs || setting == &g.triggerbot || setting == &g.autowall || setting == &g.visualize_fov || setting == &g.trigger_head_only || setting == &g.trigger_autostop || setting == &g.anti_preaim )
 				{
 					is_legit_group = true;
 					break;
@@ -571,14 +595,9 @@ namespace velocity::game {
 					if ( &settings::g_combat.m_legitbot.groups[ i ] == active_group )
 					{
 						const auto& g = settings::g_combat.m_legitbot.groups[ i ];
-						if ( setting == &g.aimbot || setting == &g.rcs || setting == &g.standalone_rcs || setting == &g.triggerbot || setting == &g.autowall || setting == &g.visualize_fov || setting == &g.trigger_head_only || setting == &g.give_me_your_seed )
+						if ( setting == &g.aimbot || setting == &g.silent_aim || setting == &g.rcs || setting == &g.standalone_rcs || setting == &g.triggerbot || setting == &g.autowall || setting == &g.visualize_fov || setting == &g.trigger_head_only || setting == &g.trigger_autostop || setting == &g.anti_preaim )
 						{
 							is_active = true;
-						}
-
-						if ( is_active && setting == &active_group->give_me_your_seed && !active_group->triggerbot.value )
-						{
-							is_active = false;
 						}
 						break;
 					}
@@ -780,40 +799,88 @@ namespace velocity::game {
 			}
 			static int logo_w = 0, logo_h = 0;
 			if ( !watermark_logo ) watermark_logo = xdraw::load_svg( R"(<svg width="15" height="12" viewBox="0 0 15 12" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M0.131688 9.02626L6.40009 0.551371C6.94385 -0.18379 8.07861 -0.18379 8.62237 0.551371L14.8681 8.99564C15.2003 9.44476 14.8666 10.0674 14.2937 10.0674H12.9205C12.5679 10.0674 12.2512 9.86022 12.1214 9.54481L10.2638 5.0302C10.1631 4.78558 9.91739 4.62489 9.64393 4.62489C9.52346 4.62489 9.43618 4.73535 9.46834 4.84701L11.2808 11.1405C11.4053 11.5727 11.0674 12 10.6014 12H9.36667C9.09606 12 8.86578 11.8102 8.82422 11.5529L7.71627 3.99646C7.68733 3.81739 7.36739 3.82052 7.33103 3.99836L5.84387 11.5738C5.79319 11.8214 5.56756 12 5.30526 12H4.07334C3.594 12 3.25442 11.5497 3.40311 11.1112L5.4932 4.94752C5.54344 4.79932 5.42867 4.64708 5.26665 4.64708H5.22153C4.95747 4.64708 4.71827 4.79707 4.61165 5.02955L2.5027 9.62798C2.36225 9.93422 2.04374 10.1288 1.69595 10.1208L0.689398 10.0978C0.124293 10.0848 -0.195983 9.46937 0.131756 9.02626H0.131688Z" fill="#111111"/></svg>)", 1.f, &logo_w, &logo_h );
-			const auto [ name_w, name_h ] = xdraw::measure_text( style.tui_mode ? "VELOCITY" : "velocity.cat" );
-			const float pad_x = 10.f;
-			const float badge_w = 10.f + float( logo_w ) + 7.f + name_w + 10.f;
-			float total = pad_x + badge_w + 6.f;
-			for ( const auto& p : pills ) total += 16.f + xdraw::measure_text( p.value.c_str( ) ).first + xdraw::measure_text( p.unit.c_str( ) ).first;
-			const float x = float( width ) - total - 14.f, y = 12.f, h = 26.f;
+			const char* brand_text = style.tui_mode ? "VELOCITY" : "velocity.cat";
+			const auto [ name_w, name_h ] = xdraw::measure_text( brand_text );
+
+			// Theme-aware inner margins so the badge and text never touch Skeet's 6px bezel+rainbow or chamfered corners
+			const bool is_skeet = ( style.theme_mode == 5 );
+			const float inset_top = is_skeet ? 8.f : 4.f;
+			const float inset_bottom = is_skeet ? 6.f : 4.f;
+			const float inset_x = is_skeet ? 7.f : ( style.chamfer > 0.0f ? 7.f : 5.f );
+			const float h = is_skeet ? 32.f : ( style.chamfer > 0.0f ? 28.f : 26.f );
+
+			const float badge_pad_x = 8.f;
+			const float logo_gap = watermark_logo ? 6.f : 0.f;
+			const float badge_inner_w = ( watermark_logo ? float( logo_w ) : 0.f ) + logo_gap + name_w;
+			const float badge_w = std::ceil( badge_pad_x * 2.f + badge_inner_w );
+
+			struct measured_pill {
+				const pill* item{};
+				float vw{}, vh{}, uw{}, uh{};
+			};
+			std::vector<measured_pill> mpills;
+			mpills.reserve( pills.size( ) );
+			constexpr float pill_gap = 16.f;
+			constexpr float badge_to_pills = 10.f;
+			float pills_w = 0.f;
+			for ( std::size_t idx = 0; idx < pills.size( ); ++idx )
+			{
+				const auto& p = pills[ idx ];
+				const auto [ vw, vh ] = xdraw::measure_text( p.value.c_str( ) );
+				const auto [ uw, uh ] = p.unit.empty( ) ? std::pair{ 0.f, 0.f } : xdraw::measure_text( p.unit.c_str( ) );
+				mpills.push_back( { &p, vw, vh, uw, uh } );
+				pills_w += vw + uw;
+				if ( idx > 0 ) pills_w += pill_gap;
+			}
+
+			const float right_pad = pills.empty( ) ? inset_x : ( inset_x + 4.f );
+			const float total = std::ceil( inset_x + badge_w + ( pills.empty( ) ? 0.f : ( badge_to_pills + pills_w ) ) + right_pad );
+			const float x = std::floor( float( width ) - total - 14.f );
+			const float y = 12.f;
+			const float content_y = y + inset_top;
+			const float content_h = h - inset_top - inset_bottom;
 
 			draw_themed_hud_box( list, x, y, total, h, style, 1.0f );
 
-			// Brand badge (adapts to TUI inverted block / chamfered / soft pill)
-			float cx = x + 4.f;
-			const float badge_r = ( style.tui_mode || style.theme_mode == 5 ) ? 0.0f : ( style.chamfer > 0.0f ? 2.0f : 6.0f );
-			list.rect_filled( cx, y + 4.f, badge_w, h - 8.f, style.accent, xdraw::corner_radius{ badge_r } );
-			if ( watermark_logo ) list.image( cx + 7.f, y + ( h - float( logo_h ) ) * .5f, float( logo_w ), float( logo_h ), watermark_logo.get( ), style.checkbox_mark_icon );
-			list.text( cx + 13.f + float( logo_w ), y + ( h - name_h ) * .5f + .5f,
-					   style.tui_mode ? "VELOCITY" : "velocity.cat", style.checkbox_mark_icon );
-			cx += badge_w + 4.f;
+			// Brand badge (symmetric left/right padding, vertically centered in inner content area)
+			float cx = std::floor( x + inset_x );
+			const float badge_r = ( style.tui_mode || is_skeet ) ? 0.0f : ( style.chamfer > 0.0f ? 2.0f : 5.0f );
+			list.rect_filled( cx, content_y, badge_w, content_h, style.accent, xdraw::corner_radius{ badge_r } );
+			if ( watermark_logo )
+			{
+				list.image( std::floor( cx + badge_pad_x ),
+							std::floor( content_y + ( content_h - float( logo_h ) ) * 0.5f ),
+							float( logo_w ), float( logo_h ), watermark_logo.get( ), style.checkbox_mark_icon );
+			}
+			list.text( std::floor( cx + badge_pad_x + ( watermark_logo ? float( logo_w ) + logo_gap : 0.f ) ),
+					   std::floor( content_y + ( content_h - name_h ) * 0.5f ),
+					   brand_text, style.checkbox_mark_icon );
+			cx += badge_w + badge_to_pills;
 
-			for ( std::size_t idx = 0; idx < pills.size( ); ++idx ) {
-				const auto& p = pills[ idx ];
-				const auto [ vw, vh ] = xdraw::measure_text( p.value.c_str( ) );
-				const auto [ uw, uh ] = xdraw::measure_text( p.unit.c_str( ) );
-				const auto w = 16.f + vw + uw;
-				if ( idx > 0 ) {
-					if ( style.tui_mode )
-						list.line( cx, y + 6.f, cx, y + h - 6.f, style.accent.alpha( 140 ), 1.0f );
+			for ( std::size_t idx = 0; idx < mpills.size( ); ++idx )
+			{
+				const auto& mp = mpills[ idx ];
+				if ( idx > 0 )
+				{
+					const float sep_x = std::floor( cx - pill_gap * 0.5f );
+					const float sep_top = content_y + 2.f;
+					const float sep_bot = content_y + content_h - 2.f;
+					if ( style.tui_mode || is_skeet )
+						list.line( sep_x, sep_top, sep_x, sep_bot, style.accent.alpha( 135 ), 1.0f );
 					else if ( style.theme_mode == 3 )
-						list.circle_filled( cx, y + h * 0.5f, 1.5f, style.accent.alpha( 130 ) );
+						list.circle_filled( sep_x, content_y + content_h * 0.5f, 1.5f, style.accent.alpha( 130 ) );
 					else
-						list.line( cx - 2.f, y + h - 6.f, cx + 2.f, y + 6.f, style.accent.alpha( 95 ), 1.1f );
+						list.line( sep_x - 2.f, sep_bot, sep_x + 2.f, sep_top, style.accent.alpha( 95 ), 1.1f );
 				}
-				list.text( cx + 8.f, y + ( h - vh ) * .5f + .5f, p.value.c_str( ), style.text );
-				if ( !p.unit.empty( ) ) list.text( cx + 8.f + vw, y + ( h - uh ) * .5f + .5f, p.unit.c_str( ), style.accent );
-				cx += w;
+				const float tx = std::floor( cx );
+				const float ty = std::floor( content_y + ( content_h - mp.vh ) * 0.5f );
+				list.text( tx, ty, mp.item->value.c_str( ), style.text );
+				if ( !mp.item->unit.empty( ) )
+				{
+					list.text( std::floor( tx + mp.vw ), std::floor( content_y + ( content_h - mp.uh ) * 0.5f ),
+							   mp.item->unit.c_str( ), style.accent );
+				}
+				cx += mp.vw + mp.uw + pill_gap;
 			}
 		}
 
