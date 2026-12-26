@@ -85,8 +85,8 @@ namespace velocity {
 
 	bool select_menu_page( std::string_view name, int subtab )
 	{
-		const char* names[] = { "ragebot", "legitbot", "player", "world", "skins", "misc", "config" };
-		for ( int tab = 0; tab < 7; tab++ )
+		const char* names[] = { "ragebot", "legitbot", "player", "world", "skins", "misc", "config", "extensions" };
+		for ( int tab = 0; tab < 8; tab++ )
 		{
 			if ( name == names[ tab ] )
 			{

@@ -3,6 +3,7 @@
 #include <utilities/utf8_text.hpp>
 #include <core/rendering/rendering.hpp>
 #include <core/features/changer/panorama_preview.hpp>
+#include <core/systems/lua/lua_engine.hpp>
 #include <utilities/steam/steam.hpp>
 namespace rendering {
 
@@ -238,6 +239,8 @@ namespace rendering {
 			R"(<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 7H10M14 7H19M5 12H7M11 12H19M5 17H13M17 17H19M10 5.25V8.75M11 10.25V13.75M17 15.25V18.75" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>)";
 		constexpr auto tab_config =
 			R"(<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4.25 7.25C4.25 6.42157 4.92157 5.75 5.75 5.75H9L11 7.75H18.25C19.0784 7.75 19.75 8.42157 19.75 9.25V17.25C19.75 18.0784 19.0784 18.75 18.25 18.75H5.75C4.92157 18.75 4.25 18.0784 4.25 17.25V7.25Z" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 12.25H16M8 15.25H13" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>)";
+		constexpr auto tab_extensions =
+			R"(<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8.5 7.25L4 12L8.5 16.75M15.5 7.25L20 12L15.5 16.75M13.75 5.5L10.25 18.5" stroke="white" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg>)";
 
 		constexpr auto cfg_folder_black =
 			R"(<svg width="15" height="13" viewBox="0 0 15 13" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2.25 0.75H5.25L7.5 3H12.75C13.1478 3 13.5294 3.15804 13.8107 3.43934C14.092 3.72064 14.25 4.10218 14.25 4.5V10.5C14.25 10.8978 14.092 11.2794 13.8107 11.5607C13.5294 11.842 13.1478 12 12.75 12H2.25C1.85218 12 1.47064 11.842 1.18934 11.5607C0.908035 11.2794 0.75 10.8978 0.75 10.5V2.25C0.75 1.85218 0.908035 1.47064 1.18934 1.18934C1.47064 0.908035 1.85218 0.75 2.25 0.75Z" stroke="#111111" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>)";
@@ -293,10 +296,10 @@ namespace rendering {
 															  &this->m_textures.cfg_plus.height );
 
 		constexpr auto tab_target{ 21.0f };
-		constexpr std::array<const char*, 7> tab_svgs{ svgs::tab_rage,	svgs::tab_legit, svgs::tab_player,
+		constexpr std::array<const char*, 8> tab_svgs{ svgs::tab_rage,	svgs::tab_legit, svgs::tab_player,
 													   svgs::tab_world, svgs::tab_skins, svgs::tab_misc,
-													   svgs::tab_config };
-		for ( auto i = 0; i < 7; ++i )
+													   svgs::tab_config, svgs::tab_extensions };
+		for ( auto i = 0; i < 8; ++i )
 		{
 			this->m_textures.tabs[ i ].resource =
 				xdraw::load_svg( tab_svgs[ i ], tab_target * 2.0f / 24.0f, &this->m_textures.tabs[ i ].width,
@@ -907,6 +910,7 @@ namespace rendering {
 				return;
 			}
 
+			velocity::lua::g_engine.update_menu_state( this->m_x, this->m_anim_y, this->m_w, this->m_h, this->m_open_anim );
 			if ( this->m_tab != 4 )
 			{
 				features::changer::g_panorama_preview.close( );
@@ -933,6 +937,9 @@ namespace rendering {
 				break;
 			case 6:
 				this->draw_config( col_w );
+				break;
+			case 7:
+				this->draw_extensions( col_w );
 				break;
 			}
 
@@ -1041,10 +1048,30 @@ namespace rendering {
 		}
 
 		// Horizontal main tabs
-		constexpr auto tab_count{ 7 };
-		static constexpr const char* tab_labels[ tab_count ]{ "rage", "legit", "player", "world", "skins", "misc", "config" };
-		static constexpr const char* tui_labels[ tab_count ]{ "1:rage", "2:legit", "3:player", "4:world", "5:skins", "6:misc", "7:config" };
-		const auto tab_gap{ st.tui_mode ? 4.0f : 2.0f };
+		constexpr auto tab_count{ 8 };
+		static constexpr const char* tab_labels[ tab_count ]{ "rage", "legit", "player", "world", "skins", "misc", "config", "extensions" };
+		static constexpr const char* tui_labels[ tab_count ]{ "1:rage", "2:legit", "3:player", "4:world", "5:skins", "6:misc", "7:config", "8:ext" };
+		const auto avatar_reserved = item_h + pad + 8.0f;
+		const float max_tabs_w = std::max( 200.0f, ( nav_x + w - avatar_reserved ) - tabs_start_x );
+
+		float pad_x = st.tui_mode ? 12.0f : 22.0f;
+		float step_gap = st.tui_mode ? 4.0f : 4.0f;
+		float natural_w = 0.0f;
+		for ( auto i = 0; i < tab_count; ++i )
+		{
+			const char* lbl = st.tui_mode ? tui_labels[ i ] : tab_labels[ i ];
+			const auto [ tw, th ] = xdraw::measure_text( lbl );
+			( void )th;
+			const auto iw = st.tui_mode ? 0.0f : static_cast<float>( this->m_textures.tabs[ i ].width ) * .42f;
+			natural_w += std::floor( iw + tw + pad_x ) + step_gap;
+		}
+		if ( natural_w > max_tabs_w )
+		{
+			const float overflow = natural_w - max_tabs_w;
+			const float shrink_per_tab = overflow / static_cast<float>( tab_count );
+			pad_x = std::max( st.tui_mode ? 6.0f : 12.0f, pad_x - shrink_per_tab );
+			step_gap = std::max( 2.0f, step_gap - 1.5f );
+		}
 		auto cur_x = tabs_start_x;
 
 		for ( auto i = 0; i < tab_count; ++i )
@@ -1054,9 +1081,9 @@ namespace rendering {
 			const auto& tex = this->m_textures.tabs[ i ];
 			const auto iw = st.tui_mode ? 0.0f : static_cast<float>( tex.width ) * .42f;
 			const auto ih = st.tui_mode ? 0.0f : static_cast<float>( tex.height ) * .42f;
-			const auto btn_w = st.tui_mode ? std::floor( tw + 16.0f ) : std::floor( iw + tw + 28.0f );
+			const auto btn_w = std::floor( iw + tw + pad_x );
 			const auto btn = xui::rect{ cur_x, nav_y + pad, btn_w, item_h };
-			cur_x += btn_w + tab_gap + ( st.tui_mode ? 2.0f : 4.0f );
+			cur_x += btn_w + step_gap;
 
 			const auto hovered = input.in_rect( btn );
 			const auto is_active = ( this->m_tab == i );
@@ -1189,10 +1216,12 @@ namespace rendering {
 			}
 			else
 			{
-				const auto icon_x = btn.x + skew * 0.5f + 8.0f;
+				const auto icon_gap = 5.0f;
+				const auto content_w = iw + icon_gap + tw;
+				const auto icon_x = btn.x + std::floor( ( btn.w - content_w ) * 0.5f ) + ( skew > 0.0f ? 1.5f : 0.0f );
 				const auto icon_y = btn.y + ( btn.h - ih ) * 0.5f;
 				dl.image( icon_x, icon_y, iw, ih, tex.resource.get( ), fg_col );
-				dl.text( std::floor( icon_x + iw + 6.0f ), std::floor( btn.y + ( btn.h - th ) * 0.5f ), label, fg_col );
+				dl.text( std::floor( icon_x + iw + icon_gap ), std::floor( btn.y + ( btn.h - th ) * 0.5f ), label, fg_col );
 			}
 		}
 

@@ -5,7 +5,6 @@
 #include <utilities/hooking/relative_call.hpp>
 #include <utilities/memory/memory.hpp>
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -13,45 +12,55 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace features::changer {
 	namespace {
-		// Verified against CS2 Linux build 10955 binaries:
+		// Signature-based resolution for CS2 Linux Panorama RT capture (verified on build 10955:
 		//   libpanorama.so           Build ID: 14d6a74f7b09c925f214947afe1393eee2c946ac
-		//   librendersystemvulkan.so Build ID: ad05e53f958d692943ac47fae4180c24c0b17890
-		namespace build_10955 {
-			inline constexpr std::uintptr_t create_rt_rva = 0x3a4ca0;
-			inline constexpr std::uintptr_t render_device_ptr_rva = 0x6c92a8;
-			inline constexpr std::array<std::uintptr_t, 8> create_rt_callers{
-				0x3a6e79, 0x3a6f4a, 0x3a7036, 0x3a71b3,
-				0x3b5fa5, 0x3b69ed, 0x3bd227, 0x3bd245
-			};
-			inline constexpr std::uintptr_t get_device_specific_texture_rva = 0x5a9140;
+		//   librendersystemvulkan.so Build ID: ad05e53f958d692943ac47fae4180c24c0b17890)
+		namespace sigs {
+			// CPanoramaRenderTarget::CreateRenderTargets in libpanorama.so
+			inline constexpr const char* create_rt_pattern =
+				"55 31 c0 b9 0e 00 00 00 48 89 e5 41 57 48 8d 95 ? ? ? ? "
+				"41 56 41 55 41 54 53 48 89 fb 48 89 d7 48 81 ec ? ? ? ? "
+				"f3 0f 2c 53 ? f3 48 ab f3 0f 2c 4b ?";
 
-			// CPanoramaRenderTarget layout (verified at 0x3a4d3a..0x3a5127 and 0x3a6f13/0x3a6fe5/0x3b602f in libpanorama.so)
-			// Display texture selection in libpanorama.so: (+0x88 != 0) ? +0x90 : +0x98 (panorama_rt_%s.vtex).
-			// +0xA0 (panorama_rt_pp_%s.vtex) is only a post-process scratch target and stays empty without blur/filters.
-			inline constexpr std::size_t rt_name_flags_off = 0x0C;
-			inline constexpr std::size_t rt_name_data_off = 0x10;
-			inline constexpr std::size_t rt_flags_off = 0x18;
-			inline constexpr std::size_t rt_ext_handle_off = 0x88;
-			inline constexpr std::size_t rt_ext_binding_off = 0x90;
-			inline constexpr std::size_t rt_color_binding_off = 0x98;
-			inline constexpr std::size_t rt_pp_binding_off = 0xA0;
-			inline constexpr std::size_t rt_uv_scale_x_off = 0xB0;
-			inline constexpr std::size_t rt_uv_scale_y_off = 0xB4;
+			// Inside CreateRenderTargets:
+			//   mov rsi, [rbx + rt_color_binding_off]
+			//   lea r12, [rip + disp32]  ; &g_pRenderDevice
+			//   test rsi, rsi
+			inline constexpr const char* create_rt_device_ref_pattern =
+				"48 8b b3 ? ? ? ? 4c 8d 25 ? ? ? ? 48 85 f6 0f 84 ? ? ? ? 49 8b 3c 24 48 8b 07 ff 90";
 
-			// VulkanDeviceSpecificTexture_t layout (returned by 0x5a9140 at entry + 0x18)
-			//   +0x18 (rbx+0x30): VkImage from CTextureVulkan+0xf8 (0x602030)
-			//   +0x20 (rbx+0x38): VkFormat from CTextureVulkan+0x100
-			//   +0x24 (rbx+0x3c): VkImageAspectFlags from 0x4da7b0
-			//   +0x3C (rbx+0x54): int32 width
-			//   +0x40 (rbx+0x58): int32 height
-			inline constexpr std::size_t vk_tex_image_off = 0x18;
-			inline constexpr std::size_t vk_tex_format_off = 0x20;
-			inline constexpr std::size_t vk_tex_width_off = 0x3C;
-			inline constexpr std::size_t vk_tex_height_off = 0x40;
-		} // namespace build_10955
+			// CRenderDeviceVulkan::GetDeviceSpecificTexture in librendersystemvulkan.so
+			inline constexpr const char* get_device_tex_pattern =
+				"55 48 89 e5 41 57 49 89 ff 41 56 41 89 d6 41 55 49 89 f5 "
+				"41 54 53 48 8d 9f ? ? ? ? 48 83 ec ? e8 ? ? ? ? 49 3b 87 ? ? ? ? 0f 84";
+
+			// Inner RB-tree stride verification inside GetDeviceSpecificTexture (entry size 0x68)
+			inline constexpr const char* get_device_tex_verify_pattern =
+				"4c 6b e0 68 4a 8d 14 26 48 8b 42 10 49 39 c5 0f 82";
+		} // namespace sigs
+
+		struct rt_layout {
+			// CPanoramaRenderTarget layout (defaults verified on build 10955; color/uv offsets also extracted dynamically)
+			std::size_t name_flags_off{ 0x0C };
+			std::size_t name_data_off{ 0x10 };
+			std::size_t flags_off{ 0x18 };
+			std::size_t ext_handle_off{ 0x88 };
+			std::size_t ext_binding_off{ 0x90 };
+			std::size_t color_binding_off{ 0x98 };
+			std::size_t pp_binding_off{ 0xA0 };
+			std::size_t uv_scale_x_off{ 0xB0 };
+			std::size_t uv_scale_y_off{ 0xB4 };
+
+			// VulkanDeviceSpecificTexture_t layout (returned by GetDeviceSpecificTexture at entry + 0x18)
+			std::size_t vk_tex_image_off{ 0x18 };
+			std::size_t vk_tex_format_off{ 0x20 };
+			std::size_t vk_tex_width_off{ 0x3C };
+			std::size_t vk_tex_height_off{ 0x40 };
+		};
 
 		struct captured_vk_surface {
 			VkImage image{ VK_NULL_HANDLE };
@@ -63,7 +72,8 @@ namespace features::changer {
 			std::uint64_t generation{ };
 		};
 
-		std::array<hooking::relative_call*, build_10955::create_rt_callers.size( )> g_rt_hooks{};
+		std::vector<hooking::relative_call*> g_rt_hooks{};
+		rt_layout g_layout{};
 		std::atomic<bool> g_hooks_ready{ false };
 		std::atomic<bool> g_panel_active{ false };
 		std::atomic<std::uintptr_t> g_create_rt_orig{ 0 };
@@ -98,17 +108,17 @@ namespace features::changer {
 		bool read_cbuffer_string( std::uintptr_t rt_base, char ( &out )[ 256 ] )
 		{
 			out[ 0 ] = '\0';
-			const auto flags = memory::safe_read<std::uint32_t>( rt_base + build_10955::rt_name_flags_off );
+			const auto flags = memory::safe_read<std::uint32_t>( rt_base + g_layout.name_flags_off );
 			if ( !flags ) return false;
 
 			std::uintptr_t str_addr = 0;
 			if ( *flags & 0x40000000u )
 			{
-				str_addr = rt_base + build_10955::rt_name_data_off;
+				str_addr = rt_base + g_layout.name_data_off;
 			}
 			else if ( *flags & 0x3FFFFFFFu )
 			{
-				str_addr = memory::safe_read<std::uintptr_t>( rt_base + build_10955::rt_name_data_off ).value_or( 0 );
+				str_addr = memory::safe_read<std::uintptr_t>( rt_base + g_layout.name_data_off ).value_or( 0 );
 			}
 			if ( !str_addr ) return false;
 
@@ -137,11 +147,11 @@ namespace features::changer {
 			if ( !read_cbuffer_string( base, name ) ) return;
 			if ( expected_name != name ) return;
 
-			const auto rt_flags = memory::safe_read<std::uint32_t>( base + build_10955::rt_flags_off );
-			const auto ext_handle = memory::safe_read<std::uintptr_t>( base + build_10955::rt_ext_handle_off );
-			const auto ext_binding = memory::safe_read<std::uintptr_t>( base + build_10955::rt_ext_binding_off );
-			const auto color_binding = memory::safe_read<std::uintptr_t>( base + build_10955::rt_color_binding_off );
-			const auto pp_binding = memory::safe_read<std::uintptr_t>( base + build_10955::rt_pp_binding_off );
+			const auto rt_flags = memory::safe_read<std::uint32_t>( base + g_layout.flags_off );
+			const auto ext_handle = memory::safe_read<std::uintptr_t>( base + g_layout.ext_handle_off );
+			const auto ext_binding = memory::safe_read<std::uintptr_t>( base + g_layout.ext_binding_off );
+			const auto color_binding = memory::safe_read<std::uintptr_t>( base + g_layout.color_binding_off );
+			const auto pp_binding = memory::safe_read<std::uintptr_t>( base + g_layout.pp_binding_off );
 			if ( !rt_flags || !color_binding ) return;
 
 			const auto binding = ( ext_handle && *ext_handle && ext_binding && *ext_binding )
@@ -163,22 +173,22 @@ namespace features::changer {
 			{
 				if ( const auto pp_desc = get_tex( render_device, *pp_binding, static_cast<std::int8_t>( -1 ) ) )
 				{
-					pp_img = memory::safe_read<std::uintptr_t>( pp_desc + build_10955::vk_tex_image_off ).value_or( 0 );
+					pp_img = memory::safe_read<std::uintptr_t>( pp_desc + g_layout.vk_tex_image_off ).value_or( 0 );
 				}
 			}
 
-			const auto vk_image = memory::safe_read<VkImage>( desc_addr + build_10955::vk_tex_image_off );
-			const auto vk_format = memory::safe_read<VkFormat>( desc_addr + build_10955::vk_tex_format_off );
-			const auto width = memory::safe_read<std::int32_t>( desc_addr + build_10955::vk_tex_width_off );
-			const auto height = memory::safe_read<std::int32_t>( desc_addr + build_10955::vk_tex_height_off );
+			const auto vk_image = memory::safe_read<VkImage>( desc_addr + g_layout.vk_tex_image_off );
+			const auto vk_format = memory::safe_read<VkFormat>( desc_addr + g_layout.vk_tex_format_off );
+			const auto width = memory::safe_read<std::int32_t>( desc_addr + g_layout.vk_tex_width_off );
+			const auto height = memory::safe_read<std::int32_t>( desc_addr + g_layout.vk_tex_height_off );
 			if ( !vk_image || !*vk_image || !vk_format || *vk_format == VK_FORMAT_UNDEFINED ||
 				 !width || !height || *width <= 0 || *height <= 0 || *width > 8192 || *height > 8192 )
 			{
 				return;
 			}
 
-			float uv_x = memory::safe_read<float>( base + build_10955::rt_uv_scale_x_off ).value_or( 1.0f );
-			float uv_y = memory::safe_read<float>( base + build_10955::rt_uv_scale_y_off ).value_or( 1.0f );
+			float uv_x = memory::safe_read<float>( base + g_layout.uv_scale_x_off ).value_or( 1.0f );
+			float uv_y = memory::safe_read<float>( base + g_layout.uv_scale_y_off ).value_or( 1.0f );
 			if ( !std::isfinite( uv_x ) || uv_x <= 0.01f || uv_x > 1.0f ) uv_x = 1.0f;
 			if ( !std::isfinite( uv_y ) || uv_y <= 0.01f || uv_y > 1.0f ) uv_y = 1.0f;
 
@@ -204,14 +214,39 @@ namespace features::changer {
 			inspect_render_target( render_target );
 		}
 
-		bool verify_code_bytes( const memory::module& mod, std::uintptr_t rva, const char* pattern, std::size_t len )
+		bool in_module_segment( const memory::module& mod, std::uintptr_t addr, std::size_t size,
+								bool require_exec, bool require_write )
 		{
-			const auto addr = mod.base + rva;
-			const bool exec = std::any_of( mod.segments.begin( ), mod.segments.end( ), [&]( const auto& seg ) {
-				return seg.executable && addr >= seg.begin && addr + len <= seg.end;
+			return std::any_of( mod.segments.begin( ), mod.segments.end( ), [&]( const auto& seg ) {
+				if ( require_exec && !seg.executable ) return false;
+				if ( require_write && !seg.writable ) return false;
+				if ( !seg.readable ) return false;
+				return addr >= seg.begin && addr + size <= seg.end;
 			} );
-			if ( !exec ) return false;
-			return memory::resolve_in_bytes( std::span( reinterpret_cast<const std::byte*>( addr ), len ), pattern, addr ) == addr;
+		}
+
+		std::vector<std::uintptr_t> find_direct_callers( const memory::module& mod, std::uintptr_t target_va )
+		{
+			std::vector<std::uintptr_t> caller_rvas{};
+			for ( const auto& seg : mod.segments )
+			{
+				if ( !seg.executable || !seg.readable || seg.end <= seg.begin + 5 ) continue;
+				const auto* bytes = reinterpret_cast<const std::uint8_t*>( seg.begin );
+				const std::size_t len = seg.end - seg.begin;
+				for ( std::size_t i = 0; i + 5 <= len; ++i )
+				{
+					if ( bytes[ i ] != 0xE8 ) continue;
+					std::int32_t rel = 0;
+					std::memcpy( &rel, bytes + i + 1, sizeof( rel ) );
+					const std::uintptr_t site_va = seg.begin + i;
+					const std::uintptr_t decoded = site_va + 5 + static_cast<std::intptr_t>( rel );
+					if ( decoded == target_va )
+					{
+						caller_rvas.push_back( site_va - mod.base );
+					}
+				}
+			}
+			return caller_rvas;
 		}
 	} // namespace
 
@@ -236,42 +271,140 @@ namespace features::changer {
 			return false;
 		}
 
-		// Validate exact prologues before hooking/calling anything
-		if ( !verify_code_bytes( *pan, build_10955::create_rt_rva,
-								 "55 31 c0 b9 0e 00 00 00 48 89 e5 41 57", 13 ) ||
-			 !verify_code_bytes( *vk, build_10955::get_device_specific_texture_rva,
-								 "55 48 89 e5 41 57 49 89 ff 41 56 41 89 d6", 14 ) )
+		const auto create_rt_hits = memory::find_patterns( *pan, sigs::create_rt_pattern );
+		if ( create_rt_hits.size( ) != 1 )
 		{
-			g_status.store( "build mismatch", std::memory_order_release );
+			g_status.store( "sig mismatch: create_rt", std::memory_order_release );
+			velocity::debug::log( "[panorama_preview] init failed: create_rt_pattern hits=%zu (libpanorama build=%s)",
+				create_rt_hits.size( ), pan->build_id.c_str( ) );
+			return false;
+		}
+		const std::uintptr_t target_va = create_rt_hits[ 0 ];
+
+		if ( !in_module_segment( *pan, target_va, 0x180, true, false ) )
+		{
+			g_status.store( "sig range error", std::memory_order_release );
+			return false;
+		}
+		const auto ref_va = memory::resolve_in_bytes(
+			std::span( reinterpret_cast<const std::byte*>( target_va ), 0x180 ),
+			sigs::create_rt_device_ref_pattern, target_va );
+		if ( !ref_va )
+		{
+			g_status.store( "sig mismatch: dev_ref", std::memory_order_release );
+			velocity::debug::log( "[panorama_preview] init failed: device ref pattern missing inside create_rt+0x%llx (build=%s)",
+				static_cast<unsigned long long>( target_va - pan->base ), pan->build_id.c_str( ) );
 			return false;
 		}
 
-		const auto target_va = pan->base + build_10955::create_rt_rva;
-		g_create_rt_orig.store( target_va, std::memory_order_release );
-		g_render_device_ptr_addr.store( pan->base + build_10955::render_device_ptr_rva, std::memory_order_release );
-		g_get_device_tex_fn.store( vk->base + build_10955::get_device_specific_texture_rva, std::memory_order_release );
-
-		std::size_t bound_count = 0;
-		for ( std::size_t i = 0; i < build_10955::create_rt_callers.size( ); ++i )
+		const auto color_off = memory::safe_read<std::uint32_t>( ref_va + 3 );
+		const auto rip_disp = memory::safe_read<std::int32_t>( ref_va + 10 );
+		if ( !color_off || !rip_disp || *color_off < 0x20 || *color_off > 0x400 || ( *color_off % 8 ) != 0 )
 		{
-			if ( !g_rt_hooks[ i ] ) g_rt_hooks[ i ] = new hooking::relative_call;
-			if ( g_rt_hooks[ i ]->bind( *pan, build_10955::create_rt_callers[ i ], target_va,
-										reinterpret_cast<std::uintptr_t>( &hk_create_render_targets ) ) &&
-				 g_rt_hooks[ i ]->set_enabled( true ) )
+			g_status.store( "layout mismatch", std::memory_order_release );
+			return false;
+		}
+		const std::uintptr_t render_device_ptr_va = ( ref_va + 7 ) + 7 + static_cast<std::intptr_t>( *rip_disp );
+		if ( !in_module_segment( *pan, render_device_ptr_va, sizeof( std::uintptr_t ), false, true ) )
+		{
+			g_status.store( "dev ptr invalid", std::memory_order_release );
+			velocity::debug::log( "[panorama_preview] init failed: render_device_ptr=0x%llx outside RW segment",
+				static_cast<unsigned long long>( render_device_ptr_va - pan->base ) );
+			return false;
+		}
+
+		const auto get_tex_hits = memory::find_patterns( *vk, sigs::get_device_tex_pattern );
+		if ( get_tex_hits.size( ) != 1 )
+		{
+			g_status.store( "sig mismatch: get_tex", std::memory_order_release );
+			velocity::debug::log( "[panorama_preview] init failed: get_device_tex_pattern hits=%zu (librendersystemvulkan build=%s)",
+				get_tex_hits.size( ), vk->build_id.c_str( ) );
+			return false;
+		}
+		const std::uintptr_t get_tex_va = get_tex_hits[ 0 ];
+		if ( !in_module_segment( *vk, get_tex_va, 0x100, true, false ) ||
+			 !memory::resolve_in_bytes( std::span( reinterpret_cast<const std::byte*>( get_tex_va ), 0x100 ),
+										sigs::get_device_tex_verify_pattern, get_tex_va ) )
+		{
+			g_status.store( "sig verify: get_tex", std::memory_order_release );
+			velocity::debug::log( "[panorama_preview] init failed: get_device_tex RB-tree verification failed at +0x%llx (build=%s)",
+				static_cast<unsigned long long>( get_tex_va - vk->base ), vk->build_id.c_str( ) );
+			return false;
+		}
+
+		const auto caller_rvas = find_direct_callers( *pan, target_va );
+		if ( caller_rvas.empty( ) || caller_rvas.size( ) > 64 )
+		{
+			g_status.store( "callers not found", std::memory_order_release );
+			velocity::debug::log( "[panorama_preview] init failed: discovered %zu callers for create_rt+0x%llx",
+				caller_rvas.size( ), static_cast<unsigned long long>( target_va - pan->base ) );
+			return false;
+		}
+
+		// Update dynamic field offsets verified from CreateRenderTargets instructions
+		g_layout.color_binding_off = *color_off;
+		g_layout.ext_handle_off = *color_off - 0x10;
+		g_layout.ext_binding_off = *color_off - 0x08;
+		g_layout.pp_binding_off = *color_off + 0x08;
+
+		// Extract uv_scale_x/y offsets from the two movss [rbx + disp32], xmm0 stores following ref_va
+		if ( in_module_segment( *pan, ref_va, 0x80, true, false ) )
+		{
+			const auto uv_x_ins = memory::resolve_in_bytes(
+				std::span( reinterpret_cast<const std::byte*>( ref_va ), 0x60 ),
+				"f3 0f 11 83 ? ? ? ?", ref_va );
+			if ( uv_x_ins )
 			{
-				++bound_count;
+				const auto uv_y_ins = memory::resolve_in_bytes(
+					std::span( reinterpret_cast<const std::byte*>( uv_x_ins + 8 ), 0x30 ),
+					"f3 0f 11 83 ? ? ? ?", uv_x_ins + 8 );
+				const auto ux = memory::safe_read<std::uint32_t>( uv_x_ins + 4 );
+				const auto uy = uv_y_ins ? memory::safe_read<std::uint32_t>( uv_y_ins + 4 ) : std::nullopt;
+				if ( ux && uy && *uy == *ux + 4 && *ux >= 0x40 && *ux <= 0x400 )
+				{
+					g_layout.uv_scale_x_off = *ux;
+					g_layout.uv_scale_y_off = *uy;
+				}
 			}
 		}
 
-		if ( bound_count == 0 )
+		g_create_rt_orig.store( target_va, std::memory_order_release );
+		g_render_device_ptr_addr.store( render_device_ptr_va, std::memory_order_release );
+		g_get_device_tex_fn.store( get_tex_va, std::memory_order_release );
+
+		std::vector<hooking::relative_call*> bound_hooks{};
+		bound_hooks.reserve( caller_rvas.size( ) );
+		for ( const auto rva : caller_rvas )
+		{
+			auto* hook = new hooking::relative_call;
+			if ( hook->bind( *pan, rva, target_va, reinterpret_cast<std::uintptr_t>( &hk_create_render_targets ) ) &&
+				 hook->set_enabled( true ) )
+			{
+				bound_hooks.push_back( hook );
+			}
+			else
+			{
+				delete hook;
+			}
+		}
+
+		if ( bound_hooks.empty( ) )
 		{
 			g_status.store( "hook failed", std::memory_order_release );
 			return false;
 		}
 
+		g_rt_hooks = std::move( bound_hooks );
 		g_hooks_ready.store( true, std::memory_order_release );
 		g_status.store( "waiting skin", std::memory_order_release );
-		velocity::debug::log( "[panorama_preview] initialized (%zu/%zu hooks)", bound_count, build_10955::create_rt_callers.size( ) );
+		velocity::debug::log(
+			"[panorama_preview] initialized (%zu/%zu callers) pan_build=%s create_rt=+0x%llx dev_ptr=+0x%llx "
+			"color_off=+0x%zx uv_off=+0x%zx/+0x%zx vk_build=%s get_tex=+0x%llx",
+			g_rt_hooks.size( ), caller_rvas.size( ), pan->build_id.c_str( ),
+			static_cast<unsigned long long>( target_va - pan->base ),
+			static_cast<unsigned long long>( render_device_ptr_va - pan->base ),
+			g_layout.color_binding_off, g_layout.uv_scale_x_off, g_layout.uv_scale_y_off,
+			vk->build_id.c_str( ), static_cast<unsigned long long>( get_tex_va - vk->base ) );
 		return true;
 	}
 

@@ -26,6 +26,7 @@ namespace rendering {
 			skins,
 			misc,
 			config,
+			extensions,
 			count
 		};
 
@@ -49,6 +50,7 @@ namespace rendering {
 		void draw_skins( float group_w ) const;
 		void draw_misc( float group_w ) const;
 		void draw_config( float group_w );
+		void draw_extensions( float group_w );
 
 		bool m_open{ true };
 		bool m_config_modal_open{ };
@@ -73,7 +75,7 @@ namespace rendering {
 
 		int m_tab{ };
 		int m_subtab{ };
-		std::array<int, 7> m_saved_subtabs{ };
+		std::array<int, 8> m_saved_subtabs{ };
 		int m_subtab_pill_tab{ -1 };
 		float m_subtab_pill_x{ -1.0f };
 		float m_intro_elapsed{ };
@@ -107,7 +109,7 @@ namespace rendering {
 
 			entry logo{ };
 			entry user{ };
-			entry tabs[ 7 ]{ };
+			entry tabs[ 8 ]{ };
 			entry search{ };
 			entry settings{ };
 			entry cfg_folder_on{ };
@@ -132,7 +134,8 @@ namespace rendering {
 			{ { "esp", "ambience" }, 2 },
 			{ { "guns", "knives", "gloves", "agents" }, 4 },
 			{ { "main", "combat & fx", "view & removals", "hud" }, 4 },
-			{ { "general" }, 1 }
+			{ { "general" }, 1 },
+			{ { "scripts", "console" }, 2 }
 		};
 	};
 

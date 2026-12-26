@@ -23,6 +23,7 @@ pkg_check_modules(FREETYPE2 REQUIRED IMPORTED_TARGET freetype2)
 pkg_check_modules(VULKAN REQUIRED IMPORTED_TARGET vulkan)
 pkg_check_modules(LZ4 REQUIRED IMPORTED_TARGET liblz4)
 pkg_check_modules(DBUS REQUIRED IMPORTED_TARGET dbus-1)
+pkg_check_modules(LUAJIT REQUIRED IMPORTED_TARGET luajit)
 
 set(PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/velocity-cs2/project")
 
@@ -64,6 +65,12 @@ set(VELOCITY_GAME_SOURCES
     "${PROJECT_ROOT}/utilities/logging/impl/console.cpp"
     "${PROJECT_ROOT}/utilities/debug_log.cpp"
     "${PROJECT_ROOT}/core/systems/impl/events.cpp"
+    "${PROJECT_ROOT}/core/systems/lua/impl/lua_types.cpp"
+    "${PROJECT_ROOT}/core/systems/lua/impl/lua_render.cpp"
+    "${PROJECT_ROOT}/core/systems/lua/impl/lua_ui.cpp"
+    "${PROJECT_ROOT}/core/systems/lua/impl/lua_modules.cpp"
+    "${PROJECT_ROOT}/core/systems/lua/impl/lua_game.cpp"
+    "${PROJECT_ROOT}/core/systems/lua/impl/lua_engine.cpp"
     "${PROJECT_ROOT}/core/features/misc/impl/other.cpp"
     "${PROJECT_ROOT}/core/features/movement/impl/airstrafe.cpp"
     "${PROJECT_ROOT}/core/features/movement/impl/fastladder.cpp"
@@ -197,6 +204,7 @@ target_link_libraries(velocity PRIVATE
     PkgConfig::VULKAN
     PkgConfig::LZ4
     PkgConfig::DBUS
+    PkgConfig::LUAJIT
     ${CMAKE_DL_LIBS}
     Threads::Threads
 )

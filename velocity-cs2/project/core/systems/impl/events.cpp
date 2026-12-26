@@ -1,4 +1,5 @@
 #include <core/systems/events.hpp>
+#include <core/systems/lua/lua_engine.hpp>
 #include <core/systems/commands.hpp>
 #include <core/systems/entities.hpp>
 #include <core/systems/player_discovery.hpp>
@@ -263,34 +264,56 @@ namespace velocity::game {
 			{
 				features::misc::g_shot_logs.fire( );
 			}
+			velocity::lua::game_event_payload p{ "weapon_fire", {}, {}, {} };
+			p.numbers.emplace_back( "userid", static_cast<double>( data.get_int( probe_keys[ 0 ], 0 ) ) );
+			velocity::lua::g_engine.enqueue_game_event( std::move( p ) );
 		}
 		void bullet_impact( void* event )
 		{
 			const systems::game_event data( event, event_table.load( std::memory_order_acquire ) );
+			const float bx = data.get_float( probe_keys[ 1 ], NAN );
+			const float by = data.get_float( probe_keys[ 2 ], NAN );
+			const float bz = data.get_float( probe_keys[ 3 ], NAN );
 			if ( is_local_controller( data.get_controller( probe_keys[ 0 ] ) ) )
-				features::misc::g_shot_logs.impact( { data.get_float( probe_keys[ 1 ], NAN ), data.get_float( probe_keys[ 2 ], NAN ), data.get_float( probe_keys[ 3 ], NAN ) } );
+				features::misc::g_shot_logs.impact( { bx, by, bz } );
 			features::misc::g_impacts.on_bullet_impact( event, event_client.load( std::memory_order_acquire ) );
+			velocity::lua::game_event_payload p{ "bullet_impact", {}, {}, {} };
+			p.numbers.emplace_back( "userid", static_cast<double>( data.get_int( probe_keys[ 0 ], 0 ) ) );
+			p.numbers.emplace_back( "x", bx );
+			p.numbers.emplace_back( "y", by );
+			p.numbers.emplace_back( "z", bz );
+			velocity::lua::g_engine.enqueue_game_event( std::move( p ) );
 		}
 		void player_hurt( void* event )
 		{
-			
 			features::misc::g_impacts.on_player_hurt( event, event_client.load( std::memory_order_acquire ) );
+			velocity::lua::game_event_payload p{ "player_hurt", {}, {}, {} };
+			const systems::game_event data( event, event_table.load( std::memory_order_acquire ) );
+			p.numbers.emplace_back( "userid", static_cast<double>( data.get_int( probe_keys[ 0 ], 0 ) ) );
+			velocity::lua::g_engine.enqueue_game_event( std::move( p ) );
 		}
 		void round_end( void* )
 		{
 			features::misc::other::on_round_end( );
+			velocity::lua::g_engine.enqueue_game_event( { "round_end", {}, {}, {} } );
 		}
 		void round_start( void* )
 		{
 			features::misc::other::on_round_start( );
+			velocity::lua::g_engine.enqueue_game_event( { "round_start", {}, {}, {} } );
 		}
 		void map_loaded( void* event )
 		{
 			const systems::game_event data( event, event_table.load( std::memory_order_acquire ) );
 			auto name = normalize_map_name( memory::read_string( reinterpret_cast<std::uintptr_t>( data.get_string( map_key ) ), 256 ) );
 			if ( name.empty( ) ) return;
-			std::lock_guard lock( map_mutex );
-			map_name = std::move( name );
+			{
+				std::lock_guard lock( map_mutex );
+				map_name = name;
+			}
+			velocity::lua::game_event_payload p{ "level_init", {}, {}, {} };
+			p.strings.emplace_back( "mapname", std::move( name ) );
+			velocity::lua::g_engine.enqueue_game_event( std::move( p ) );
 		}
 		void map_unloaded( void* )
 		{

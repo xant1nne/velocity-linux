@@ -221,6 +221,23 @@ namespace velocity::game {
 		}
 		return integer( ) == wanted;
 	}
+	bool convar_ref::set_real( float wanted ) const
+	{
+		const auto current = real( );
+		if ( !current )
+		{
+			return false;
+		}
+		if ( *current == wanted )
+		{
+			return true;
+		}
+		if ( !memory::safe_write( record + linux_cvar_data::value_offset, wanted ) )
+		{
+			return false;
+		}
+		return real( ) == wanted;
+	}
 	bool boolean_override::apply( const convar_ref& ref, std::optional<bool> forced )
 	{
 		if ( !( owner_ == ref ) )
@@ -581,6 +598,14 @@ namespace velocity::game {
 			frame.bhop_time_window = references[ 31 ].real( );
 #endif
 		}
+	}
+	convar_ref find_convar( std::string_view name )
+	{
+		const auto reg = g_cvar_registry.load( std::memory_order_acquire );
+		if ( !reg || name.empty( ) ) return {};
+		const std::array<std::string_view, 1> list{ name };
+		const auto found = find_convars( reg, list );
+		return found.empty( ) ? convar_ref{} : found[ 0 ];
 	}
 	convar_frame latest_convars( )
 	{

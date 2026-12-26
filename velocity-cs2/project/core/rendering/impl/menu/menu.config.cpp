@@ -2,6 +2,7 @@
 #include <core/settings.hpp>
 #include <utilities/utf8_text.hpp>
 #include <core/rendering/rendering.hpp>
+#include <core/systems/lua/lua_engine.hpp>
 #include <ctime>
 #include <memory>
 
@@ -397,6 +398,19 @@ namespace rendering {
 		}
 
 		xui::end_child( );
+	}
+
+	void menu::draw_extensions( float group_w )
+	{
+		( void )group_w;
+		if ( this->m_subtab == 1 )
+		{
+			velocity::lua::g_engine.draw_menu_console( this->m_body_x, this->m_body_y, this->m_body_w, this->m_body_h,
+													   this->m_x, this->m_y );
+			return;
+		}
+		velocity::lua::g_engine.draw_menu_scripts( this->m_body_x, this->m_body_y, this->m_body_w, this->m_body_h,
+												   this->m_x, this->m_y );
 	}
 
 } // namespace rendering

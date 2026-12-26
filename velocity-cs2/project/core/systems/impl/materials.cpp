@@ -29,6 +29,11 @@ namespace systems::materials {
 		std::vector<std::uint64_t> color_mat_pending;
 		std::atomic<bool> color_mat_has_pending{};
 
+		std::mutex custom_mat_mutex;
+		std::unordered_map<std::string, std::uintptr_t> custom_mat_cache;
+		std::vector<std::pair<std::string, std::string>> custom_mat_pending;
+		std::atomic<bool> custom_mat_has_pending{};
+
 		[[nodiscard]] std::uint32_t quantize_color( std::uint32_t c ) noexcept
 		{
 			const std::uint32_t r = ( c & 0xffu ) & ~3u;
@@ -144,6 +149,41 @@ namespace systems::materials {
 	}
 	void request_skybox( int id ) { requested_sky.store( id, std::memory_order_release ); }
 	std::span<const char* const> skybox_names() { return skyboxes().names; }
+
+	void request_custom( std::string name, std::string kv3_source )
+	{
+		if ( name.empty( ) || kv3_source.empty( ) ) return;
+		std::lock_guard lock( custom_mat_mutex );
+		if ( custom_mat_cache.size( ) >= 256 || custom_mat_pending.size( ) >= 64 ) return;
+		custom_mat_pending.emplace_back( std::move( name ), std::move( kv3_source ) );
+		custom_mat_has_pending.store( true, std::memory_order_release );
+	}
+
+	std::uintptr_t find_custom( std::string_view name )
+	{
+		std::lock_guard lock( custom_mat_mutex );
+		const auto it = custom_mat_cache.find( std::string( name ) );
+		return it != custom_mat_cache.end( ) ? it->second : 0;
+	}
+
+	std::vector<std::pair<std::string, std::uintptr_t>> snapshot_all( )
+	{
+		std::vector<std::pair<std::string, std::uintptr_t>> out;
+		out.reserve( detail::k_total_count + 16 );
+		for ( std::size_t i = 0; i < detail::k_base_count; ++i )
+		{
+			out.emplace_back( "materials/velocity/" + std::string( detail::names[ i ] ) + ".vmat",
+							  loaded[ i ].load( std::memory_order_acquire ) );
+			out.emplace_back( "materials/velocity/" + std::string( detail::names[ i ] ) + "_iz.vmat",
+							  loaded[ i + detail::k_base_count ].load( std::memory_order_acquire ) );
+		}
+		std::lock_guard lock( custom_mat_mutex );
+		for ( const auto& [ k, ptr ] : custom_mat_cache )
+		{
+			out.emplace_back( k, ptr );
+		}
+		return out;
+	}
 
 	std::uintptr_t skybox_binding( int id )
 	{
@@ -286,9 +326,10 @@ namespace systems::materials {
 		static std::chrono::steady_clock::time_point next_sky_attempt{};
 		const bool chams = !chams_attempted && requested.load( std::memory_order_acquire );
 		const bool pending_colored = color_mat_has_pending.load( std::memory_order_acquire );
+		const bool pending_custom = custom_mat_has_pending.load( std::memory_order_acquire );
 		const bool load_sky = sky > 0 && sky < int(sky_bindings.size()) && !sky_bindings[sky].load(std::memory_order_relaxed) &&
 			std::chrono::steady_clock::now() >= next_sky_attempt;
-		if ( !chams && !pending_colored && !load_sky ) return;
+		if ( !chams && !pending_colored && !pending_custom && !load_sky ) return;
 		static std::optional<material_creator> creator;
 		static auto retry = std::chrono::steady_clock::time_point{};
 		if ( !creator )
@@ -378,6 +419,24 @@ namespace systems::materials {
 					const auto mat = memory::read<std::uintptr_t>( binding );
 					std::lock_guard lock( color_mat_mutex );
 					color_mat_cache.emplace( key, mat );
+				}
+			}
+		}
+		if ( pending_custom )
+		{
+			std::vector<std::pair<std::string, std::string>> batch;
+			{
+				std::lock_guard lock( custom_mat_mutex );
+				batch.swap( custom_mat_pending );
+				custom_mat_has_pending.store( false, std::memory_order_release );
+			}
+			for ( const auto& [ name, src ] : batch )
+			{
+				if ( const auto binding = creator->load( src.c_str( ), name.c_str( ) ) )
+				{
+					const auto mat = memory::read<std::uintptr_t>( binding );
+					std::lock_guard lock( custom_mat_mutex );
+					custom_mat_cache[ name ] = mat;
 				}
 			}
 		}

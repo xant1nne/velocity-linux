@@ -16,6 +16,7 @@ namespace velocity::game {
 		[[nodiscard]] bool set_flags( std::uint64_t flags ) const;
 		[[nodiscard]] bool set_boolean( bool ) const;
 		[[nodiscard]] bool set_integer( int ) const;
+		[[nodiscard]] bool set_real( float ) const;
 		[[nodiscard]] std::optional<int> integer( ) const;
 		[[nodiscard]] std::optional<float> real( ) const;
 	};
@@ -32,6 +33,7 @@ namespace velocity::game {
 	void apply_fps_boost_convars( bool enabled );
 	[[nodiscard]] std::vector<convar_ref> find_convars( std::uintptr_t registry,
 														std::span<const std::string_view> names );
+	[[nodiscard]] convar_ref find_convar( std::string_view name );
 	struct convar_frame {
 		std::optional<int> game_type, game_mode;
 		std::optional<float> zoom_sensitivity, jump_impulse;

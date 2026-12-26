@@ -1,5 +1,6 @@
 #include <core/features/changer/lobby.hpp>
 #include <core/features/changer/panorama_preview.hpp>
+#include <core/systems/lua/lua_engine.hpp>
 #include <core/features/misc/scoreboard_weapons.hpp>
 #include <core/features/esp/glow.hpp>
 #include <core/features/misc/dlight.hpp>
@@ -338,6 +339,7 @@ namespace {
 		velocity::game::clear_other_visuals( );
 		features::misc::g_impacts.reset_render_resources( );
 		features::changer::g_panorama_preview.reset_render_resources( );
+		velocity::lua::g_engine.reset_render_resources( );
 		xdraw::shutdown_post_process( );
 		xdraw::shutdown_blur( );
 		xdraw::shutdown( );
@@ -755,6 +757,7 @@ namespace {
 			velocity::ensure_menu_graphics( );
 			velocity::game::draw_game_hud( );
 			velocity::game::draw_game_visuals( );
+			velocity::lua::g_engine.on_render( );
 			if ( velocity::menu_draw_active( ) )
 			{
 				velocity::draw_menu( );
