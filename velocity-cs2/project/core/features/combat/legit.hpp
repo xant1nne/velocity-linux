@@ -23,12 +23,14 @@ namespace features::combat {
 		bool attack{};
 		bool cock_revolver{}, secondary{}, want_stop{};
 		std::optional<math::vector3> shot_angles;
-		std::optional<float> backtrack_sim_time;
+		std::optional<int> history_index;
 	};
 	struct legit_shot_view {
 		math::vector3 angles;
 		int tick{};
 		float fraction{};
+		std::optional<math::vector3> position;
+		int history_index{-1};
 	};
 
 	[[nodiscard]] math::vector3 legit_recoil_camera( std::uint64_t owner );

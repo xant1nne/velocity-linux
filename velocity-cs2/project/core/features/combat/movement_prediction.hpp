@@ -1,4 +1,5 @@
 #pragma once
+#include <core/features/combat/accuracy.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -6,7 +7,22 @@
 #include <optional>
 
 namespace features::combat {
+	inline bool valid_prediction_hull( const math::vector3& mins, const math::vector3& maxs )
+	{
+		return finite_vector(mins) && finite_vector(maxs) && mins.x<maxs.x && mins.y<maxs.y && mins.z<maxs.z;
+	}
 	struct brake_result { float speed{}, input{}; };
+	inline std::optional<brake_result> predict_air_brake( float speed, float max_speed,
+		float acceleration, float surface, float interval )
+	{
+		for ( float value : {speed,max_speed,acceleration,surface,interval} )
+			if ( !std::isfinite(value) || value < 0.f ) return {};
+		if ( max_speed <= 0.f || interval <= 0.f ) return {};
+		const float maximum=acceleration*max_speed*surface*interval;
+		if ( !std::isfinite(maximum) ) return {};
+		const float input=maximum > 0.f ? std::clamp(speed/maximum,0.f,1.f) : 0.f;
+		return brake_result{std::max(0.f,speed-input*maximum),input};
+	}
 	// Units/second, seconds/tick; input is the magnitude opposite velocity.
 	inline std::optional<brake_result> predict_brake( float speed, float target, float max_speed,
 		float friction, float stop_speed, float acceleration, float surface, float interval )

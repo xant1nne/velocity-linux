@@ -443,15 +443,7 @@ namespace velocity::game {
 
 			list.circle( cx, cy, *radius, group->fov_color.value, 1.5f, 64 );
 
-			if ( group->draw_silent_fov.value && group->silent_aim.value && group->silent_fov.value > 0.1f )
-			{
-				if ( const auto s_rad = legit_fov_radius( visual_camera, group->silent_fov.value, width ) )
-				{
-					const auto c = group->fov_color.value;
-					const auto sa = static_cast<std::uint8_t>( std::min( 255, int( c.a ) * 3 / 4 ) );
-					list.circle( cx, cy, *s_rad, xdraw::color{ c.r, c.g, c.b, sa }, 1.0f, 48 );
-				}
-			}
+
 		}
 
 		bool have_active_binds( )

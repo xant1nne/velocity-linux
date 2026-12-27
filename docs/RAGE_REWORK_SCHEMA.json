@@ -1,0 +1,739 @@
+{
+  "binary": "/home/nexz0r/.local/share/Steam/steamapps/common/Counter-Strike Global Offensive/game/csgo/bin/linuxsteamrt64/libclient.so",
+  "sha256": "770c992e4fb4164b6a51134337c55e5ae67fc4dc07929cb6703705d771b0d4c0",
+  "elf_build_id": "a14cb5ccafed788555392ab057e10d798adc3c2c",
+  "scope": "Offline ELF relocation reconstruction and the existing discover_schema_class algorithm; no constructors or native functions executed; not a runtime binding result",
+  "relative_relocations": 285599,
+  "internal_symbol_relocations": 12155,
+  "source_sha256": "65ee274aa6b6da63c9abcbf42833e284ff33d7555a3d4208421405d8f35a0fa0",
+  "checks": [
+    {
+      "owner": "C_BaseEntity",
+      "field": "m_vecAbsVelocity",
+      "width": 12,
+      "candidate_classes": 1,
+      "offset": 1384,
+      "valid": true
+    },
+    {
+      "owner": "C_BaseEntity",
+      "field": "m_iEFlags",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 1252,
+      "valid": true
+    },
+    {
+      "owner": "CBasePlayerController",
+      "field": "m_nTickBase",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 2104,
+      "valid": true
+    },
+    {
+      "owner": "CCSPlayer_AimPunchServices",
+      "field": "m_predictableBaseAngle",
+      "width": 8,
+      "candidate_classes": 1,
+      "offset": 80,
+      "valid": true
+    },
+    {
+      "owner": "CCSPlayer_AimPunchServices",
+      "field": "m_unpredictableBaseAngle",
+      "width": 12,
+      "candidate_classes": 1,
+      "offset": 164,
+      "valid": true
+    },
+    {
+      "owner": "CCSPlayer_ItemServices",
+      "field": "m_bHasHelmet",
+      "width": 1,
+      "candidate_classes": 1,
+      "offset": 73,
+      "valid": true
+    },
+    {
+      "owner": "CCSPlayer_WeaponServices",
+      "field": "m_flNextAttack",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 208,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_WeaponType",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 1312,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_flArmorRatio",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 2088,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_flCycleTime",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 1848,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_flHeadshotMultiplier",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 2084,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_flInaccuracyCrouch",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 1880,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_flInaccuracyJumpApex",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 1980,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_flInaccuracyJumpInitial",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 1976,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_flInaccuracyMove",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 1928,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_flInaccuracyStand",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 1888,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_flMaxSpeed",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 1864,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_flPenetration",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 2092,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_flRange",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 2096,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_flRangeModifier",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 2100,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_flSpread",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 1872,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_nDamage",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 2080,
+      "valid": true
+    },
+    {
+      "owner": "CCSWeaponBaseVData",
+      "field": "m_nNumBullets",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 1840,
+      "valid": true
+    },
+    {
+      "owner": "CCollisionProperty",
+      "field": "m_vecMaxs",
+      "width": 12,
+      "candidate_classes": 1,
+      "offset": 76,
+      "valid": true
+    },
+    {
+      "owner": "CCollisionProperty",
+      "field": "m_vecMins",
+      "width": 12,
+      "candidate_classes": 1,
+      "offset": 64,
+      "valid": true
+    },
+    {
+      "owner": "CGameSceneNode",
+      "field": "m_angAbsRotation",
+      "width": 12,
+      "candidate_classes": 1,
+      "offset": 212,
+      "valid": true
+    },
+    {
+      "owner": "CGameSceneNode",
+      "field": "m_bDormant",
+      "width": 1,
+      "candidate_classes": 1,
+      "offset": 259,
+      "valid": true
+    },
+    {
+      "owner": "CGameSceneNode",
+      "field": "m_vecAbsOrigin",
+      "width": 12,
+      "candidate_classes": 1,
+      "offset": 200,
+      "valid": true
+    },
+    {
+      "owner": "CModelState",
+      "field": "m_hModel",
+      "width": 8,
+      "candidate_classes": 1,
+      "offset": 160,
+      "valid": true
+    },
+    {
+      "owner": "CNetworkViewOffsetVector",
+      "field": "m_vecX",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 16,
+      "valid": true
+    },
+    {
+      "owner": "CNetworkViewOffsetVector",
+      "field": "m_vecY",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 24,
+      "valid": true
+    },
+    {
+      "owner": "CNetworkViewOffsetVector",
+      "field": "m_vecZ",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 32,
+      "valid": true
+    },
+    {
+      "owner": "CPlayer_MovementServices",
+      "field": "m_flMaxspeed",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 428,
+      "valid": true
+    },
+    {
+      "owner": "CPlayer_WeaponServices",
+      "field": "m_hActiveWeapon",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 96,
+      "valid": true
+    },
+    {
+      "owner": "CSkeletonInstance",
+      "field": "m_modelState",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 320,
+      "valid": true
+    },
+    {
+      "owner": "C_AttributeContainer",
+      "field": "m_Item",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 80,
+      "valid": true
+    },
+    {
+      "owner": "C_BaseEntity",
+      "field": "m_fFlags",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 1380,
+      "valid": true
+    },
+    {
+      "owner": "C_BaseEntity",
+      "field": "m_hOwnerEntity",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 1688,
+      "valid": true
+    },
+    {
+      "owner": "C_BaseEntity",
+      "field": "m_flSimulationTime",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 1320,
+      "valid": true
+    },
+    {
+      "owner": "C_BaseEntity",
+      "field": "m_iHealth",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 1212,
+      "valid": true
+    },
+    {
+      "owner": "C_BaseEntity",
+      "field": "m_iTeamNum",
+      "width": 1,
+      "candidate_classes": 1,
+      "offset": 1367,
+      "valid": true
+    },
+    {
+      "owner": "C_BaseEntity",
+      "field": "m_pCollision",
+      "width": 8,
+      "candidate_classes": 1,
+      "offset": 1200,
+      "valid": true
+    },
+    {
+      "owner": "C_BaseEntity",
+      "field": "m_pGameSceneNode",
+      "width": 8,
+      "candidate_classes": 1,
+      "offset": 1184,
+      "valid": true
+    },
+    {
+      "owner": "C_CSPlayerPawn",
+      "field": "m_hHudModelArms",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 11368,
+      "valid": true
+    },
+    {
+      "owner": "CGameSceneNode",
+      "field": "m_pChild",
+      "width": 8,
+      "candidate_classes": 1,
+      "offset": 64,
+      "valid": true
+    },
+    {
+      "owner": "CGameSceneNode",
+      "field": "m_pParent",
+      "width": 8,
+      "candidate_classes": 1,
+      "offset": 56,
+      "valid": true
+    },
+    {
+      "owner": "CGameSceneNode",
+      "field": "m_pOwner",
+      "width": 8,
+      "candidate_classes": 1,
+      "offset": 48,
+      "valid": true
+    },
+    {
+      "owner": "CGameSceneNode",
+      "field": "m_pNextSibling",
+      "width": 8,
+      "candidate_classes": 1,
+      "offset": 72,
+      "valid": true
+    },
+    {
+      "owner": "CModelState",
+      "field": "m_MeshGroupMask",
+      "width": 8,
+      "candidate_classes": 1,
+      "offset": 520,
+      "valid": true
+    },
+    {
+      "owner": "C_BaseEntity",
+      "field": "m_vecVelocity",
+      "width": 12,
+      "candidate_classes": 1,
+      "offset": 1440,
+      "valid": true
+    },
+    {
+      "owner": "C_BaseModelEntity",
+      "field": "m_vecViewOffset",
+      "width": 12,
+      "candidate_classes": 1,
+      "offset": 3808,
+      "valid": true
+    },
+    {
+      "owner": "C_BasePlayerPawn",
+      "field": "m_pItemServices",
+      "width": 8,
+      "candidate_classes": 1,
+      "offset": 4736,
+      "valid": true
+    },
+    {
+      "owner": "C_BasePlayerPawn",
+      "field": "m_pMovementServices",
+      "width": 8,
+      "candidate_classes": 1,
+      "offset": 4792,
+      "valid": true
+    },
+    {
+      "owner": "C_BasePlayerPawn",
+      "field": "m_pWeaponServices",
+      "width": 8,
+      "candidate_classes": 1,
+      "offset": 4728,
+      "valid": true
+    },
+    {
+      "owner": "C_BasePlayerWeapon",
+      "field": "m_flNextPrimaryAttackTickRatio",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10156,
+      "valid": true
+    },
+    {
+      "owner": "C_BasePlayerWeapon",
+      "field": "m_flNextSecondaryAttackTickRatio",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10164,
+      "valid": true
+    },
+    {
+      "owner": "C_BasePlayerWeapon",
+      "field": "m_iClip1",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10168,
+      "valid": true
+    },
+    {
+      "owner": "C_BasePlayerWeapon",
+      "field": "m_nNextPrimaryAttackTick",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10152,
+      "valid": true
+    },
+    {
+      "owner": "C_BasePlayerWeapon",
+      "field": "m_nNextSecondaryAttackTick",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10160,
+      "valid": true
+    },
+    {
+      "owner": "C_CSPlayerPawn",
+      "field": "m_ArmorValue",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 11664,
+      "valid": true
+    },
+    {
+      "owner": "C_CSPlayerPawn",
+      "field": "m_EconGloves",
+      "width": 1,
+      "candidate_classes": 1,
+      "offset": 5928,
+      "valid": true
+    },
+    {
+      "owner": "C_CSPlayerPawn",
+      "field": "m_bNeedToReApplyGloves",
+      "width": 1,
+      "candidate_classes": 1,
+      "offset": 5925,
+      "valid": true
+    },
+    {
+      "owner": "C_CSPlayerPawn",
+      "field": "m_nEconGlovesChanged",
+      "width": 1,
+      "candidate_classes": 1,
+      "offset": 11232,
+      "valid": true
+    },
+    {
+      "owner": "C_CSPlayerPawn",
+      "field": "m_angEyeAngles",
+      "width": 12,
+      "candidate_classes": 1,
+      "offset": 17616,
+      "valid": true
+    },
+    {
+      "owner": "C_CSPlayerPawn",
+      "field": "m_bGunGameImmunity",
+      "width": 1,
+      "candidate_classes": 1,
+      "offset": 17368,
+      "valid": true
+    },
+    {
+      "owner": "C_CSPlayerPawn",
+      "field": "m_bWaitForNoAttack",
+      "width": 1,
+      "candidate_classes": 1,
+      "offset": 11652,
+      "valid": true
+    },
+    {
+      "owner": "C_CSPlayerPawn",
+      "field": "m_iShotsFired",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 11640,
+      "valid": true
+    },
+    {
+      "owner": "C_CSPlayerPawn",
+      "field": "m_pAimPunchServices",
+      "width": 8,
+      "candidate_classes": 1,
+      "offset": 5408,
+      "valid": true
+    },
+    {
+      "owner": "C_CSWeaponBase",
+      "field": "m_bInReload",
+      "width": 1,
+      "candidate_classes": 1,
+      "offset": 10508,
+      "valid": true
+    },
+    {
+      "owner": "C_CSWeaponBase",
+      "field": "m_fAccuracyPenalty",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10472,
+      "valid": true
+    },
+    {
+      "owner": "C_CSWeaponBase",
+      "field": "m_fLastShotTime",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10808,
+      "valid": true
+    },
+    {
+      "owner": "C_CSWeaponBase",
+      "field": "m_flAttackHoldStartTime",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10516,
+      "valid": true
+    },
+    {
+      "owner": "C_CSWeaponBase",
+      "field": "m_flLastAccuracyUpdateTime",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10476,
+      "valid": true
+    },
+    {
+      "owner": "C_CSWeaponBase",
+      "field": "m_flNextClientFireBulletTime",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10816,
+      "valid": true
+    },
+    {
+      "owner": "C_CSWeaponBase",
+      "field": "m_flPostponeFireReadyFrac",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10504,
+      "valid": true
+    },
+    {
+      "owner": "C_CSWeaponBase",
+      "field": "m_flRecoilIndex",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10488,
+      "valid": true
+    },
+    {
+      "owner": "C_CSWeaponBase",
+      "field": "m_flTurningInaccuracyDelta",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10452,
+      "valid": true
+    },
+    {
+      "owner": "C_CSWeaponBase",
+      "field": "m_nDeployTick",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10512,
+      "valid": true
+    },
+    {
+      "owner": "C_CSWeaponBase",
+      "field": "m_nPostponeFireReadyTicks",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10500,
+      "valid": true
+    },
+    {
+      "owner": "C_CSWeaponBase",
+      "field": "m_weaponMode",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10448,
+      "valid": true
+    },
+    {
+      "owner": "C_EconEntity",
+      "field": "m_AttributeManager",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 4632,
+      "valid": true
+    },
+    {
+      "owner": "C_EconEntity",
+      "field": "m_flFallbackWear",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10048,
+      "valid": true
+    },
+    {
+      "owner": "C_EconEntity",
+      "field": "m_nFallbackPaintKit",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10040,
+      "valid": true
+    },
+    {
+      "owner": "C_EconEntity",
+      "field": "m_nFallbackSeed",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10044,
+      "valid": true
+    },
+    {
+      "owner": "C_EconEntity",
+      "field": "m_nFallbackStatTrak",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 10052,
+      "valid": true
+    },
+    {
+      "owner": "C_EconItemView",
+      "field": "m_bDisallowSOC",
+      "width": 1,
+      "candidate_classes": 1,
+      "offset": 4337,
+      "valid": true
+    },
+    {
+      "owner": "C_EconItemView",
+      "field": "m_bInitialized",
+      "width": 1,
+      "candidate_classes": 1,
+      "offset": 4336,
+      "valid": true
+    },
+    {
+      "owner": "C_EconItemView",
+      "field": "m_iItemDefinitionIndex",
+      "width": 2,
+      "candidate_classes": 1,
+      "offset": 4290,
+      "valid": true
+    },
+    {
+      "owner": "C_EconItemView",
+      "field": "m_iItemIDHigh",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 4312,
+      "valid": true
+    },
+    {
+      "owner": "C_EconItemView",
+      "field": "m_iItemID",
+      "width": 8,
+      "candidate_classes": 1,
+      "offset": 4304,
+      "valid": true
+    },
+    {
+      "owner": "C_EconItemView",
+      "field": "m_iItemIDLow",
+      "width": 4,
+      "candidate_classes": 1,
+      "offset": 4316,
+      "valid": true
+    }
+  ]
+}

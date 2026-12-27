@@ -680,6 +680,14 @@ namespace proto {
 		this->m_has_bits.set( 0x40u );
 		this->m_attack2_start_history_index = v;
 	}
+	bool csgo_usercmd_pb::has_attack1_start_history_index( ) const
+	{
+		return this->m_has_bits.test( 0x20u );
+	}
+	bool csgo_usercmd_pb::has_attack2_start_history_index( ) const
+	{
+		return this->m_has_bits.test( 0x40u );
+	}
 
 	bool csgo_usercmd_pb::left_hand_desired( ) const
 	{

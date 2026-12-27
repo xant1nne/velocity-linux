@@ -4,6 +4,7 @@
 #include <core/systems/convars.hpp>
 #include <core/systems/player_discovery.hpp>
 #include <utilities/atomic_snapshot.hpp>
+#include <utilities/debug_log.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -19,8 +20,8 @@ namespace features::combat {
 			bool only_while_firing{}, air_check{}, scope_only{};
 			unsigned hitgroups{}, priority_hitgroup{};
 			int fov_mode{}, spread_mode{}, rcs_start_shot{};
-			float fov{}, silent_fov{}, deadzone{}, smooth{}, smooth_curve{};
-			float backtrack_sec{}, reaction_delay{}, kill_delay{};
+			float fov{}, deadzone{}, smooth{}, smooth_curve{};
+			float reaction_delay{}, kill_delay{};
 			float anti_preaim_delay{}, anti_preaim_fov{};
 			float rcs_pitch{}, rcs_yaw{};
 			float delay{}, hitchance{}, min_damage{};
@@ -92,24 +93,14 @@ namespace features::combat {
 			const auto delta = angle_delta( desired, view );
 			const float delta_deg = delta.length_2d( );
 
-			// Silent aim: write exact shot angles to input_history when firing without pulling camera
-			if ( silent_only )
-			{
-				if ( manual_fire || attack )
-				{
-					result.shot_angles = sane_angle( desired - ( recoil ? *punch : math::vector3{} ) );
-				}
-				return result;
-			}
-
 			// Deadzone: stop micro-pulling once crosshair is already within the deadzone radius
 			if ( config.deadzone > 0.f && delta_deg <= config.deadzone )
 			{
 				if ( recoil )
 				{
 					const auto compensated = sane_angle( view - *punch );
-					result.camera = compensated;
-					if ( manual_fire && !attack ) result.shot_angles = compensated;
+					if ( !silent_only ) result.camera = compensated;
+					if ( !silent_only || manual_fire || attack ) result.shot_angles = compensated;
 				}
 				return result;
 			}
@@ -132,11 +123,8 @@ namespace features::combat {
 			const auto corrected = sane_angle( view + step - ( recoil ? *punch : math::vector3{} ) );
 			if ( recoil || angle_delta( corrected, view ).length_sqr( ) > .000001f )
 			{
-				result.camera = corrected;
-			}
-			if ( recoil && manual_fire && !attack )
-			{
-				result.shot_angles = corrected;
+				if ( !silent_only ) result.camera = corrected;
+				if ( !silent_only || manual_fire || attack ) result.shot_angles = corrected;
 			}
 
 			return result;
@@ -197,12 +185,10 @@ namespace features::combat {
 				if ( priority > 0 && priority <= hitgroup_count )
 					out.priority_hitgroup = 1u << (priority - 1);
 				out.fov = out.aim ? std::clamp(in.fov.value, .5f, 30.f) : 0.f;
-				out.silent_fov = out.silent_aim ? std::clamp(in.silent_fov.value, .5f, 10.f) : 0.f;
 				out.deadzone = std::clamp(in.deadzone.value, 0.f, 3.f);
 				out.fov_mode = std::clamp(in.fov_mode.value, 0, 1);
 				out.smooth = std::clamp(in.smooth.value, 0, 100);
 				out.smooth_curve = std::clamp(in.smooth_curve.value, 0, 100) / 100.f;
-				out.backtrack_sec = std::clamp(in.backtrack_ms.value, 0, 200) / 1000.f;
 				out.reaction_delay = std::clamp(in.reaction_delay.value, 0, 250) / 1000.f;
 				out.kill_delay = std::clamp(in.kill_delay.value, 0, 500) / 1000.f;
 				out.anti_preaim = in.anti_preaim.value;
@@ -239,6 +225,25 @@ namespace features::combat {
 		recoil_camera.publish( recoil_view{} );
 		const auto settings = published.read();
 		const auto& weapon = g_shared.ctx();
+		int players_seen=0, valid_poses=0, damage_contexts=0;
+		std::uint32_t selected_handle=0;
+		const weapon_options* active_config=nullptr;
+		const auto report = [&](const char* reason, legit_plan plan) {
+#if defined(VELOCITY_DEVELOPMENT)
+			static thread_local auto next=std::chrono::steady_clock::time_point{};
+			const auto now=std::chrono::steady_clock::now();
+			if ( now >= next ) {
+				next=now+std::chrono::seconds(1);
+				velocity::debug::log("[legit] command=%d item=%u valid=%d reason=%s aim=%d silent=%d trigger=%d fov=%.2f players=%d poses=%d damage_contexts=%d target=%u camera=%d history=%d attack=%d",
+					command.number,unsigned(weapon.item_def_idx),int(weapon.valid),reason,
+					int(active_config && active_config->aim),int(active_config && active_config->silent_aim),int(active_config && active_config->trigger),
+					active_config ? active_config->fov : 0.f,players_seen,valid_poses,damage_contexts,selected_handle,
+					int(plan.camera.has_value()),int(plan.shot_angles.has_value()),int(plan.attack));
+			}
+#endif
+			(void)reason; (void)players_seen; (void)valid_poses; (void)damage_contexts; (void)selected_handle; (void)active_config;
+			return plan;
+		};
 		const auto first_weapon = cstypes::weapon_type::pistol;
 		const auto last_weapon = cstypes::weapon_type::lmg;
 		if ( !legit_enabled() || !settings || !weapon.valid || weapon.weapon_type < first_weapon ||
@@ -246,7 +251,7 @@ namespace features::combat {
 			 !finite(view) || (physical_buttons & cstypes::command_buttons::in_use) )
 		{
 			state = {};
-			return {};
+			return report("local/weapon gate",{});
 		}
 		if ( state.owner != local.identity() || state.weapon != weapon.weapon || command.number < state.sequence )
 		{
@@ -261,12 +266,13 @@ namespace features::combat {
 		state.sequence = command.number;
 
 		const auto& config = settings->weapons[weapon.weapon_type - first_weapon];
+		active_config=&config;
 		const bool seed_mode = (config.spread_mode == 1);
 		const bool nospread_mode = (config.spread_mode == 2);
 		if ( !config.aim && !config.recoil_control && !config.standalone && !config.trigger && !config.anti_preaim && !nospread_mode )
 		{
 			state = {};
-			return {};
+			return report("all options disabled",{});
 		}
 		const bool menu_open = velocity::menu_open( );
 		const bool manual_fire = !menu_open && ((physical_buttons | command.buttons.value) & cstypes::command_buttons::in_attack) != 0;
@@ -277,24 +283,30 @@ namespace features::combat {
 		const int shots_fired = memory::safe_read<int>( pawn.object + combat_offset( { "C_CSPlayerPawn", "m_iShotsFired" } ) ).value_or( 0 );
 		const bool rcs_shot_ready = shots_fired + 1 >= config.rcs_start_shot;
 		const bool control_recoil = manual_fire && rcs_shot_ready && (config.recoil_control || config.standalone) && native_punch && finite( *native_punch );
-		const math::vector3 aim_reference = sane_angle( view + (control_recoil && state.recoil.tracking ? state.recoil.previous : math::vector3{}) );
+		const math::vector3 aim_reference = sane_angle( view + (control_recoil && state.recoil.tracking && !config.silent_aim ? state.recoil.previous : math::vector3{}) );
 		const auto finish = [&]( bool attack, const std::optional<math::vector3>& target = std::nullopt, bool use_silent = false ) {
-			const bool primary = control_recoil && config.recoil_control && config.aim && target.has_value( );
+			// Synthetic fire was tested against the pre-aim ray. Defer camera aim on that tick.
+			const auto aim_target = attack && !manual_fire ? std::optional<math::vector3>{} : target;
+			const bool primary = control_recoil && config.recoil_control && config.aim && aim_target.has_value( );
 			const bool standalone = control_recoil && config.standalone && !primary;
 			const math::vector3 previous = state.recoil.tracking ? state.recoil.previous : math::vector3{};
 			const bool releasing = state.recoil.tracking && !manual_fire && settings->remove_recoil;
-			const math::vector3 reference = sane_angle( view + (primary || standalone || releasing ? previous : math::vector3{}) );
+			const math::vector3 reference = sane_angle( view + (!use_silent && (primary || standalone || releasing) ? previous : math::vector3{}) );
 			weapon_options aim_config = config;
 			aim_config.recoil_control = primary;
 			aim_config.standalone = false;
-			legit_plan result = plan_aim( reference, target, primary ? std::optional{rcs_punch} : std::nullopt, aim_config, attack, manual_fire, use_silent );
-			if ( primary || standalone ) ( void )state.recoil.update( rcs_punch, manual_fire, true );
+			legit_plan result = plan_aim( reference, aim_target, primary ? std::optional{rcs_punch} : std::nullopt, aim_config, attack, manual_fire, use_silent );
+			if ( shot_view ) result.history_index=shot_view->history_index;
+			if ( use_silent ) state.recoil = {};
+			else if ( primary || standalone ) ( void )state.recoil.update( rcs_punch, manual_fire, true );
 			else if ( !control_recoil ) state.recoil = {};
 			if ( standalone )
 			{
-				result.camera = sane_angle( result.camera.value_or( reference ) - rcs_punch );
+				if ( use_silent ) {
+					if ( result.shot_angles ) result.shot_angles = sane_angle(*result.shot_angles - rcs_punch);
+				} else result.camera = sane_angle( result.camera.value_or( reference ) - rcs_punch );
 			}
-			if ( releasing && !result.camera ) result.camera = reference;
+			if ( releasing && !use_silent && !result.camera ) result.camera = reference;
 			if ( (primary || standalone || releasing) && result.camera && !use_silent )
 			{
 				result.shot_angles = result.camera;
@@ -308,7 +320,8 @@ namespace features::combat {
 		if ( menu_open )
 		{
 			state.pending_target = 0;
-			return finish( false );
+			state.recoil = {};
+			return report("menu",{});
 		}
 
 		// Local checks: air check & sniper scope-only check
@@ -333,18 +346,21 @@ namespace features::combat {
 		if ( !aim && !trigger && !anti_preaim_active && !manual_nospread )
 		{
 			state.pending_target = 0;
-			return finish(false);
+			return report("weapon filters",finish(false));
 		}
 
 		const auto layout = current_player_bindings();
 		const auto immunity = combat_offset({"C_CSPlayerPawn", "m_bGunGameImmunity"});
-		const auto eye = g_shared.get_eye_position(pawn.object);
+		const auto live_eye = g_shared.get_eye_position(pawn.object);
+		const auto eye = shot_view && shot_view->position && finite(*shot_view->position) &&
+			shot_view->position->length_sqr() > .01f && (*shot_view->position-live_eye).length_sqr() <= 128.f*128.f
+			? *shot_view->position : live_eye;
 		const auto range = weapon.range - 1.f;
 		if ( !layout || !immunity || !finite(eye) || eye.length_sqr() < 1.f ||
 			 !std::isfinite(range) || range <= 0.f || range > 100000.f )
 		{
 			state.pending_target = 0;
-			return finish(false);
+			return report("trace inputs unavailable",finish(false));
 		}
 
 		const auto bullet_angles = sane_angle((trigger ? shot_view->angles : view) + punch);
@@ -396,12 +412,9 @@ namespace features::combat {
 		std::optional<math::vector3> priority_aim;
 		std::uint32_t desired_aim_handle{};
 		std::uint32_t priority_aim_handle{};
-		std::optional<float> desired_aim_bt;
-		std::optional<float> priority_aim_bt;
 		float best_fov = config.fov;
 		float best_priority_fov = config.fov;
 		std::optional<trigger_hit> target;
-		std::optional<float> trigger_bt;
 		std::optional<math::vector3> seed_shot_angles;
 		std::optional<std::uint32_t> delay_target;
 		bool any_nominal_trigger_target = false;
@@ -429,12 +442,15 @@ namespace features::combat {
 				 memory::safe_read<std::uint8_t>(enemy->object + immunity) != 0 ) continue;
 			const auto team = memory::safe_read<std::uint8_t>(enemy->object + layout->team).value_or(0);
 			if ( (team != 2 && team != 3) || (local.team_mode && team == local.team) ) continue;
+			++players_seen;
 			shared::lagcomp::record record;
 			if ( !record.setup(enemy->object) || (record.origin - eye).length_sqr() > range * range ) continue;
+			++valid_poses;
 			record.pawn_handle = enemy->handle;
 			record.current_pose = true;
 
 			const auto context = g_shared.pen().prepare_target(enemy->object, &record);
+			if ( context.damage_known ) ++damage_contexts;
 			if ( anti_preaim_active && !manual_fire )
 			{
 				float closest_ang = 999.f;
@@ -529,62 +545,14 @@ namespace features::combat {
 					{
 						priority_aim = angle;
 						priority_aim_handle = enemy->handle;
-						priority_aim_bt.reset();
 					}
 					else
 					{
 						desired_aim = angle;
 						desired_aim_handle = enemy->handle;
-						desired_aim_bt.reset();
 					}
 				}
-				// Legit backtrack scan: also check historical records within backtrack_sec
-				if ( config.backtrack_sec > 0.005f && now_time > 0.f )
-				{
-					const auto bt_records = g_shared.lc().get_valid_records(enemy->object);
-					for ( std::size_t ri = 1; ri < bt_records.size(); ++ri )
-					{
-						auto* bt_rec = bt_records[ri];
-						if ( !bt_rec || !bt_rec->valid || bt_rec->current_pose ) continue;
-						const float age = now_time - bt_rec->simulation_time;
-						if ( age < 0.001f || age > config.backtrack_sec ) continue;
-						const auto bt_ctx = g_shared.pen().prepare_target(enemy->object, bt_rec);
-						for ( const auto& hitbox : bt_ctx.hitboxes )
-						{
-							const auto group = hitgroup_mask(hitgroup_from_hitbox(hitbox.index));
-							const bool priority = (config.priority_hitgroup & group) != 0;
-							if ( (!priority && !(config.hitgroups & group)) ||
-								 hitbox.bone < 0 || hitbox.bone >= bt_rec->bone_count ) continue;
-							const auto& pose = bt_rec->bones[hitbox.bone];
-							const auto center = (hitbox.mins + hitbox.maxs) * .5f;
-							const auto point = pose.position + (hitbox.translation_only ? center : pose.rotation.rotate_vector(center));
-							if ( !finite(point) ) continue;
-							const auto angle = math::helpers::calculate_angle(eye, point);
-							const float fov = angle_delta(angle, aim_reference).length_2d();
-							auto& best = priority ? best_priority_fov : best_fov;
-							if ( !std::isfinite(fov) || fov >= best ) continue;
-							shared::penetration::result res;
-							if ( !g_shared.pen().run(eye, point, bt_ctx, pawn.object, local.team, res) ||
-								 !permitted_hit(res, config) ) continue;
-							if ( config.anti_preaim && res.penetrated ) continue;
-							const auto allowed = priority ? config.priority_hitgroup : config.hitgroups;
-							if ( !(allowed & hitgroup_mask(res.hitgroup)) ) continue;
-							best = fov;
-							if ( priority )
-							{
-								priority_aim = angle;
-								priority_aim_handle = enemy->handle;
-								priority_aim_bt = bt_rec->simulation_time;
-							}
-							else
-							{
-								desired_aim = angle;
-								desired_aim_handle = enemy->handle;
-								desired_aim_bt = bt_rec->simulation_time;
-							}
-						}
-					}
-				}
+
 				if ( config.anti_preaim && !any_visible_this_tick )
 				{
 					state.visible_since.erase(enemy->handle);
@@ -666,49 +634,21 @@ namespace features::combat {
 						{
 							target = trigger_hit{enemy->handle, distance, *hitbox, pose};
 							seed_shot_angles = matched_angles;
-							trigger_bt.reset();
 						}
 					}
 				}
-				else if ( config.backtrack_sec > 0.005f && now_time > 0.f )
-				{
-					// Triggerbot backtrack check on historical records within backtrack_sec
-					const auto bt_records = g_shared.lc().get_valid_records(enemy->object);
-					for ( std::size_t ri = 1; ri < bt_records.size(); ++ri )
-					{
-						auto* bt_rec = bt_records[ri];
-						if ( !bt_rec || !bt_rec->valid || bt_rec->current_pose ) continue;
-						const float age = now_time - bt_rec->simulation_time;
-						if ( age < 0.001f || age > config.backtrack_sec ) continue;
-						const auto bt_ctx = g_shared.pen().prepare_target(enemy->object, bt_rec);
-						shared::penetration::result bt_res;
-						if ( !g_shared.pen().run(eye, eye + forward * range, bt_ctx, pawn.object, local.team, bt_res) ||
-							 !permitted_hit(bt_res, config) || (config.head_only && bt_res.hitgroup != 1) ) continue;
-						const auto hitbox = std::ranges::find(bt_ctx.hitboxes, bt_res.hitbox, &hitbox_entry::index);
-						if ( hitbox == bt_ctx.hitboxes.end() || hitbox->bone < 0 || hitbox->bone >= bt_rec->bone_count ) continue;
-						const auto& pose = bt_rec->bones[hitbox->bone];
-						const auto distance = (pose.position - eye).length_sqr();
-						if ( !target || distance < target->distance )
-						{
-							target = trigger_hit{enemy->handle, distance, *hitbox, pose};
-							seed_shot_angles.reset();
-							trigger_bt = bt_rec->simulation_time;
-						}
-						break;
-					}
-				}
+
 			}
 		}
 
 		std::uint32_t chosen_aim_handle = desired_aim_handle;
-		std::optional<float> chosen_aim_bt = desired_aim_bt;
 		if ( priority_aim )
 		{
 			desired_aim = priority_aim;
 			chosen_aim_handle = priority_aim_handle;
-			chosen_aim_bt = priority_aim_bt;
 		}
 
+		selected_handle=chosen_aim_handle;
 		// Target switch / kill delay and first-shot reaction delay
 		if ( desired_aim && now_time > 0.f )
 		{
@@ -735,9 +675,7 @@ namespace features::combat {
 			state.active_aim_target = 0;
 		}
 
-		// Silent aim activation check (only when inside silent_fov)
-		const bool use_silent = config.silent_aim && desired_aim &&
-			angle_delta(*desired_aim, aim_reference).length_2d() <= config.silent_fov;
+		const bool use_silent = config.silent_aim && desired_aim.has_value();
 		const bool want_trigger_stop = trigger && config.trigger_autostop && (target.has_value() || any_nominal_trigger_target) &&
 			local.velocity.length_2d() > weapon.weapon_max_speed * 0.34f;
 
@@ -789,11 +727,10 @@ namespace features::combat {
 		{
 			state.pending_target = 0;
 			auto plan = finish(false, desired_aim, use_silent);
-			if ( chosen_aim_bt && ( manual_fire || use_silent ) ) plan.backtrack_sim_time = chosen_aim_bt;
 			plan.want_stop = want_trigger_stop;
 			apply_anti_preaim(plan);
 			apply_nospread_if_needed(plan);
-			return plan;
+			return report("aim/no trigger",plan);
 		}
 		const float time = *local.current_time;
 		if ( state.pending_target != pending || time < state.pending_since )
@@ -815,34 +752,29 @@ namespace features::combat {
 			const bool release = *ready > 0 && ( *tick + 1 > *ready || ( *tick + 1 == *ready && *fraction <= 0.f ) );
 			legit_plan result = finish(release && target.has_value(), desired_aim, use_silent);
 			if ( result.attack && seed_shot_angles ) result.shot_angles = seed_shot_angles;
-			if ( result.attack && trigger_bt ) result.backtrack_sim_time = trigger_bt;
-			else if ( chosen_aim_bt && ( manual_fire || use_silent ) ) result.backtrack_sim_time = chosen_aim_bt;
 			result.cock_revolver = !release;
 			result.want_stop = want_trigger_stop;
 			apply_anti_preaim(result);
 			apply_nospread_if_needed(result);
-			return result;
+			return report("revolver plan",result);
 		}
 		if ( !target )
 		{
 			auto plan = finish(false, desired_aim, use_silent);
-			if ( chosen_aim_bt && ( manual_fire || use_silent ) ) plan.backtrack_sim_time = chosen_aim_bt;
 			plan.want_stop = want_trigger_stop;
 			apply_anti_preaim(plan);
 			apply_nospread_if_needed(plan);
-			return plan;
+			return report("aim/no trigger",plan);
 		}
 		constexpr auto attacks = cstypes::command_buttons::in_attack | cstypes::command_buttons::in_second_attack;
 		const bool attack = time - state.pending_since >= config.delay && !(physical_buttons & attacks) &&
 			!(command.buttons.value & attacks) && g_shared.can_shoot(&command, controller.object);
 		legit_plan result = finish(attack, desired_aim, use_silent);
 		if ( result.attack && seed_shot_angles ) result.shot_angles = seed_shot_angles;
-		if ( result.attack && trigger_bt ) result.backtrack_sim_time = trigger_bt;
-		else if ( chosen_aim_bt && ( manual_fire || use_silent ) ) result.backtrack_sim_time = chosen_aim_bt;
 		result.secondary = secondary;
 		result.want_stop = want_trigger_stop;
 		apply_anti_preaim(result);
 		apply_nospread_if_needed(result);
-		return result;
+		return report("trigger plan",result);
 	}
 }

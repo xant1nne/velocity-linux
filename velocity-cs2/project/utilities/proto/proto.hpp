@@ -341,6 +341,8 @@ namespace proto {
 		void set_is_predicting_kill_ragdolls( bool v );
 		void set_attack1_start_history_index( std::int32_t v );
 		void set_attack2_start_history_index( std::int32_t v );
+		[[nodiscard]] bool has_attack1_start_history_index( ) const;
+		[[nodiscard]] bool has_attack2_start_history_index( ) const;
 
 		[[nodiscard]] bool left_hand_desired( ) const;
 		[[nodiscard]] bool is_predicting_body_shot_fx( ) const;

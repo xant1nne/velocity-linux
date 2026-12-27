@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <limits>
 #include <tuple>
 #include <vector>
 
@@ -11,16 +12,19 @@ namespace features::combat {
 	struct shot_probability {
 		int samples{}, successes{};
 		float expected_damage{}, chance{};
+		int kills{};
+		float effective_damage{}, lethal_chance{};
 	};
 	// Each seed is one whole trigger pull. Pellet damage accumulates within
 	// that shot; an unreadable sample invalidates the estimate, not a miss.
 	template<class Pattern, class Damage>
 	std::optional<shot_probability> evaluate_shot( int samples, float minimum_damage,
-		Pattern&& pattern_for, Damage&& damage_for )
+		Pattern&& pattern_for, Damage&& damage_for, float health=std::numeric_limits<float>::infinity() )
 	{
 		if ( samples < 1 || samples > 256 || !std::isfinite(minimum_damage) || minimum_damage <= 0.f ) return {};
+		if ( std::isnan(health) || health <= 0.f ) return {};
 		shot_probability result;
-		double total = 0.;
+		double total = 0., effective_total=0.;
 		for ( int seed = 0; seed < samples; ++seed ) {
 			const auto pattern = pattern_for(seed);
 			if ( !pattern || pattern->count < 1 || pattern->count > velocity::game::spread_pattern::capacity ) return {};
@@ -33,12 +37,16 @@ namespace features::combat {
 				damage += *value;
 			}
 			if ( damage >= minimum_damage ) ++result.successes;
+			if ( damage >= health ) ++result.kills;
 			total += damage;
+			effective_total += std::min(damage,double(health));
 		}
 		result.samples = samples;
 		result.chance = float(result.successes) / samples;
 		result.expected_damage = float(total / samples);
-		if ( !std::isfinite(result.expected_damage) ) return {};
+		result.effective_damage = float(effective_total / samples);
+		result.lethal_chance = float(result.kills) / samples;
+		if ( !std::isfinite(result.expected_damage) || !std::isfinite(result.effective_damage) ) return {};
 		return result;
 	}
 
@@ -46,25 +54,30 @@ namespace features::combat {
 		bool passes{}, observed{}, lethal{}, center{}, direct{};
 		float chance{}, expected_damage{}, fov{};
 		int tick{};
+		float lethal_chance{};
 		[[nodiscard]] bool valid() const {
 			return std::isfinite(chance) && chance >= 0.f && chance <= 1.f &&
-				std::isfinite(expected_damage) && expected_damage >= 0.f && std::isfinite(fov) && fov >= 0.f;
+				std::isfinite(expected_damage) && expected_damage >= 0.f && std::isfinite(fov) && fov >= 0.f &&
+				std::isfinite(lethal_chance) && lethal_chance >= 0.f && lethal_chance <= 1.f;
 		}
 	};
 	inline bool better_shot( const shot_rank& a, const shot_rank& b )
 	{
 		if ( !a.valid() ) return false;
 		if ( !b.valid() ) return true;
-		return std::tuple(a.passes, a.observed, a.lethal, a.expected_damage, a.chance, a.direct, a.center, -a.fov, a.tick) >
-			std::tuple(b.passes, b.observed, b.lethal, b.expected_damage, b.chance, b.direct, b.center, -b.fov, b.tick);
+		// Compare actual shot quality first; a live collision pose is only a
+		// tie-breaker. Letting observed outrank lethal/chance disables backtrack
+		// and extrapolation whenever the live pose has any passing geometry hit.
+		return std::tuple(a.passes, a.lethal, a.lethal_chance, a.expected_damage, a.chance, a.observed, a.direct, a.center, -a.fov, a.tick) >
+			std::tuple(b.passes, b.lethal, b.lethal_chance, b.expected_damage, b.chance, b.observed, b.direct, b.center, -b.fov, b.tick);
 	}
 	// Unevaluated ranks are unobstructed upper bounds. Refine the leading
 	// bound until the leader has an actual result; no fixed top-K cut-off.
 	template<class Candidate, class Assess, class Update>
 	bool refine_shots( std::vector<Candidate>& choices, bool force, Assess&& assess, Update&& update )
 	{
+		std::stable_sort(choices.begin(),choices.end(),[](const auto& a,const auto& b){ return better_shot(a.rank,b.rank); });
 		while (!choices.empty()) {
-			std::stable_sort(choices.begin(),choices.end(),[](const auto& a,const auto& b){ return better_shot(a.rank,b.rank); });
 			auto& choice=choices.front();
 			if (!force && !choice.rank.passes) return false;
 			if (choice.evaluation) return true;
@@ -72,7 +85,11 @@ namespace features::combat {
 			if (!result) { choices.erase(choices.begin()); continue; }
 			choice.evaluation=*result;
 			update(choice,*result);
-			if (!choice.rank.valid()) choices.erase(choices.begin());
+			if (!choice.rank.valid()) { choices.erase(choices.begin()); continue; }
+			// Only the leader changed. Reinsert it before equal ranks, preserving stable-sort ties.
+			const auto destination=std::lower_bound(choices.begin()+1,choices.end(),choice,
+				[](const auto& a,const auto& b){ return better_shot(a.rank,b.rank); });
+			std::rotate(choices.begin(),choices.begin()+1,destination);
 		}
 		return false;
 	}

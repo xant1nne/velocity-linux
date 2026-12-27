@@ -1,0 +1,96 @@
+{
+  "binary": "/home/nexz0r/.local/share/Steam/steamapps/common/Counter-Strike Global Offensive/game/csgo/bin/linuxsteamrt64/libclient.so",
+  "sha256": "770c992e4fb4164b6a51134337c55e5ae67fc4dc07929cb6703705d771b0d4c0",
+  "elf_build_id": "a14cb5ccafed788555392ab057e10d798adc3c2c",
+  "scope": "Static executable PT_LOAD bytes only; no native invocation or ABI validation",
+  "source": "velocity-cs2/project/core/systems/impl/combat_bindings.cpp",
+  "entries": [
+    {
+      "source_line": 201,
+      "pattern": "48 8b bf ? ? ? ? 40 0f b6 f6 e9 ? ? ? ?",
+      "matches": [
+        {
+          "file_offset": "0x15691e0",
+          "elf_virtual_address": "0x156a1e0"
+        }
+      ]
+    },
+    {
+      "source_line": 213,
+      "pattern": "48 8b 85 ? ? ? ? 4c 89 e6 ba 01 00 00 00 48 8b b8 ? ? ? ? e8 ? ? ? ?",
+      "matches": [
+        {
+          "file_offset": "0x1468f77",
+          "elf_virtual_address": "0x1469f77"
+        }
+      ]
+    },
+    {
+      "source_line": 224,
+      "pattern": "66 89 43 ? f3 0f 10 43 ? 48 8d 05 ? ? ? ? 4c 89 ee 4c 89 e7",
+      "matches": [
+        {
+          "file_offset": "0x16b2d32",
+          "elf_virtual_address": "0x16b3d32"
+        }
+      ]
+    },
+    {
+      "source_line": 240,
+      "pattern": "48 63 47 ? 48 8b 15 ? ? ? ? 48 c1 e0 ? 48 03 42 ? c3",
+      "matches": [
+        {
+          "file_offset": "0x16cf740",
+          "elf_virtual_address": "0x16d0740"
+        }
+      ]
+    },
+    {
+      "source_line": 264,
+      "pattern": "55 48 89 e5 41 57 41 56 4d 89 ce 41 55 41 89 cd 41 54 41 89 fc 53 89 fb 48 83 ec ? 48 8b 05 ? ? ? ? 89 75 ? 89 55 ? f3 0f 11 45 ? f3 0f 11 4d ?",
+      "matches": [
+        {
+          "file_offset": "0x1b1ad80",
+          "elf_virtual_address": "0x1b1bd80"
+        }
+      ]
+    },
+    {
+      "source_line": 274,
+      "pattern": "55 89 d0 48 89 e5 53 48 81 ec ? ? ? ? f3 0f 10 06 0f 2f 05 ? ? ? ?",
+      "matches": [
+        {
+          "file_offset": "0x1b1ac20",
+          "elf_virtual_address": "0x1b1bc20"
+        }
+      ]
+    },
+    {
+      "source_line": 299,
+      "pattern": "4c 89 c6 f3 0f 11 85 ? ? ? ? 4c 89 85 ? ? ? ? e8 ? ? ? ?",
+      "matches": [
+        {
+          "file_offset": "0x147a027",
+          "elf_virtual_address": "0x147b027"
+        }
+      ]
+    },
+    {
+      "source_line": 320,
+      "pattern": "f3 0f 10 95 ? ? ? ? f3 0f 10 8d ? ? ? ? f3 0f 10 85 ? ? ? ? e8 ? ? ? ?",
+      "matches": [
+        {
+          "file_offset": "0x147a0b1",
+          "elf_virtual_address": "0x147b0b1"
+        },
+        {
+          "file_offset": "0x1b1bb1e",
+          "elf_virtual_address": "0x1b1cb1e"
+        }
+      ]
+    }
+  ],
+  "source_sha256": "65ee274aa6b6da63c9abcbf42833e284ff33d7555a3d4208421405d8f35a0fa0",
+  "observer_expected_calls_for_recorded_build": 1,
+  "native_hook_executed": false
+}

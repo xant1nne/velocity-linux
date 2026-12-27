@@ -13,6 +13,8 @@
 #include <memory>
 #include <cmath>
 #include <chrono>
+#include <string_view>
+#include <cstddef>
 
 namespace velocity::game {
 	namespace {
@@ -287,6 +289,13 @@ namespace velocity::game {
 		bool install_spread_observers( const memory::module& module )
 		{
 			if ( !spread_seed_function ) return false;
+			// Static ELF audit: docs/COMBAT_AUDIT_SIGNATURES.json. This stores no code addresses.
+			struct observer_build { std::string_view elf_build_id; std::size_t callsites; };
+			static constexpr observer_build verified_builds[]{
+				{"a14cb5ccafed788555392ab057e10d798adc3c2c",1}
+			};
+			std::size_t expected_calls=2;
+			for ( const auto& build : verified_builds ) if (module.build_id==build.elf_build_id) expected_calls=build.callsites;
 			const auto sites = memory::find_patterns( module, "4c 89 c6 f3 0f 11 85 ? ? ? ? 4c 89 85 ? ? ? ? e8 ? ? ? ?" );
 			std::vector<std::uintptr_t> calls;
 			for ( auto site : sites )
@@ -294,7 +303,7 @@ namespace velocity::game {
 				const auto call = site + 18;
 				if ( code_range( module, call, 5 ) && memory::resolve_in_bytes( { reinterpret_cast<const std::byte*>( call ), 5 }, "> e8 ? ? ? ?", call ) == spread_seed_function ) calls.push_back( call );
 			}
-			if ( calls.size( ) != 2 ) return false;
+			if ( calls.size( ) != expected_calls ) return false;
 			static auto* hooks = new std::array<hooking::relative_call, 2>;
 			for ( std::size_t i = 0; i < calls.size( ); ++i )
 			{
@@ -346,8 +355,10 @@ namespace velocity::game {
 		}
 		std::sort( result.begin( ), result.end( ) );
 		if ( !discover_functions( *module, result ) ) { rejected = module->base; return; }
-		( void )install_spread_observers( *module );
-		( void )install_spread_input_observer( *module );
+		const bool seed_observer = install_spread_observers( *module );
+		const bool spread_observer = install_spread_input_observer( *module );
+		std::fprintf(stderr,"[velocity] spread diagnostics: seed-observer=%s input-observer=%s\n",
+			seed_observer ? "active" : "unavailable", spread_observer ? "active" : "unavailable");
 		owner_module = *module; offsets = result; ( void )hold.release( ); ready.store( true, std::memory_order_release );
 
 		std::fprintf( stderr, "[velocity] native combat schema: %zu fields, immutable runtime binding\n", offsets.size( ) );

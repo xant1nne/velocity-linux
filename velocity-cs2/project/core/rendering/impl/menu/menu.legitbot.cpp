@@ -53,14 +53,9 @@ namespace rendering {
 			xui::slider_int( "humanize curve", wg.smooth_curve, 0, 100, "%d%%" );
 			xui::slider_float( "deadzone", wg.deadzone, 0.0f, 3.0f, "%.2f°" );
 
-			xui::checkbox( "silent aim", wg.silent_aim );
-			if ( xui::begin_popup( "##silent_popup", 220.0f ) )
-			{
-				xui::slider_float( "silent fov##lb", wg.silent_fov, 0.5f, 10.0f, "%.1f°" );
-				xui::end_popup( );
-			}
+			xui::checkbox( "silent", wg.silent_aim );
 
-			xui::slider_int( "backtrack", wg.backtrack_ms, 0, 200, "%d ms" );
+
 			xui::multicombo( "hitboxes", wg.hitboxes, detail::hitbox_names_legit, std::size( detail::hitbox_names_legit ) );
 			xui::combo( "priority", wg.priority_group.value, detail::priority_groups, std::size( detail::priority_groups ) );
 
@@ -80,7 +75,6 @@ namespace rendering {
 			{
 				xui::color_picker( "color##fov", wg.fov_color );
 				xui::checkbox( "dynamic fov##lb", wg.dynamic_fov );
-				xui::checkbox( "draw silent fov##lb", wg.draw_silent_fov );
 				xui::end_popup( );
 			}
 

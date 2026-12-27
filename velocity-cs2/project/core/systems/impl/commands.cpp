@@ -1091,8 +1091,12 @@ namespace velocity::game {
 		struct replay_shot {
 			int sequence{ -1 };
 			std::uint64_t owner{}, attack{};
+			std::uintptr_t weapon{};
+			bool hidden{};
+			std::array<proto::subtick_move_step,64> attack_steps{};
+			int attack_step_count{};
 			bool backtrack{}, preserve_player_clock{};
-			math::vector3 angles{}, base_angles{};
+			math::vector3 angles{}, base_angles{}, camera{};
 			int render_tick{};
 			float render_frac{};
 			bool has_render_tick{}, has_render_frac{};
@@ -1101,10 +1105,10 @@ namespace velocity::game {
 			std::optional<proto::interpolation_info> sv_interp0, sv_interp1;
 		};
 
-		std::optional<replay_shot> capture_replay_shot( native_command& command, std::uint64_t owner, std::uint64_t synthetic )
+		std::optional<replay_shot> capture_replay_shot( native_command& command, std::uint64_t owner, std::uint64_t requested, const math::vector3& camera )
 		{
 			constexpr auto attacks = cstypes::command_buttons::in_attack | cstypes::command_buttons::in_second_attack;
-			const auto attack = command.buttons.value & attacks & synthetic;
+			const auto attack = command.buttons.value & attacks & requested;
 			const auto count = command.message.input_history_size( );
 			if ( !attack || count <= 0 || !repeated_valid( command.message.m_input_history ) ) return {};
 			const auto* entry = command.message.mutable_input_history( count - 1 );
@@ -1112,6 +1116,7 @@ namespace velocity::game {
 			if ( !angles || !std::isfinite( angles->x( ) ) || !std::isfinite( angles->y( ) ) || !std::isfinite( angles->z( ) ) ) return {};
 			replay_shot result;
 			result.sequence = command.number; result.owner = owner; result.attack = attack;
+			result.weapon=features::combat::g_shared.ctx().weapon; result.camera=camera;
 			result.backtrack = settings::g_combat.m_ragebot.backtrack.value;
 			const auto weapon_type = features::combat::g_shared.ctx( ).weapon_type;
 			const bool firearm = weapon_type >= cstypes::weapon_type::pistol && weapon_type <= cstypes::weapon_type::lmg;
@@ -1121,6 +1126,17 @@ namespace velocity::game {
 			const auto* base_view = base ? base->viewangles( ) : nullptr;
 			if ( !base_view ) return {};
 			result.base_angles = { base_view->x( ), base_view->y( ), base_view->z( ) };
+			result.hidden=features::combat::distinct_shot_pose(result.base_angles,result.angles);
+			if ( !repeated_valid(base->m_subtick_moves) || base->subtick_moves_size()>64 ) return {};
+			for ( int i=0; i<base->subtick_moves_size(); ++i ) {
+				const auto raw=reinterpret_cast<std::uintptr_t>(base->m_subtick_moves.m_rep->elements[i]);
+				if ( memory::safe_read<std::uintptr_t>(raw)!=command_binding.layout.subtick_vtable ) return {};
+				const auto source=memory::safe_read<proto::subtick_move_step>(raw+proto::message_impl_offset);
+				if ( !source || !std::isfinite(source->when()) || source->when()<0.f || source->when()>1.f ) return {};
+				if ( !(source->m_has_bits.bits[0] & 1u) || !(source->button() & attack) ) continue;
+				auto& edge=result.attack_steps[result.attack_step_count++];
+				edge.set_button(source->button() & attack); edge.set_pressed(source->pressed()); edge.set_when(source->when());
+			}
 			if ( result.preserve_player_clock )
 			{
 				result.player_clock = capture_replay_player_clock( *entry );
@@ -1137,7 +1153,10 @@ namespace velocity::game {
 		}
 		bool apply_replay_shot( native_command& command, const command_frame& frame, const replay_shot& shot )
 		{
-			if ( shot.backtrack != settings::g_combat.m_ragebot.backtrack.value || !prepare_command_history( command ) ) return false;
+			command_checkpoint checkpoint(command);
+			if ( !checkpoint.ready() || shot.weapon!=features::combat::g_shared.ctx().weapon ||
+				shot.attack_step_count<0 || shot.attack_step_count>int(shot.attack_steps.size()) ||
+				shot.backtrack != settings::g_combat.m_ragebot.backtrack.value || !prepare_command_history(command) ) return false;
 			auto* base = proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
 			const auto count = command.message.input_history_size( );
 			auto* entry = count > 0 ? command.message.mutable_input_history( count - 1 ) : nullptr;
@@ -1145,8 +1164,9 @@ namespace velocity::game {
 			auto* history_view = entry ? entry->mutable_view_angles( ) : nullptr;
 			auto* buttons = base ? command_button_message( *base, command_binding.layout, command_binding.protobuf.functions ) : nullptr;
 			if ( !base || !entry || !view || !history_view || !buttons ) return false;
-			auto* step = acquire_command_step( base->m_subtick_moves, command_binding.layout, command_binding.protobuf.functions );
-			if ( !step ) return false;
+			if ( shot.attack_step_count && !replace_command_steps(*base,command_binding.layout,
+				command_binding.protobuf.functions,shot.attack,0,
+				std::span(shot.attack_steps.data(),std::size_t(shot.attack_step_count))) ) return false;
 			math::vector3 old_forward{}, old_right{}, new_forward{}, new_right{};
 			math::helpers::angle_vectors_2d( view->y( ), old_forward, old_right );
 			math::helpers::angle_vectors_2d( shot.base_angles.y, new_forward, new_right );
@@ -1171,7 +1191,6 @@ namespace velocity::game {
 			command.buttons.value |= shot.attack; command.buttons.changed |= shot.attack;
 			if ( shot.attack & cstypes::command_buttons::in_attack ) command.message.set_attack1_start_history_index( count - 1 );
 			if ( shot.attack & cstypes::command_buttons::in_second_attack ) command.message.set_attack2_start_history_index( count - 1 );
-			step->set_button( shot.attack ); step->set_pressed( true ); step->set_when( 0.f );
 			buttons->set_buttonstate1( command.buttons.value ); buttons->set_buttonstate2( command.buttons.changed ); buttons->set_buttonstate3( command.buttons.scroll );
 			base->m_has_bits.bits[ 0 ] |= 2;
 			auto outgoing = frame;
@@ -1180,6 +1199,7 @@ namespace velocity::game {
 			const bool crc = assign_command_crc( *base, outgoing, command_binding.protobuf.functions );
 			if ( command_binding.command_size ) reinterpret_cast<std::size_t ( * )( std::uintptr_t )>( command_binding.command_size )( reinterpret_cast<std::uintptr_t>( &command ) + proto::message_impl_offset );
 
+			if ( crc ) checkpoint.commit();
 			return crc;
 		}
 		struct replay_synthetic_buttons {
@@ -1675,11 +1695,23 @@ namespace velocity::game {
 			}
 			return tx.apply(command,source,angles,on_ground,actions,nullptr,cache.previous);
 		}
+		int legit_history_index( const native_command& command )
+		{
+			const int count=command.message.input_history_size();
+			if ( count <= 0 || count > 4096 ) return -1;
+			const auto attack=command.buttons.value;
+			const int index = (attack & cstypes::command_buttons::in_attack) && command.message.has_attack1_start_history_index() ? command.message.attack1_start_history_index()
+				: (attack & cstypes::command_buttons::in_second_attack) && command.message.has_attack2_start_history_index() ? command.message.attack2_start_history_index() : -1;
+			return index >= 0 && index < count ? index : count-1;
+		}
+
 		std::optional<features::combat::legit_shot_view> read_legit_shot_view( const native_command& command )
 		{
 			const auto& history = command.message.m_input_history;
 			if ( history.m_current_size <= 0 || history.m_current_size > 64 || !repeated_valid(history) ) return {};
-			const auto slot = reinterpret_cast<std::uintptr_t>( history.m_rep ) + sizeof(std::uintptr_t) * history.m_current_size;
+			const int index=legit_history_index(command);
+			if ( index < 0 ) return {};
+			const auto slot = reinterpret_cast<std::uintptr_t>( history.m_rep ) + sizeof(std::uintptr_t) * (index+1);
 			const auto message = memory::safe_read<std::uintptr_t>( slot );
 			if ( !message || memory::safe_read<std::uintptr_t>( *message ) != command_binding.layout.history_vtable ) return {};
 			const auto entry = memory::safe_read<proto::input_history_entry>( *message + proto::message_impl_offset );
@@ -1688,67 +1720,51 @@ namespace velocity::game {
 			if ( memory::safe_read<std::uintptr_t>( view ) != command_binding.layout.angles_vtable ) return {};
 			const auto angles = memory::safe_read<proto::msg_qangle>( view + proto::message_impl_offset );
 			if ( !angles ) return {};
-			return features::combat::legit_shot_view{ {angles->m_x, angles->m_y, angles->m_z},
-				entry->has_player_tick_count() ? entry->player_tick_count() : 0,
-				entry->has_player_tick_fraction() ? entry->player_tick_fraction() : 0.f };
+			const int tick = entry->has_player_tick_count() ? entry->player_tick_count() : 0;
+			const float fraction = entry->has_player_tick_fraction() ? entry->player_tick_fraction() : 0.f;
+			if ( tick <= 0 || !std::isfinite(fraction) || fraction < 0.f || fraction >= 1.f ) return {};
+			features::combat::legit_shot_view result{{angles->m_x,angles->m_y,angles->m_z},tick,fraction,{},index};
+			const auto position = reinterpret_cast<std::uintptr_t>(entry->m_shoot_position);
+			if ( entry->has_shoot_position() && position &&
+				memory::safe_read<std::uintptr_t>(position) == command_binding.protobuf.vector_vtable ) {
+				if ( const auto value = memory::safe_read<proto::msg_vector>(position + proto::message_impl_offset) )
+					result.position = math::vector3{value->m_x,value->m_y,value->m_z};
+			}
+			return result;
 		}
 
-		bool apply_legit_recoil( native_command& command, const std::optional<math::vector3>& angles, const std::optional<float>& backtrack_sim_time = std::nullopt )
+		void note_legit_command_reject( int command, const char* reason )
 		{
-			if ( !angles && !backtrack_sim_time ) return false;
+#if defined(VELOCITY_DEVELOPMENT)
+			static thread_local auto next=std::chrono::steady_clock::time_point{};
+			const auto now=std::chrono::steady_clock::now();
+			if ( now >= next ) {
+				next=now+std::chrono::seconds(1);
+				velocity::debug::log("[legit] command=%d rejected=%s",command,reason);
+			}
+#endif
+			(void)command; (void)reason;
+		}
+
+		bool apply_legit_shot_angles( native_command& command, const math::vector3& angles, std::optional<int> sample = {} )
+		{
+			if ( !std::isfinite(angles.x) || !std::isfinite(angles.y) || !std::isfinite(angles.z) ||
+				angles.x < -89.f || angles.x > 89.f ) return false;
 			auto& history = command.message.m_input_history;
-			if ( history.m_current_size <= 0 || history.m_current_size > 64 || !repeated_valid(history) ) return false;
-			std::array<proto::input_history_entry*, 64> entries{};
-			std::array<proto::msg_qangle*, 64> views{};
-			for ( int i = 0; i < history.m_current_size; ++i )
-			{
-				const auto slot = reinterpret_cast<std::uintptr_t>( history.m_rep ) + sizeof(std::uintptr_t) * (i + 1);
-				const auto address = memory::safe_read<std::uintptr_t>(slot);
-				if ( !address || memory::safe_read<std::uintptr_t>(*address) != command_binding.layout.history_vtable ) return false;
-				const auto entry = memory::safe_read<proto::input_history_entry>(*address + proto::message_impl_offset);
-				if ( !entry ) return false;
-				entries[std::size_t(i)] = proto::impl_ptr<proto::input_history_entry>(reinterpret_cast<void*>(*address));
-				if ( angles )
-				{
-					const auto view = reinterpret_cast<std::uintptr_t>(entry->m_view_angles);
-					if ( memory::safe_read<std::uintptr_t>(view) != command_binding.layout.angles_vtable ) return false;
-					views[std::size_t(i)] = proto::impl_ptr<proto::msg_qangle>(entry->m_view_angles);
-				}
-			}
-			for ( int i = 0; i < history.m_current_size; ++i )
-			{
-				if ( angles )
-				{
-					auto* view = views[std::size_t(i)];
-					view->set_x(angles->x);
-					view->set_y(angles->y);
-					if ( std::abs(angles->z) > 1e-4f )
-						view->set_z(angles->z);
-				}
-				if ( backtrack_sim_time && *backtrack_sim_time > 0.f )
-				{
-					auto* entry = entries[std::size_t(i)];
-					const auto record_time = cstypes::tick_fraction::from_value( *backtrack_sim_time / cstypes::tick_interval );
-					entry->set_render_tick_count( record_time.tick + 1 );
-					entry->set_render_tick_fraction( 0.0f );
-					if ( entry->has_sv_interp0( ) )
-					{
-						auto* i0 = entry->mutable_sv_interp0( );
-						i0->set_src_tick( -1 );
-						i0->set_dst_tick( -1 );
-						i0->set_frac( 0.0f );
-					}
-					if ( entry->has_sv_interp1( ) )
-					{
-						auto* i1 = entry->mutable_sv_interp1( );
-						i1->set_src_tick( -1 );
-						i1->set_dst_tick( -1 );
-						i1->set_frac( 0.0f );
-					}
-				}
-			}
-			reinterpret_cast<std::size_t ( * )( std::uintptr_t )>(command_binding.command_size)(
-				reinterpret_cast<std::uintptr_t>(&command) + proto::message_impl_offset);
+			if ( history.m_current_size <= 0 || history.m_current_size > 4096 || !repeated_valid(history) ) return false;
+			const int index=sample.value_or(legit_history_index(command));
+			if ( index < 0 || index >= history.m_current_size ) return false;
+			const auto slot = reinterpret_cast<std::uintptr_t>(history.m_rep) + sizeof(std::uintptr_t) * (index+1);
+			const auto address = memory::safe_read<std::uintptr_t>(slot);
+			if ( !address || memory::safe_read<std::uintptr_t>(*address) != command_binding.layout.history_vtable ) return false;
+			const auto entry = memory::safe_read<proto::input_history_entry>(*address + proto::message_impl_offset);
+			if ( !entry ) return false;
+			const auto view = reinterpret_cast<std::uintptr_t>(entry->m_view_angles);
+			if ( memory::safe_read<std::uintptr_t>(view) != command_binding.layout.angles_vtable ) return false;
+			auto* output = proto::impl_ptr<proto::msg_qangle>(entry->m_view_angles);
+			output->set_x(angles.x);
+			output->set_y(angles.y);
+			output->set_z(angles.z);
 			return true;
 		}
 
@@ -1758,6 +1774,7 @@ namespace velocity::game {
 									static features::combat::quickpeek_logic quickpeek;
 			if (!settings::g_combat.m_quickpeek.enabled.value) { quickpeek.reset(); features::combat::quickpeek_state::clear(); }
 			const bool legit = features::combat::legit_enabled();
+			if ( legit && !combat_bindings_ready() ) note_legit_command_reject(0,"combat bindings unavailable");
 			const bool combat = legit || settings::g_combat.m_knifebot.enabled.value || settings::g_combat.m_zeusbot.enabled.value || settings::g_combat.m_ragebot.enabled.value || settings::g_combat.m_penetration_crosshair.enabled.value || settings::g_combat.m_antiaim.enabled.value || settings::g_combat.m_quickpeek.enabled.value || settings::g_combat.m_duckpeek.enabled.value;
 			const bool history_chams = features::esp::player::wants_backtrack_history( );
 			if ( slot != 0 || !expected || !command_bound.load( std::memory_order_acquire ) || ( !combat && !history_chams && !synthetic_attacks ) ) return;
@@ -1780,15 +1797,51 @@ namespace velocity::game {
 			static int sequence = -1;
 			static std::optional<replay_shot> last_shot;
 			static std::optional<replay_synthetic_buttons> last_synthetic;
-			static std::optional<math::vector3> last_legit_recoil;
+			struct replay_legit {
+				std::uint64_t owner;
+				std::uintptr_t weapon;
+				features::combat::legit_plan plan;
+				math::vector3 source_view;
+			};
+			static std::optional<replay_legit> last_legit;
 			struct replay_antiaim { int sequence; math::vector3 angles; bool on_ground; std::uint64_t actions; };
 			static std::optional<replay_antiaim> last_antiaim;
 			static combat_assist_plan last_assists;
-			if ( command_owner != local->identity( ) ) { sequence = -1; synthetic_attacks = 0; last_shot.reset( ); last_synthetic.reset( ); last_antiaim.reset(); last_assists={}; quickpeek.reset(); command_owner = local->identity( ); }
+			if ( command_owner != local->identity( ) ) { sequence = -1; synthetic_attacks = 0; last_shot.reset( ); last_synthetic.reset( ); last_legit.reset(); last_antiaim.reset(); last_assists={}; quickpeek.reset(); command_owner = local->identity( ); }
 			if ( frame->sequence == sequence )
 			{
-				if ( legit && last_legit_recoil )
-					( void )apply_legit_recoil(*reinterpret_cast<native_command*>(expected), *last_legit_recoil);
+				if ( legit && last_legit && last_legit->owner == local->identity() &&
+					last_legit->weapon == features::combat::g_shared.ctx().weapon && !velocity::menu_open() )
+				{
+					bool replay_accepted=false;
+					auto& replay = *reinterpret_cast<native_command*>(expected);
+					command_checkpoint replay_checkpoint(replay);
+					auto* replay_base = proto::impl_ptr<proto::base_usercmd_pb>(replay.message.m_base);
+					const auto& plan = last_legit->plan;
+					if ( replay_checkpoint.ready() && replay_base && replay_base->viewangles() &&
+						(!plan.shot_angles || apply_legit_shot_angles(replay, *plan.shot_angles, plan.history_index)) )
+					{
+						if ( plan.camera ) {
+							auto* view = replay_base->mutable_viewangles();
+							view->set_x(plan.camera->x); view->set_y(plan.camera->y); view->set_z(plan.camera->z);
+						}
+						const auto* view = replay_base->viewangles();
+						auto outgoing = *frame; outgoing.angles = {view->x(),view->y(),view->z()};
+						if ( assign_command_crc(*replay_base, outgoing, command_binding.protobuf.functions) ) {
+							replay_checkpoint.commit();
+							replay_accepted=true;
+							if ( plan.camera ) {
+								reinterpret_cast<void (*)(std::uintptr_t,int,const math::vector3*)>(command_binding.input.setter)(input,0,&*plan.camera);
+							} else if ( plan.shot_angles ) {
+								saved_input_angles=last_legit->source_view; silent_hold=true;
+								silent_owner=local->identity(); silent_started=std::chrono::steady_clock::now();
+								(void)write_shot_input_angles(command_binding.input,input,*plan.shot_angles);
+							}
+							preserve_input_angles=true;
+						}
+					}
+					if ( !replay_accepted ) { note_legit_command_reject(frame->sequence,"replay/history/CRC"); return; }
+				}
 				if (last_assists.duck || last_assists.world_movement) {
 					auto& replay=*reinterpret_cast<native_command*>(expected);
 					if (apply_combat_assists(replay,last_assists)) {
@@ -1804,7 +1857,7 @@ namespace velocity::game {
 					}
 				}
 			if ( last_synthetic && last_synthetic->sequence == sequence && !last_shot &&
-				 (!last_synthetic->legit_trigger || legit) )
+				 (!last_synthetic->legit_trigger || (legit && !velocity::menu_open())) )
 					( void )apply_replay_synthetic( *reinterpret_cast<native_command*>( expected ), *frame, *last_synthetic );
 				const auto replay_weapon = features::combat::g_shared.ctx().weapon_type;
 				const bool replay_melee = replay_weapon == cstypes::weapon_type::knife ||
@@ -1812,11 +1865,15 @@ namespace velocity::game {
 				if ( (!legit || replay_melee) &&
 					 (settings::g_combat.m_ragebot.enabled.value || settings::g_combat.m_knifebot.enabled.value || settings::g_combat.m_zeusbot.enabled.value) &&
 					 last_shot && last_shot->sequence == sequence &&
-					 last_shot->owner == command_owner && !( frame->buttons & last_shot->attack ) )
+					 last_shot->owner == command_owner && last_shot->weapon == features::combat::g_shared.ctx().weapon )
 				{
 					if ( apply_replay_shot( *reinterpret_cast<native_command*>( expected ), *frame, *last_shot ) &&
-						 ( settings::g_combat.m_ragebot.get_group( features::combat::g_shared.ctx( ).weapon_type ).silent.value || settings::g_combat.m_antiaim.enabled.value ) )
-						preserve_input_angles = true;
+						 ( settings::g_combat.m_ragebot.get_group( features::combat::g_shared.ctx( ).weapon_type ).silent.value || settings::g_combat.m_antiaim.enabled.value || last_shot->hidden ) )
+					{
+						saved_input_angles=last_shot->camera; silent_hold=true;
+						silent_owner=command_owner; silent_started=std::chrono::steady_clock::now();
+						preserve_input_angles=true;
+					}
 				}
 				else if (!legit && last_antiaim && last_antiaim->sequence == sequence && settings::g_combat.m_antiaim.enabled.value &&
 					!((memory::safe_read<std::uint64_t>(input+command_binding.held_buttons).value_or(0) | frame->buttons) & cstypes::command_buttons::in_use)) {
@@ -1874,7 +1931,7 @@ namespace velocity::game {
 			}
 			last_shot.reset( );
 			last_synthetic.reset( );
-			last_legit_recoil.reset();
+			last_legit.reset();
 			last_antiaim.reset();
 			last_assists={};
 			sequence = frame->sequence;
@@ -1883,7 +1940,7 @@ namespace velocity::game {
 			if ( ( combat || history_chams || synthetic_attacks ) && combat_bindings_ready( ) )
 			{
 				ensure_shared_combat_updated( local->identity( ), frame->sequence );
-				if ( settings::g_combat.m_ragebot.enabled.value || settings::g_combat.m_knifebot.enabled.value || settings::g_combat.m_zeusbot.enabled.value || history_chams || legit ) features::combat::g_shared.lc( ).run( );
+				if ( (!legit && settings::g_combat.m_ragebot.enabled.value) || settings::g_combat.m_knifebot.enabled.value || settings::g_combat.m_zeusbot.enabled.value || history_chams ) features::combat::g_shared.lc( ).run( );
 				if ( combat || synthetic_attacks )
 				{
 					auto& command = *reinterpret_cast<native_command*>( expected );
@@ -1912,37 +1969,31 @@ namespace velocity::game {
 					auto* base = proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
 					const auto firing = features::combat::g_rage.is_firing_this_tick( );
 					const auto physical_input = memory::safe_read<std::uint64_t>( input + command_binding.held_buttons ).value_or( frame->buttons );
-					const auto legit_plan = legit && !firing && base
+					auto legit_plan = legit && !firing && base
 						? features::combat::plan_legit_command( command, *local, *entities, *pawn, *owner, camera_view,
 							read_legit_shot_view(command), physical_input )
 						: features::combat::legit_plan{};
 					const std::uint64_t legit_button = legit_plan.secondary ? cstypes::command_buttons::in_second_attack : cstypes::command_buttons::in_attack;
 					const bool legit_trigger = legit_plan.attack && frame->history > 0 &&
 						( features::combat::g_shared.ctx().item_def_idx == 64 || !( synthetic_attacks & legit_button ) );
-					if ( legit_trigger ) command.buttons.value |= legit_button;
+					if ( legit_trigger ) {
+						command.buttons.value |= legit_button;
+						if ( legit_plan.secondary ) command.message.set_attack2_start_history_index(frame->history-1);
+						else command.message.set_attack1_start_history_index(frame->history-1);
+					}
 					if ( legit_plan.cock_revolver ) command.buttons.value |= cstypes::command_buttons::in_attack;
-					if ( ( legit_plan.shot_angles || legit_plan.backtrack_sim_time ) &&
-						 apply_legit_recoil(command, legit_plan.shot_angles, legit_plan.backtrack_sim_time) &&
-						 legit_plan.shot_angles )
-						last_legit_recoil = legit_plan.shot_angles;
+					const bool legit_history_applied = legit_plan.shot_angles.has_value();
+					if ( legit_history_applied && !legit_plan.history_index ) legit_plan.history_index=legit_history_index(command);
+					if ( legit_history_applied && !apply_legit_shot_angles(command, *legit_plan.shot_angles, legit_plan.history_index) ) {
+						note_legit_command_reject(frame->sequence,"firing history unavailable"); return;
+					}
 					bool legit_camera_applied = false;
 					if ( legit_plan.camera && !legit_trigger )
 					{
-						silent_hold = false;
-						saved_input_angles.reset();
-						reinterpret_cast<void ( * )( std::uintptr_t, int, const math::vector3* )>(
-							command_binding.input.setter )( input, 0, &*legit_plan.camera );
-						if ( base )
-						{
-							if ( auto* view = base->mutable_viewangles( ) )
-							{
-								view->set_x( legit_plan.camera->x );
-								view->set_y( legit_plan.camera->y );
-								view->set_z( legit_plan.camera->z );
-								legit_camera_applied = true;
-							}
+						if ( auto* view = base->mutable_viewangles() ) {
+							view->set_x(legit_plan.camera->x); view->set_y(legit_plan.camera->y); view->set_z(legit_plan.camera->z);
+							legit_camera_applied=true;
 						}
-						preserve_input_angles = true;
 					}
 					const auto movement=memory::safe_read<std::uintptr_t>(pawn->object+combat_offset({"C_BasePlayerPawn","m_pMovementServices"})).value_or(0);
 					const auto pre=movement ? systems::prediction::capture_prestate(pawn->object,movement) : std::nullopt;
@@ -1978,13 +2029,13 @@ namespace velocity::game {
 									if (brake) last_assists.world_movement=vel_2d*(-brake->input/speed);
 								}
 							} else {
-								// Proportional counter-air-strafe scaled to actual Source 2 air deceleration per tick
+								// Keep the emitted counter-input consistent with the rage stop estimator.
 								const auto& cv = velocity::game::latest_convars();
-								const float air_accel = cv.air_acceleration.value_or(12.f);
-								const float surf_friction = (std::isfinite(pre->surface_friction) && pre->surface_friction > 0.05f) ? pre->surface_friction : 1.f;
-								const float decel_per_tick = std::max(weapon.weapon_max_speed * air_accel * surf_friction * cstypes::tick_interval, 15.f);
-								const float air_brake = std::clamp(speed / decel_per_tick, 0.f, 1.f);
-								last_assists.world_movement = vel_2d * (-air_brake / speed);
+								if ( cv.air_acceleration ) {
+									const auto brake=features::combat::predict_air_brake(speed,weapon.weapon_max_speed,
+										*cv.air_acceleration,pre->surface_friction,cstypes::tick_interval);
+									if ( brake && brake->input>0.f ) last_assists.world_movement=vel_2d*(-brake->input/speed);
+								}
 							}
 						}
 					}
@@ -2080,7 +2131,8 @@ namespace velocity::game {
 					}
 
 					const auto& silent_cfg = settings::g_combat.m_ragebot.get_group( features::combat::g_shared.ctx( ).weapon_type );
-					if ( firing && ( silent_cfg.silent.value || settings::g_combat.m_antiaim.enabled.value ) )
+					const bool private_shot=silent_cfg.silent.value || settings::g_combat.m_antiaim.enabled.value || features::combat::g_rage.hides_shot();
+					if ( firing && private_shot )
 					{
 						saved_input_angles = camera_view;
 						silent_hold = true;
@@ -2088,7 +2140,7 @@ namespace velocity::game {
 						silent_started = std::chrono::steady_clock::now( );
 						preserve_input_angles = true;
 					}
-					if ( silent_cfg.silent.value || settings::g_combat.m_antiaim.enabled.value )
+					if ( private_shot )
 					{
 						// The view was captured above, before rage wrote the aim angles.
 					}
@@ -2103,7 +2155,7 @@ namespace velocity::game {
 					// Track the synthetic trigger state every frame, including the release
 					// ticks between shots. Otherwise the next press of a semi-automatic
 					// weapon produces no subtick edge and the server ignores the shot.
-					const bool commit = firing || legit_camera_applied || antiaim_applied || reverted_strafe_aa || assists_applied || command.buttons.value != frame->buttons || command.buttons.changed != frame->changed;
+					const bool commit = firing || legit_history_applied || legit_camera_applied || antiaim_applied || reverted_strafe_aa || assists_applied || command.buttons.value != frame->buttons || command.buttons.changed != frame->changed;
 					if ( commit )
 					{
 						const auto functions = command_binding.protobuf.functions;
@@ -2138,10 +2190,13 @@ namespace velocity::game {
 							outgoing.protobuf_changed = command.buttons.changed;
 							outgoing.protobuf_scroll = command.buttons.scroll;
 							outgoing.angles = { angles->x( ), angles->y( ), angles->z( ) };
-							const auto committed = assign_command_crc( *base, outgoing, functions );
+							bool committed = assign_command_crc( *base, outgoing, functions );
+							if ( !committed && (legit_history_applied || legit_camera_applied || legit_trigger) )
+								note_legit_command_reject(frame->sequence,"CRC");
 							if ( firing && committed )
 							{
-								if ( silent_cfg.silent.value || settings::g_combat.m_antiaim.enabled.value )
+								const auto native_before=read_input_angles_object(input,command_binding.input.layout);
+								if ( private_shot )
 								{
 									// The setter's non-zero-index path is the Linux equivalent of
 									// the guide's internal shot-angle copy. It updates the current
@@ -2165,9 +2220,43 @@ namespace velocity::game {
 									camera_angles.z = 0.f;
 									reinterpret_cast<void ( * )( std::uintptr_t, int, const math::vector3* )>( command_binding.input.setter )( input, 0, &camera_angles );
 								}
+								if ( const auto& expected=features::combat::g_rage.pending_angles(); expected ) {
+									auto* sample=command.message.mutable_input_history(command.message.input_history_size()-1);
+									auto* shot_view=sample ? sample->mutable_view_angles() : nullptr;
+									auto* base_view=base->mutable_viewangles();
+									if ( !base_view || !shot_view ) committed=false;
+									else if ( features::combat::restore_shot_angles(*base_view,*shot_view,*expected) ) {
+										outgoing.angles=expected->base;
+										committed=assign_command_crc(*base,outgoing,functions);
+									}
+#if defined(VELOCITY_DEVELOPMENT)
+									static thread_local auto next_shot_diag=std::chrono::steady_clock::time_point{};
+									const auto now=std::chrono::steady_clock::now();
+									if ( now>=next_shot_diag ) {
+										next_shot_diag=now+std::chrono::milliseconds(250);
+										velocity::debug::log("[shot-pose] command=%d requested=%d hidden=%d committed=%d base=%.3f,%.3f shot=%.3f,%.3f",
+											command.number,int(settings::g_combat.m_antiaim.hide_shots.value),int(expected->hidden),int(committed),
+											expected->base.x,expected->base.y,expected->history.x,expected->history.y);
+									}
+#endif
+								}
+								if ( !committed && native_before )
+									reinterpret_cast<void (*)(std::uintptr_t,int,const math::vector3*)>(command_binding.input.setter)(input,0,&*native_before);
 							}
 							if (committed) { checkpoint.commit(); command_accepted=true; }
-							else if (firing) { silent_hold=false; saved_input_angles.reset(); preserve_input_angles=false; }
+							if ( committed && (legit_camera_applied || legit_history_applied) ) {
+								last_legit=replay_legit{local->identity(),features::combat::g_shared.ctx().weapon,legit_plan,camera_view};
+								if ( legit_camera_applied ) {
+									silent_hold=false; saved_input_angles.reset();
+									reinterpret_cast<void (*)(std::uintptr_t,int,const math::vector3*)>(command_binding.input.setter)(input,0,&*legit_plan.camera);
+								} else if ( legit_plan.shot_angles ) {
+									saved_input_angles=camera_view; silent_hold=true;
+									silent_owner=local->identity(); silent_started=std::chrono::steady_clock::now();
+									(void)write_shot_input_angles(command_binding.input,input,*legit_plan.shot_angles);
+								}
+								preserve_input_angles=true;
+							}
+							if (!committed && firing) { silent_hold=false; saved_input_angles.reset(); preserve_input_angles=false; }
 
 #if defined(VELOCITY_DEVELOPMENT)
 							if ( antiaim_applied && !committed )
@@ -2182,8 +2271,6 @@ namespace velocity::game {
 							}
 							if ( committed && legit_trigger )
 							{
-								if ( legit_plan.secondary ) command.message.set_attack2_start_history_index( frame->history - 1 );
-								else command.message.set_attack1_start_history_index( frame->history - 1 );
 								auto& shared = features::combat::g_shared;
 								const auto offset = combat_offset({ "CBasePlayerController", "m_nTickBase" });
 								if ( const auto tick = offset ? memory::safe_read<int>( owner->object + offset ) : std::nullopt )
@@ -2198,7 +2285,7 @@ namespace velocity::game {
 							reinterpret_cast<std::size_t ( * )( std::uintptr_t )>( command_binding.command_size )( expected + proto::message_impl_offset );
 							if ( firing && committed )
 							{
-								last_shot = capture_replay_shot( command, command_owner, owned );
+								last_shot = capture_replay_shot( command, command_owner, features::combat::g_rage.pending_attack(), camera_view );
 
 							}
 
@@ -2762,6 +2849,10 @@ namespace velocity::game {
 		const auto count = command.message.input_history_size( );
 		if ( count < 1 || count > 4096 || !repeated_valid( command.message.m_input_history ) ) return false;
 		const auto& binding = command_binding.protobuf;
+		std::vector<void*> angle_owners;
+		angle_owners.reserve(std::size_t(count)+1);
+		if ( const auto* base=proto::impl_ptr<proto::base_usercmd_pb>(command.message.m_base); base && base->m_viewangles )
+			angle_owners.push_back(base->m_viewangles);
 		for ( int i = 0; i < count; ++i )
 		{
 			auto* entry = command.message.mutable_input_history( i );
@@ -2777,6 +2868,16 @@ namespace velocity::game {
 				pointer = reinterpret_cast<std::remove_reference_t<decltype( pointer )>>( object ); return true;
 			};
 			if ( !ensure( entry->m_view_angles, binding.allocate_angles, command_binding.layout.angles_vtable ) || !ensure( entry->m_cl_interp, binding.allocate_cl_interp, binding.cl_interp_vtable ) || !ensure( entry->m_sv_interp0, binding.allocate_interp, binding.interp_vtable ) || !ensure( entry->m_target_head_pos_check, binding.allocate_vector, binding.vector_vtable ) || !ensure( entry->m_target_abs_pos_check, binding.allocate_vector, binding.vector_vtable ) || !ensure( entry->m_target_abs_ang_check, binding.allocate_angles, command_binding.layout.angles_vtable ) ) return false;
+			if ( std::find(angle_owners.begin(),angle_owners.end(),entry->m_view_angles)!=angle_owners.end() ) {
+				// Different base/history poses require independently owned protobuf angle messages.
+				const auto source=memory::safe_read<proto::msg_qangle>(reinterpret_cast<std::uintptr_t>(entry->m_view_angles)+proto::message_impl_offset);
+				if ( !source || !binding.allocate_angles ) return false;
+				const auto clone=binding.allocate_angles(*arena);
+				if ( !clone || memory::safe_read<std::uintptr_t>(clone)!=command_binding.layout.angles_vtable ) return false;
+				*reinterpret_cast<proto::msg_qangle*>(clone+proto::message_impl_offset)=*source;
+				entry->m_view_angles=reinterpret_cast<proto::msg_qangle*>(clone);
+			}
+			angle_owners.push_back(entry->m_view_angles);
 		}
 		return true;
 	}

@@ -140,8 +140,6 @@ namespace settings {
 				config::val<int> smooth_curve{ 0 };
 				config::val<float> deadzone{ 0.0f };
 				xui::setting silent_aim{ false, { }, "silent aim", "legitbot" };
-				config::val<float> silent_fov{ 2.0f };
-				config::val<int> backtrack_ms{ 0 };
 				config::val<int> reaction_delay{ 0 };
 				config::val<int> kill_delay{ 0 };
 				config::bools<5> hitboxes{ { true, false, false, false, false } };
@@ -174,7 +172,6 @@ namespace settings {
 
 				xui::setting visualize_fov{ true, { }, "visualize fov", "legitbot" };
 				xui::setting dynamic_fov{ false, { }, "dynamic fov", "legitbot" };
-				xui::setting draw_silent_fov{ false, { }, "draw silent fov", "legitbot" };
 				config::col fov_color{ { 255, 255, 255, 150 } };
 
 				void init( std::string_view cat )
@@ -195,15 +192,12 @@ namespace settings {
 					this->scope_only.category = s;
 					this->visualize_fov.category = s;
 					this->dynamic_fov.category = s;
-					this->draw_silent_fov.category = s;
 
 					this->fov.reg( s, "fov" );
 					this->fov_mode.reg( s, "fov mode" );
 					this->smooth.reg( s, "smooth" );
 					this->smooth_curve.reg( s, "smooth curve" );
 					this->deadzone.reg( s, "deadzone" );
-					this->silent_fov.reg( s, "silent fov" );
-					this->backtrack_ms.reg( s, "backtrack ms" );
 					this->reaction_delay.reg( s, "reaction delay" );
 					this->kill_delay.reg( s, "kill delay" );
 					this->anti_preaim_delay.reg( s, "anti preaim delay" );

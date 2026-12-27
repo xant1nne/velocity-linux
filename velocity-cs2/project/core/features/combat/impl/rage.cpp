@@ -1,11 +1,13 @@
 #include <core/features/combat/movement_prediction.hpp>
 #include <core/features/combat/aim_refinement.hpp>
+#include <core/features/combat/multipoints.hpp>
 #include <core/features/combat/antiaim_logic.hpp>
 #include <core/features/combat/combat.hpp>
 #include <core/features/combat/shot_target.hpp>
 #include <core/features/combat/pose_equivalence.hpp>
 #include <core/features/combat/record_selection.hpp>
 #include <core/features/combat/history_timing.hpp>
+#include <core/features/combat/shot_history.hpp>
 #include <core/features/combat/network_timing.hpp>
 #include <core/systems/events.hpp>
 #include <core/features/misc/shot_logs.hpp>
@@ -72,7 +74,6 @@ namespace features::combat {
 		features::misc::g_shot_logs.tick( );
 		m_debug_points.clear( );
 		this->run_command( cmd, camera_view, allow_rage );
-#if defined(VELOCITY_DEVELOPMENT)
 		static auto next_diagnostic=std::chrono::steady_clock::time_point{};
 		const auto now=std::chrono::steady_clock::now();
 		if (cmd && now>=next_diagnostic) {
@@ -80,7 +81,6 @@ namespace features::combat {
 			velocity::debug::log("[rage] command=%d weapon=%u decision=%s unavailable=%d",cmd->number,
 				unsigned(g_shared.ctx().item_def_idx),shot_decision_name(m_decision),m_unavailable_samples);
 		}
-#endif
 		// Debug drawing may drop a frame, but input must never wait for rendering.
 		std::unique_lock lock( m_debug_mtx, std::try_to_lock );
 		if ( lock.owns_lock( ) )
@@ -96,6 +96,11 @@ namespace features::combat {
 			g_shared.last_shoot_tick()=m_pending_shot_tick;
 			g_shared.last_fire_time()=m_pending_shot_time;
 			if ( !m_pending_melee ) m_fire_delay.fired();
+			if ( m_pending_onshot ) {
+				const auto& pose=*m_pending_onshot;
+				features::esp::player::pending_onshot_pose.publish(pose.pawn,pose.handle,pose.command,
+					std::span(pose.bones.data(),std::size_t(pose.count)),pose.count);
+			}
 			m_decision=shot_decision::committed;
 		} else {
 			m_firing_this_tick=false;
@@ -103,11 +108,15 @@ namespace features::combat {
 			m_duckpeek_reduck=false;
 			m_decision=shot_decision::rejected;
 		}
+		m_pending_onshot.reset();
 	}
 
 	void rage::run_command( velocity::game::native_command* cmd, const math::vector3& camera_view, bool allow_rage )
 	{
 		m_decision=shot_decision::idle;
+		m_pending_angles.reset();
+		m_pending_onshot.reset();
+		m_pending_attack=0;
 		this->m_revolver_secondary = false;
 		this->m_should_stop = false;
 		this->m_firing_this_tick = false;
@@ -216,6 +225,7 @@ namespace features::combat {
 
 		aim_context out{ };
 		out.velocity = local.velocity;
+		if ( local_pawn ) out.velocity=memory::safe_read<math::vector3>(local_pawn+combat_offset({"C_BaseEntity","m_vecAbsVelocity"})).value_or(math::vector3{INFINITY,INFINITY,INFINITY});
 		out.spread = g_shared.get_spread( );
 		out.predicted_inaccuracy = g_shared.get_inaccuracy( true );
 
@@ -260,7 +270,7 @@ namespace features::combat {
 	std::optional<rage::stop_prediction> rage::predict_stop( const aim_context& ctx, const math::vector3& current_eye, const velocity::game::local_player& local ) const
 	{
 		const auto& shared_ctx = g_shared.ctx( );
-		const auto speed = local.velocity.length_2d( );
+		const auto speed = ctx.velocity.length_2d( );
 		if ( !ctx.on_ground )
 		{
 			const auto& cfg_group = settings::g_combat.m_ragebot.get_group( shared_ctx.weapon_type );
@@ -268,40 +278,42 @@ namespace features::combat {
 			{
 				return std::nullopt;
 			}
-			const auto& cv = velocity::game::latest_convars( );
-			const auto sv_gravity = cv.gravity.value_or( 800.0f );
-			const auto air_accel = cv.air_acceleration.value_or( 12.0f );
-			const auto entities = velocity::game::runtime_entities( );
-			const auto pawn_rec = entities ? entities->by_handle( local.pawn_handle ) : std::nullopt;
-			const auto local_pawn = pawn_rec ? pawn_rec->object : 0;
-			const auto movement_services = local_pawn
-				? memory::safe_read<std::uintptr_t>( local_pawn + combat_offset( { "C_BasePlayerPawn", "m_pMovementServices" } ) ).value_or( 0 )
-				: 0;
-			const auto prestate = systems::prediction::capture_prestate( local_pawn, movement_services );
-			const auto surface_friction = ( prestate && std::isfinite( prestate->surface_friction ) && prestate->surface_friction > 0.05f )
-				? prestate->surface_friction : 1.0f;
-			const float decel_per_tick = std::max( shared_ctx.weapon_max_speed * air_accel * surface_friction * cstypes::tick_interval, 15.0f );
-			const int stop_ticks = std::clamp( static_cast<int>( std::ceil( speed / decel_per_tick ) ), 1, 10 );
-
-			auto sim_vel = local.velocity;
-			auto sim_eye = current_eye;
-			for ( int i = 0; i < stop_ticks; ++i )
-			{
-				const float s = sim_vel.length_2d( );
-				if ( s > 0.001f )
-				{
-					const float ns = std::max( s - decel_per_tick, 0.0f );
-					sim_vel.x *= ( ns / s );
-					sim_vel.y *= ( ns / s );
+			const auto cv=velocity::game::latest_convars();
+			const auto entities=velocity::game::runtime_entities();
+			const auto pawn=entities ? entities->by_handle(local.pawn_handle) : std::nullopt;
+			const auto movement=pawn ? memory::safe_read<std::uintptr_t>(pawn->object+combat_offset({"C_BasePlayerPawn","m_pMovementServices"})) : std::nullopt;
+			const auto pre=pawn && movement ? systems::prediction::capture_prestate(pawn->object,*movement) : std::nullopt;
+			const auto hulls=systems::prediction::movement_hulls();
+			if ( !pawn || !pre || !hulls || !cv.gravity || !cv.air_acceleration || !cv.standable_normal ||
+				!std::isfinite(*cv.gravity) || *cv.gravity<0.f || !std::isfinite(*cv.standable_normal) ||
+				*cv.standable_normal<=0.f || *cv.standable_normal>1.f ) return {};
+			auto velocity=pre->networked_velocity;
+			auto origin=pre->origin;
+			const auto hull=(pre->flags & 2u) ? hulls->ducked : hulls->standing;
+			for ( int tick=0; tick<10; ++tick ) {
+				const float horizontal=velocity.length_2d();
+				const auto brake=predict_air_brake(horizontal,shared_ctx.weapon_max_speed,*cv.air_acceleration,
+					pre->surface_friction,cstypes::tick_interval);
+				if ( !brake || brake->input<=0.f ) return {};
+				if ( horizontal>0.f ) { velocity.x*=brake->speed/horizontal; velocity.y*=brake->speed/horizontal; }
+				velocity.z-=*cv.gravity*cstypes::tick_interval*.5f;
+				const auto trace=velocity::game::trace_player_bbox(origin,origin+velocity*cstypes::tick_interval,
+					hull.mins,hull.maxs,pawn->object);
+				if ( !trace || trace->all_solid ) return {};
+				origin=trace->end;
+				if ( trace->fraction<1.f ) {
+					// A landing changes flags/duck/accuracy; this estimator cannot substitute a native landing simulation.
+					if ( trace->normal.z>=*cv.standable_normal ) return {};
+					velocity-=trace->normal*std::min(0.f,velocity.dot(trace->normal));
 				}
-				sim_vel.z -= sv_gravity * cstypes::tick_interval;
-				sim_eye += sim_vel * cstypes::tick_interval;
+				velocity.z-=*cv.gravity*cstypes::tick_interval*.5f;
+				if ( brake->speed<=1.f || tick==9 ) {
+					const auto inaccuracy=g_shared.get_inaccuracy_at_velocity(pawn->object,velocity);
+					if ( !std::isfinite(inaccuracy) || inaccuracy<0.f ) return {};
+					return stop_prediction{current_eye+(origin-pre->origin),inaccuracy};
+				}
 			}
-			// Native inaccuracy already includes airborne error (dump 0x145ca0).
-			// Predict it once using the complete velocity, including vertical speed.
-			const float future_inac = g_shared.get_inaccuracy_at_velocity( local_pawn, sim_vel );
-			if (!std::isfinite(future_inac) || future_inac<0.f) return std::nullopt;
-			return stop_prediction{ .eye = sim_eye, .inaccuracy = future_inac };
+			return {};
 		}
 
 		const auto entities=velocity::game::runtime_entities();
@@ -393,7 +405,11 @@ namespace features::combat {
 				records.resize( 1 );
 			}
 
-			auto extrap = shared_ctx.weapon_type >= cstypes::weapon_type::pistol && shared_ctx.weapon_type <= cstypes::weapon_type::lmg
+			// Unlike the donor, Linux keeps current_pose even outside the rewind window.
+			const bool observed_in_window = std::any_of(records.begin(), records.end(), [](const auto* record) {
+				return record && !record->extrapolated && shared::lagcomp::is_time_valid(record->simulation_time);
+			});
+			auto extrap = !observed_in_window && shared_ctx.weapon_type >= cstypes::weapon_type::pistol && shared_ctx.weapon_type <= cstypes::weapon_type::lmg
 				? g_shared.lc( ).extrapolate( pawn ) : std::nullopt;
 			if ( extrap.has_value( ) )
 			{
@@ -491,7 +507,10 @@ namespace features::combat {
 				cmd->buttons.value |= cstypes::command_buttons::in_second_attack;
 				cmd->buttons.changed |= cstypes::command_buttons::in_second_attack;
 				cmd->buttons.scroll &= ~cstypes::command_buttons::in_second_attack;
-				m_next_scope=now+std::chrono::milliseconds(500);
+				const int history_size=cmd->message.input_history_size();
+				if ( history_size > 0 ) cmd->message.set_attack2_start_history_index(history_size-1);
+				m_next_scope=now+std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+					std::chrono::duration<float>(8.f*cstypes::tick_interval));
 			}
 			m_decision=shot_decision::scoping;
 			return;
@@ -1151,7 +1170,7 @@ namespace features::combat {
 					hit.source_eye.position + direction*weapon.range, context, shooter->object, local->team,
 					0x1c3003, 4, 0.f, -1, batched ? &batch : nullptr, trace_world);
 				return result ? std::optional{result->damage} : std::nullopt;
-			});
+			},float(hit.health));
 	}
 
 	std::vector<rage::target> rage::rank_targets( const aim_context& ctx, const std::vector<scan_hit>& hits, float inaccuracy ) const
@@ -1168,9 +1187,13 @@ namespace features::combat {
 			choice.hit = hit;
 			choice.weapon = g_shared.ctx().weapon;
 			choice.hitchance = estimate->chance;
-			choice.rank = {estimate->chance >= required, !hit.record->extrapolated,
-				estimate->expected_damage >= hit.health, hit.is_center, !hit.penetrated,
-				estimate->chance, std::min(estimate->expected_damage, float(hit.health)), hit.fov, hit.record->tick};
+			// Mark observed poses, but let world-traced shot quality decide; a
+			// historical or extrapolated record that is lethal must not be
+			// suppressed by a weaker live geometry hit.
+			choice.rank = {estimate->chance >= required, hit.record->current_pose,
+				estimate->lethal_chance > 0.f && estimate->lethal_chance >= required, hit.is_center, !hit.penetrated,
+				estimate->chance, estimate->effective_damage, hit.fov, hit.record->tick};
+			choice.rank.lethal_chance=estimate->lethal_chance;
 			choice.valid = choice.rank.valid();
 			if ( choice.valid ) ranked.push_back(std::move(choice));
 		}
@@ -1188,8 +1211,9 @@ namespace features::combat {
 				choice.hitchance=result.chance;
 				choice.rank.chance=result.chance;
 				choice.rank.passes=result.chance>=required;
-				choice.rank.lethal=result.expected_damage>=choice.hit.health;
-				choice.rank.expected_damage=std::min(result.expected_damage,float(choice.hit.health));
+				choice.rank.lethal=result.lethal_chance>0.f && result.lethal_chance>=required;
+				choice.rank.lethal_chance=result.lethal_chance;
+				choice.rank.expected_damage=result.effective_damage;
 			});
 		return found ? ranked.front() : target{};
 	}
@@ -1201,7 +1225,7 @@ namespace features::combat {
 		// probability below decides whether the adjustment may replace it.
 		if (!original.valid || !original.hit.record || !original.hit.penetration_context ||
 			!std::isfinite(inaccuracy) || inaccuracy<0.f || !std::isfinite(spread) || spread<0.f ||
-			(original.evaluation && original.hitchance>=1.f && original.rank.lethal)) return original;
+			(original.evaluation && original.hitchance>=1.f && original.rank.lethal_chance>=1.f)) return original;
 		const auto& weapon=g_shared.ctx();
 		if (!weapon.valid || weapon.num_bullets!=1) return original;
 		const auto local=velocity::game::latest_local_player();
@@ -1258,8 +1282,9 @@ namespace features::combat {
 		adjusted.evaluation=*estimate; adjusted.hitchance=estimate->chance;
 		adjusted.hit.damage=center_hit->damage; adjusted.hit.penetrated=center_hit->penetrated; adjusted.hit.is_center=false;
 		adjusted.rank.passes=estimate->chance>=required; adjusted.rank.chance=estimate->chance;
-		adjusted.rank.expected_damage=std::min(estimate->expected_damage,float(original.hit.health));
-		adjusted.rank.lethal=estimate->expected_damage>=original.hit.health;
+		adjusted.rank.expected_damage=estimate->effective_damage;
+		adjusted.rank.lethal=estimate->lethal_chance>0.f && estimate->lethal_chance>=required;
+		adjusted.rank.lethal_chance=estimate->lethal_chance;
 		adjusted.rank.direct=!center_hit->penetrated; adjusted.rank.center=false; adjusted.rank.fov=adjusted.hit.fov;
 		return better_shot(adjusted.rank,original.rank) ? adjusted : original;
 	}
@@ -1636,16 +1661,18 @@ namespace features::combat {
 			: 0;
 		auto& shared_ctx = g_shared.ctx( );
 		const auto& config = shot_group;
-		const bool rewrites_player_clock = rewind && !tgt.hit.source_eye.is_uninterpolated;
-		int stamp_tick = entry->has_player_tick_count( ) ? entry->player_tick_count( ) : tick_base;
-		float stamp_frac = entry->has_player_tick_fraction( ) ? entry->player_tick_fraction( ) : 0.f;
-		if ( rewrites_player_clock )
-		{
-			const auto& source = tgt.hit.source_eye;
-			const auto offset = cstypes::tick_fraction::from_value( source.player_frac + source.lerp_ticks_frac );
-			stamp_tick = source.player_tick + source.lerp_ticks_int + offset.tick;
-			stamp_frac = offset.frac;
-		}
+		// The server derives the shot tick and spread seed from the player clock
+		// stamped into the input-history entries. For a shot scanned from an
+		// interpolated shoot position, use that candidate's advanced clock
+		// (donor stamp_input_entry / fire_gun), not the un-rewound local tick.
+		const auto& source_eye = tgt.hit.source_eye;
+		const auto shot_clock = source_eye.is_uninterpolated || source_eye.player_tick <= 0
+			? std::optional<record_time>{}
+			: tick_add( record_time{ source_eye.player_tick, source_eye.player_frac },
+				source_eye.lerp_ticks_int, source_eye.lerp_ticks_frac );
+		const int stamp_tick = shot_clock ? shot_clock->tick : tick_base;
+		const float stamp_frac = shot_clock ? shot_clock->fraction : 0.f;
+
 
 		const auto native_punch = velocity::game::native_shot_punch( local_pawn, stamp_tick, stamp_frac );
 		if (!native_punch) { ++m_unavailable_samples; m_decision=shot_decision::unavailable; return false; }
@@ -1707,9 +1734,17 @@ namespace features::combat {
 				return false;
 			}
 			aim_angle = *corrected;
-			velocity::game::record_spread_diagnostic( cmd->number, stamp_tick, local_pawn, shared_ctx.weapon, aim_angle, shot_punch, shoot_eye, tgt.hit.position, shared_ctx.item_def_idx, shared_ctx.inaccuracy, shared_ctx.spread, shared_ctx.recoil_index );
+
 			
 		}
+
+		auto emitted=make_shot_angles(aim_angle,shot_punch);
+		if ( !emitted ) return false;
+		aim_angle=emitted->bullet;
+		if ( config.no_spread.value )
+			velocity::game::record_spread_diagnostic(cmd->number,stamp_tick,local_pawn,shared_ctx.weapon,
+				aim_angle,shot_punch,shoot_eye,tgt.hit.position,shared_ctx.item_def_idx,
+				shared_ctx.inaccuracy,shared_ctx.spread,shared_ctx.recoil_index);
 
 		std::optional<int> fixed_seed;
 		if ( config.no_spread.value ) {
@@ -1728,6 +1763,15 @@ namespace features::combat {
 		m_revolver_shot_viable=delay_ready;
 		if ( !allow_fire || !delay_ready ) { m_decision=shot_decision::delaying; return true; }
 
+		auto shot_pose=m_shot_pose;
+		if ( !shot_pose && !settings::g_combat.m_antiaim.enabled.value )
+			shot_pose=math::vector3{89.f,std::remainder(emitted->history.y+180.f,360.f),0.f};
+		if ( settings::g_combat.m_antiaim.hide_shots.value ) {
+			emitted->base=antiaim_logic::hide_shot_angles(emitted->history,shot_pose,
+				std::clamp(settings::g_combat.m_antiaim.hide_shots_mode.value,0,2));
+			emitted->hidden=distinct_shot_pose(emitted->base,emitted->history);
+		}
+		m_pending_angles=*emitted;
 		this->m_firing_this_tick = true;
 		m_pending_shot_tick=tick_base;
 		m_pending_shot_time=shared_ctx.current_time;
@@ -1737,22 +1781,29 @@ namespace features::combat {
 		const auto attack = this->m_revolver_secondary
 			? cstypes::command_buttons::in_second_attack
 			: cstypes::command_buttons::in_attack;
+		m_pending_attack=attack;
 
 		{
-			if ( auto* angles = entry->mutable_view_angles( ) )
+			// The server can resolve the attack from any sample in the command's
+			// input history. Give every entry the punch-subtracted aim angles and
+			// the same record/player clock stamps so no entry resolves against a
+			// live pose or a different spread seed than the one solved above.
+			const int history_size = cmd->message.input_history_size( );
+			for ( int i = 0; i < history_size; ++i )
 			{
-				angles->set_x( aim_angle.x - shot_punch.x );
-				angles->set_y( aim_angle.y - shot_punch.y );
-				angles->set_z( config.no_spread.value ? aim_angle.z : 0.f );
+				auto* sample = cmd->message.mutable_input_history( i );
+				if ( !sample ) continue;
+				if ( auto* angles = sample->mutable_view_angles( ) )
+				{
+					angles->set_x( emitted->history.x );
+					angles->set_y( emitted->history.y );
+					angles->set_z( emitted->history.z );
+				}
 			}
 
-			if ( rewind ) g_shared.apply_backtrack( cmd->message, *tgt.hit.record, shot_entities->handle_index( target_pawn->handle ) );
+			g_shared.apply_backtrack( cmd->message, *tgt.hit.record,
+				shot_entities->handle_index( target_pawn->handle ), source_eye );
 
-			if ( rewrites_player_clock )
-			{
-				entry->set_player_tick_count( stamp_tick );
-				entry->set_player_tick_fraction( stamp_frac );
-			}
 
 			cmd->buttons.value |= attack;
 			cmd->buttons.changed |= attack;
@@ -1780,15 +1831,8 @@ namespace features::combat {
 			current_viewangles = { va->x( ), va->y( ), va->z( ) };
 		}
 
-		auto punched_aim = aim_angle - shot_punch;
-		punched_aim.z = config.no_spread.value ? aim_angle.z : 0.f;
-		auto shot_pose = m_shot_pose;
-		if ( !shot_pose && !settings::g_combat.m_antiaim.enabled.value )
-			shot_pose = math::vector3{ 89.f, std::remainder( punched_aim.y + 180.f, 360.f ), 0.f };
-		const auto command_aim = settings::g_combat.m_antiaim.hide_shots.value
-			? antiaim_logic::hide_shot_angles( punched_aim, shot_pose,
-				std::clamp( settings::g_combat.m_antiaim.hide_shots_mode.value, 0, 2 ) ) : punched_aim;
-		rotate_movement( cmd, current_viewangles, command_aim );
+		const auto command_aim=emitted->base;
+		rotate_movement(cmd,current_viewangles,command_aim);
 
 		// The shot history retains the real aim while hide-on-shot changes the base pose.
 		if ( base )
@@ -1801,8 +1845,10 @@ namespace features::combat {
 		if ( settings::g_esp.m_player.m_chams.onshot.enabled.value )
 		{
 			const auto& record = *tgt.hit.record;
-			features::esp::player::pending_onshot_pose.publish( tgt.hit.pawn, record.pawn_handle, cmd->number,
-				std::span( record.bones ), record.bone_count );
+			auto& pose=m_pending_onshot.emplace();
+			pose.pawn=tgt.hit.pawn; pose.handle=record.pawn_handle; pose.command=cmd->number;
+			pose.count=std::clamp(record.bone_count,0,int(pose.bones.size()));
+			std::copy_n(record.bones,pose.count,pose.bones.begin());
 		}
 		return true;
 	}
@@ -1853,6 +1899,7 @@ namespace features::combat {
 			? cstypes::command_buttons::in_second_attack
 			: cstypes::command_buttons::in_attack;
 
+		m_pending_attack=attack_button;
 		cmd->buttons.value |= attack_button;
 		cmd->buttons.changed |= attack_button;
 		cmd->buttons.scroll &= ~attack_button;
@@ -1882,145 +1929,9 @@ namespace features::combat {
 
 	std::vector<math::vector3> rage::generate_multipoints( const velocity::game::hitbox_entry& hitbox, const math::vector3& center, const math::quaternion& bone_rot, float pointscale, const math::vector3& shoot_pos, float inaccuracy ) const
 	{
-		std::vector<math::vector3> out;
-
-		if (!std::isfinite(pointscale) || !std::isfinite(inaccuracy) || inaccuracy<0.f ||
-			!finite_vector(center) || !finite_vector(shoot_pos)) return out;
-		constexpr float max_safe_scale=.98f;
-		auto scale=std::clamp(pointscale/100.f,0.f,max_safe_scale);
-		if ( scale <= 0.01f )
-		{
-			return out;
-		}
-
-		const auto hb_mid = ( hitbox.mins + hitbox.maxs ) * 0.5f;
-		const auto capsule_a = center + bone_rot.rotate_vector( hitbox.mins - hb_mid );
-		const auto capsule_b = center + bone_rot.rotate_vector( hitbox.maxs - hb_mid );
-
-		const float safe_radius=hitbox.radius>.001f ? hitbox.radius : 0.f;
-
-		const auto& config = settings::g_combat.m_ragebot.get_group( g_shared.ctx( ).weapon_type );
-		if ( config.dynamic_pointscale.value && safe_radius > 0.001f )
-		{
-			const auto cone = std::max( inaccuracy + g_shared.ctx( ).spread, 0.0f );
-			const auto cone_radius = cone * ( center - shoot_pos ).length( );
-			const auto automatic_scale = std::clamp( 1.f - cone_radius / safe_radius, 0.0f, max_safe_scale );
-			scale = std::min( scale, automatic_scale );
-
-			if ( scale <= 0.02f )
-			{
-				return out;
-			}
-		}
-
-		const auto shoot_dir = ( center - shoot_pos ).normalized( );
-		const auto ang = math::helpers::vector_to_angle( shoot_dir );
-
-		math::vector3 left{ }, up{ };
-		math::helpers::angle_vectors_left( ang, nullptr, &left, &up );
-		const auto right = math::vector3{ -left.x, -left.y, -left.z };
-
-		const auto surface_point = [ & ]( const math::vector3& direction ) -> math::vector3 {
-			const auto dir = direction.normalized( );
-
-			if ( safe_radius > 0.001f )
-			{
-				const auto reach = ( capsule_b - capsule_a ).length( ) + safe_radius * 2.0f + 1.0f;
-				const auto origin = center + dir * reach;
-				const auto delta = dir * ( reach * -2.0f );
-				auto fraction{ 1.0f };
-
-				if ( g_shared.ray_vs_capsule( origin, delta, capsule_a, capsule_b, safe_radius, fraction ) )
-				{
-					return origin + delta * fraction;
-				}
-			}
-			else
-			{
-				auto inverse = bone_rot;
-				inverse.x = -inverse.x;
-				inverse.y = -inverse.y;
-				inverse.z = -inverse.z;
-				const auto local_dir = inverse.rotate_vector( dir );
-				const auto extents = ( hitbox.maxs - hitbox.mins ) * 0.5f;
-				auto distance = 8192.0f;
-
-				if ( std::fabs( local_dir.x ) > 1.0e-6f ) distance = std::min( distance, std::fabs( extents.x / local_dir.x ) );
-				if ( std::fabs( local_dir.y ) > 1.0e-6f ) distance = std::min( distance, std::fabs( extents.y / local_dir.y ) );
-				if ( std::fabs( local_dir.z ) > 1.0e-6f ) distance = std::min( distance, std::fabs( extents.z / local_dir.z ) );
-
-				if ( distance < 8192.0f )
-				{
-					return center + dir * distance;
-				}
-			}
-
-			return center;
-		};
-
-		const auto scaled_point = [ & ]( const math::vector3& point, float s ) {
-			return center + ( point - center ) * s;
-		};
-		const auto scaled_surface = [ & ]( const math::vector3& direction, float s ) {
-			return scaled_point( surface_point( direction ), s );
-		};
-
-		switch ( hitbox.index )
-		{
-		case 0:
-			out.reserve( 6 );
-			out.push_back( scaled_surface( right, scale ) );
-			out.push_back( scaled_surface( -right, scale ) );
-			out.push_back( scaled_surface( up, scale * 0.92f ) );
-			out.push_back( scaled_surface( -up, scale * 0.85f ) );
-			if ( scale > 0.25f )
-			{
-				out.push_back( scaled_surface( ( up + right ).normalized( ), scale * 0.82f ) );
-				out.push_back( scaled_surface( ( up - right ).normalized( ), scale * 0.82f ) );
-			}
-			break;
-		case 2: case 3:
-			out.reserve( 4 );
-			out.push_back( scaled_surface( right, scale ) );
-			out.push_back( scaled_surface( -right, scale ) );
-			if ( scale > 0.48f )
-			{
-				// Safe inner ring: clears walls without grazing outer capsule edge
-				out.push_back( scaled_surface( right, scale * 0.58f ) );
-				out.push_back( scaled_surface( -right, scale * 0.58f ) );
-			}
-			break;
-		case 4: case 5: case 6:
-			out.reserve( 5 );
-			out.push_back( scaled_surface( right, scale ) );
-			out.push_back( scaled_surface( -right, scale ) );
-			if ( scale > 0.48f )
-			{
-				out.push_back( scaled_surface( right, scale * 0.58f ) );
-				out.push_back( scaled_surface( -right, scale * 0.58f ) );
-			}
-			if ( hitbox.index == 6 )
-			{
-				out.push_back( scaled_surface( up, scale * 0.85f ) );
-			}
-			break;
-		case 7: case 8: case 9: case 10: case 11: case 12:
-			out.reserve( 2 );
-			out.push_back( scaled_point( capsule_a, scale ) );
-			out.push_back( scaled_point( capsule_b, scale ) );
-			break;
-		case 13: case 14: case 15: case 16: case 17: case 18:
-			out.reserve( 1 );
-			out.push_back( scaled_point( capsule_b, scale ) );
-			break;
-		default:
-			out.reserve( 2 );
-			out.push_back( scaled_surface( right, scale ) );
-			out.push_back( scaled_surface( -right, scale ) );
-			break;
-		}
-
-		return out;
+		const auto& config = settings::g_combat.m_ragebot.get_group( g_shared.ctx().weapon_type );
+		return hitbox_multipoints(hitbox, center, bone_rot, pointscale, shoot_pos, inaccuracy,
+			g_shared.ctx().spread, config.dynamic_pointscale.value);
 	}
 
 	bool rage::should_stop_movement( const aim_context& ctx ) const

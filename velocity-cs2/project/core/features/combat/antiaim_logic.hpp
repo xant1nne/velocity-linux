@@ -41,7 +41,8 @@ namespace features::combat::antiaim_logic {
 		// Roll belongs to the spread solution and must survive a base-pose edit.
 		out.z = shot.z;
 		if ( mode == 1 ) out.y = normalize_yaw( shot.y + 180.f );
-		if ( mode == 2 && std::abs( normalize_yaw( pose->y - shot.y ) ) <= 45.f ) return shot;
+		if ( mode == 2 && std::abs( normalize_yaw( pose->y - shot.y ) ) <= 45.f )
+			out.y = normalize_yaw(shot.y + 180.f);
 		return out;
 	}
 

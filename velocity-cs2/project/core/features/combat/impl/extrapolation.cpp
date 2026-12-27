@@ -2,11 +2,12 @@
 // Velocity CS2 Lagcomp Extrapolation — Reworked Kinematic + Step-Up + Gap-Gated
 // Only extrapolates when the target actually has a simulation gap (choke/lag)
 // or lagcomp break; models ground/air acceleration, curved airstrafe yaw,
-// Source 2 18u step-up on stairs, and gravity/wall-slide collisions.
+// estimated stair stepping and gravity/wall-slide collisions.
 // ================================================================================
 
 #include <core/features/combat/combat.hpp>
 #include <core/features/combat/accuracy.hpp>
+#include <core/features/combat/movement_prediction.hpp>
 #include <core/features/combat/history_timing.hpp>
 #include <core/features/combat/network_timing.hpp>
 #include <core/systems/tracing.hpp>
@@ -25,10 +26,11 @@
 namespace features::combat {
 	using velocity::game::combat_offset;
 
-	bool shared::lagcomp::predict_movement( extrapolation_data& data, std::uintptr_t skip_entity ) const
+	bool shared::lagcomp::predict_movement( extrapolation_data& data, std::uintptr_t skip_entity, float sv_gravity, float standable_normal ) const
 	{
-		const auto& cv = velocity::game::latest_convars( );
-		const float sv_gravity = cv.gravity.value_or( 800.0f );
+		if ( !finite_vector(data.origin) || !finite_vector(data.velocity) ||
+			!valid_prediction_hull(data.obb_mins,data.obb_maxs) || !std::isfinite(sv_gravity) || sv_gravity<0.f ||
+			!std::isfinite(standable_normal) || standable_normal<=0.f || standable_normal>1.f ) return false;
 
 		const bool was_grounded = ( data.flags & 1 ) != 0;
 		if ( was_grounded )
@@ -48,9 +50,9 @@ namespace features::combat {
 		if ( !trace_opt || trace_opt->all_solid ) return false;
 		auto trace_result = *trace_opt;
 
-		// Source 2 18-unit step-up when grounded and hitting a vertical stair riser/curb
+		// Inherited 18-unit stair estimate; native step-solver equivalence is unverified.
 		bool stepped_up = false;
-		if ( was_grounded && trace_result.fraction < 1.0f && trace_result.normal.z < 0.7f )
+		if ( was_grounded && trace_result.fraction < 1.0f && trace_result.normal.z < standable_normal )
 		{
 			constexpr float k_step_height = 18.0f;
 			const math::vector3 step_up_start{ data.origin.x, data.origin.y, data.origin.z + k_step_height };
@@ -67,7 +69,7 @@ namespace features::combat {
 					const math::vector3 down_end{ fwd_tr->end.x, fwd_tr->end.y, fwd_tr->end.z - k_step_height - 2.0f };
 					const auto down_tr = velocity::game::trace_hull(
 						fwd_tr->end, down_end, data.obb_mins, data.obb_maxs, skip_entity, 0x1c3003, 4 );
-					if ( down_tr && !down_tr->all_solid && down_tr->fraction < 1.0f && down_tr->normal.z >= 0.7f )
+					if ( down_tr && !down_tr->all_solid && down_tr->fraction < 1.0f && down_tr->normal.z >= standable_normal )
 					{
 						trace_result = *down_tr;
 						stepped_up = true;
@@ -111,7 +113,7 @@ namespace features::combat {
 		}
 
 		data.flags &= ~1;
-		if ( ground_opt && data.velocity.z <= 0.0f && ground_opt->fraction < 1.0f && ground_opt->normal.z >= 0.7f )
+		if ( ground_opt && data.velocity.z <= 0.0f && ground_opt->fraction < 1.0f && ground_opt->normal.z >= standable_normal )
 		{
 			data.flags |= 1;
 			data.origin = ground_opt->end;
@@ -170,6 +172,7 @@ namespace features::combat {
 			return std::nullopt;
 		}
 		const float speed = std::hypot( velocity.x, velocity.y );
+		if ( !std::isfinite(speed) ) return {};
 		const bool grounded = ( latest.flags & 1 ) != 0;
 		if ( speed < 5.0f && grounded )
 		{
@@ -213,18 +216,11 @@ namespace features::combat {
 
 		const auto collision = memory::safe_read<std::uintptr_t>(
 			pawn + combat_offset( { "C_BaseEntity", "m_pCollision" } ) ).value_or( 0 );
-		math::vector3 obb_mins{ -16.0f, -16.0f, 0.0f };
-		math::vector3 obb_maxs{ 16.0f, 16.0f, 72.0f };
-		if ( collision )
-		{
-			const auto mins = memory::safe_read<math::vector3>( collision + combat_offset( { "CCollisionProperty", "m_vecMins" } ) );
-			const auto maxs = memory::safe_read<math::vector3>( collision + combat_offset( { "CCollisionProperty", "m_vecMaxs" } ) );
-			if ( mins && maxs )
-			{
-				obb_mins = *mins;
-				obb_maxs = *maxs;
-			}
-		}
+		if ( !collision ) return {};
+		const auto mins=memory::safe_read<math::vector3>(collision+combat_offset({"CCollisionProperty","m_vecMins"}));
+		const auto maxs=memory::safe_read<math::vector3>(collision+combat_offset({"CCollisionProperty","m_vecMaxs"}));
+		if ( !mins || !maxs || !valid_prediction_hull(*mins,*maxs) ) return {};
+		const auto obb_mins=*mins, obb_maxs=*maxs;
 
 		extrapolation_data data{ };
 		data.origin = latest.origin;
@@ -236,8 +232,9 @@ namespace features::combat {
 		data.direction = direction;
 
 		const auto& cv = velocity::game::latest_convars( );
-		const float sv_friction = cv.friction.value_or( 5.2f );
-		const float sv_stopspeed = cv.stop_speed.value_or( 80.0f );
+		if ( !cv.gravity || !cv.standable_normal ) return {};
+		if ( speed_delta_per_tick < -2.f && (!cv.friction || !cv.stop_speed ||
+			!std::isfinite(*cv.friction) || *cv.friction<0.f || !std::isfinite(*cv.stop_speed) || *cv.stop_speed<0.f) ) return {};
 
 		for ( int i = 0; i < ticks_to_extrapolate; ++i )
 		{
@@ -249,7 +246,7 @@ namespace features::combat {
 			if ( speed_delta_per_tick < -2.0f && ( data.flags & 1 ) )
 			{
 				// Enemy is actively decelerating on ground — apply realistic Source 2 friction
-				const float drop = std::fmaxf( cur_speed, sv_stopspeed ) * sv_friction * cstypes::tick_interval;
+				const float drop = std::fmaxf( cur_speed, *cv.stop_speed ) * *cv.friction * cstypes::tick_interval;
 				cur_speed = std::fmaxf( 0.0f, cur_speed - drop );
 			}
 			else
@@ -264,11 +261,12 @@ namespace features::combat {
 			data.velocity.y = std::sinf( rad ) * cur_speed;
 
 			data.sim_time += cstypes::tick_interval;
-			if ( !this->predict_movement( data, pawn ) ) return std::nullopt;
+			if ( !this->predict_movement( data, pawn, *cv.gravity, *cv.standable_normal ) ) return std::nullopt;
 		}
 
 		const auto origin_delta = data.origin - latest.origin;
-		if ( origin_delta.length_sqr( ) < 0.04f )
+		if ( !finite_vector(data.origin) || !finite_vector(data.velocity) || !std::isfinite(data.sim_time) ||
+			!std::isfinite(origin_delta.length_sqr()) || origin_delta.length_sqr( ) < 0.04f )
 		{
 			return std::nullopt;
 		}

@@ -140,6 +140,7 @@ namespace velocity::debug {
 #ifndef VELOCITY_DEVELOPMENT
 		const std::string_view message{ format };
 		if ( !message.starts_with( "stage:" ) && !message.starts_with( "[error]" ) &&
+			 !message.starts_with( "[rage]" ) && !message.starts_with( "[shot-pose]" ) &&
 			 !message.contains( "_schema_missing" ) && !message.contains( "error=" ) ) return;
 #endif
 		std::lock_guard lock{ log_mutex };

@@ -1,4 +1,5 @@
 #pragma once
+#include <core/features/combat/shot_angles.hpp>
 
 #include <core/systems/entities.hpp>
 #include <core/systems/combat_bindings.hpp>
@@ -100,7 +101,7 @@ namespace features::combat {
 			[[nodiscard]] std::array<velocity::game::bone_data, 128> get_skeleton( const record& record ) const;
 
 			[[nodiscard]] std::optional<record> extrapolate( std::uintptr_t pawn );
-			bool predict_movement( extrapolation_data& data, std::uintptr_t skip_entity ) const;
+			bool predict_movement( extrapolation_data& data, std::uintptr_t skip_entity, float gravity, float standable_normal ) const;
 
 		private:
 			// Owned by the command callback; record pointers stay valid until the next run().
@@ -267,7 +268,8 @@ namespace features::combat {
 
 		bool ray_vs_capsule( const math::vector3& ray_origin, const math::vector3& ray_dir, const math::vector3& capsule_a, const math::vector3& capsule_b, float radius, float& out_fraction ) const;
 
-		static void apply_backtrack( proto::csgo_usercmd_pb& user_cmd, const lagcomp::record& rec, int target_ent_index );
+		static void apply_backtrack( proto::csgo_usercmd_pb& user_cmd, const lagcomp::record& rec, int target_ent_index,
+			const shoot_history::eye_candidate& source_eye );
 
 	private:
 		context m_ctx{ };
@@ -295,6 +297,9 @@ namespace features::combat {
 		[[nodiscard]] bool should_stop( ) const noexcept { return this->m_should_stop; }
 		[[nodiscard]] bool is_firing_this_tick( ) const noexcept { return this->m_firing_this_tick; }
 		void confirm_fire( bool committed );
+		[[nodiscard]] bool hides_shot() const { return m_firing_this_tick && m_pending_angles && m_pending_angles->hidden; }
+		[[nodiscard]] const std::optional<shot_angle_pair>& pending_angles() const { return m_pending_angles; }
+		[[nodiscard]] std::uint64_t pending_attack() const { return m_pending_attack; }
 		[[nodiscard]] shot_decision decision() const { return m_decision; }
 		[[nodiscard]] bool is_cocking_revolver( ) const noexcept { return this->m_revolver_cock_ticks > 0; }
 		[[nodiscard]] bool should_release_duck_for_shot( ) const noexcept { return this->m_release_duck_for_shot; }
@@ -429,6 +434,15 @@ namespace features::combat {
 		int m_pending_shot_tick{};
 		float m_pending_shot_time{};
 		bool m_pending_melee{};
+		std::optional<shot_angle_pair> m_pending_angles;
+		std::uint64_t m_pending_attack{};
+		struct pending_onshot {
+			std::uintptr_t pawn{};
+			std::uint32_t handle{};
+			int command{}, count{};
+			std::array<velocity::game::bone_data,128> bones{};
+		};
+		std::optional<pending_onshot> m_pending_onshot;
 		std::uintptr_t m_scope_weapon{};
 		std::chrono::steady_clock::time_point m_next_scope{};
 		bool m_should_stop{ false };

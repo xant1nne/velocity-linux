@@ -25,14 +25,17 @@ namespace features::combat {
 		const float distance=dx*dx+dy*dy+dz*dz;
 		return std::isfinite( distance ) && distance <= 256.f*256.f;
 	}
+	inline int configured_history_ticks( )
+	{
+		const auto configured_ms = settings::g_combat.m_ragebot.effective_backtrack_limit_ms( );
+		return std::clamp( int( std::ceil( float( configured_ms ) / settings::combat::ragebot::history_tick_ms ) ),
+			settings::combat::ragebot::history_min_ticks, settings::combat::ragebot::history_max_ticks );
+	}
 	inline int history_ticks_from_ping( int ping )
 	{
 		const auto max_unlag = velocity::game::latest_convars().max_unlag;
 		if ( !max_unlag ) return 1;
-		const auto configured_ms = settings::g_combat.m_ragebot.effective_backtrack_limit_ms();
-		const auto ticks = std::clamp( int(std::ceil(float(configured_ms) / settings::combat::ragebot::history_tick_ms)),
-			settings::combat::ragebot::history_min_ticks, settings::combat::ragebot::history_max_ticks );
-		return history_window_ticks( ping, *max_unlag, settings::combat::ragebot::history_tick_ms * .001f, ticks );
+		return history_window_ticks( ping, *max_unlag, settings::combat::ragebot::history_tick_ms * .001f, configured_history_ticks( ) );
 	}
 	inline int extrapolation_ticks( float age, float tick_interval, int /*history_ticks*/ )
 	{
@@ -41,8 +44,6 @@ namespace features::combat {
 		const auto age_ticks = int( std::floor( std::max( 0.f, age ) / tick_interval ) );
 		return std::min( age_ticks, settings::combat::ragebot::history_max_ticks );
 	}
-	// Controller ping is a round-trip estimate. One-way delay is only an
-	// approximation; keep one tick for command scheduling and clamp the horizon.
 	inline int automatic_history_ticks( )
 	{
 		using clock = std::chrono::steady_clock;
@@ -51,14 +52,18 @@ namespace features::combat {
 		const auto now = clock::now( );
 		if ( now < next ) return cached;
 		next = now + std::chrono::milliseconds( 100 );
-		cached = 1;
+		// Controller ping is a round-trip estimate. One-way delay is only an
+		// approximation; clamp the horizon by sv_maxunlag. When ping cannot be
+		// read, still honor the configured backtrack limit instead of collapsing
+		// the rewind window to 1 tick.
+		cached = history_ticks_from_ping( 0 );
 		const auto local = velocity::game::latest_local_player( );
 		const auto entities = velocity::game::runtime_entities( );
 		const auto* layout = velocity::game::current_player_bindings( );
 		const auto controller = local && entities ? entities->by_handle( local->controller_handle ) : std::nullopt;
-		if ( !controller || !layout || !layout->ping || memory::safe_read<std::uintptr_t>( controller->object ) != layout->controller_vtable ) return 1;
+		if ( !controller || !layout || !layout->ping || memory::safe_read<std::uintptr_t>( controller->object ) != layout->controller_vtable ) return cached;
 		const auto ping = memory::safe_read<int>( controller->object + layout->ping );
-		if ( !ping || *ping < 0 || *ping > 10000 ) return 1;
+		if ( !ping || *ping < 0 || *ping > 10000 ) return cached;
 		cached = history_ticks_from_ping( *ping );
 		return cached;
 	}

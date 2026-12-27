@@ -4,6 +4,7 @@
 #include <core/features/combat/accuracy.hpp>
 #include <core/features/combat/shot_geometry.hpp>
 #include <core/features/combat/nospread.hpp>
+#include <core/features/combat/shot_history.hpp>
 #include <core/features/esp/player/history_pose.hpp>
 #include <core/features/combat/history_timing.hpp>
 #include <core/features/esp/player/history_settings.hpp>
@@ -905,37 +906,24 @@ namespace features::combat {
 		math::vector3 forward{ }, left{ }, up{ };
 		math::helpers::angle_vectors_left( aim_angle, &forward, &left, &up );
 
-		int hits = 0;
-		for ( int i = 0; i < samples; ++i )
-		{
-			const auto calc_spread = no_spread ? math::vector2{} :
-				calculate_spread( i, inaccuracy, spread, m_ctx.recoil_index, m_ctx.item_def_idx, m_ctx.num_bullets );
-			if ( !std::isfinite( calc_spread.x ) || !std::isfinite( calc_spread.y ) ) return {};
-			const auto direction = ( forward + ( left * calc_spread.x ) + ( up * calc_spread.y ) ).normalized( );
-			if ( !finite_vector( direction ) ) return {};
-			const auto ray_end = direction * m_ctx.range;
-
-			bool hit = false;
-			if ( is_capsule )
-			{
-				float fraction = 1.0f;
-				hit = ray_vs_capsule( shoot_position, ray_end, capsule_start, capsule_end, hitbox.radius, fraction );
-			}
-			else
-			{
-				auto inverse = bone.rotation; inverse.x = -inverse.x; inverse.y = -inverse.y; inverse.z = -inverse.z;
-				const auto origin = inverse.rotate_vector( shoot_position - bone.position ), ray = inverse.rotate_vector( ray_end );
-				float fraction{};
-				hit = segment_box( origin, ray, hitbox.mins, hitbox.maxs, fraction );
-			}
-
-			if ( hit )
-			{
-				++hits;
-			}
-		}
-
-		return static_cast<float>( hits ) / static_cast<float>( samples );
+		const auto probability = evaluate_shot(samples, 1.f,
+			[&](int sample) -> std::optional<velocity::game::spread_pattern> {
+				if ( no_spread ) {
+					velocity::game::spread_pattern zero; zero.count=m_ctx.num_bullets; return zero;
+				}
+				return calculate_pattern(sample,inaccuracy,spread,m_ctx.recoil_index,m_ctx.item_def_idx,m_ctx.num_bullets);
+			},
+			[&](int, int, const math::vector2& offset) -> std::optional<float> {
+				const auto direction=(forward+left*offset.x+up*offset.y).normalized();
+				if ( !finite_vector(direction) ) return {};
+				const auto delta=direction*m_ctx.range;
+				float fraction=1.f;
+				if ( is_capsule ) return ray_vs_capsule(shoot_position,delta,capsule_start,capsule_end,hitbox.radius,fraction) ? 1.f : 0.f;
+				auto inverse=bone.rotation; inverse.x=-inverse.x; inverse.y=-inverse.y; inverse.z=-inverse.z;
+				return segment_box(inverse.rotate_vector(shoot_position-bone.position),inverse.rotate_vector(delta),
+					hitbox.mins,hitbox.maxs,fraction) ? 1.f : 0.f;
+			});
+		return probability ? std::optional{probability->chance} : std::nullopt;
 	}
 
 	std::optional<math::vector3> shared::find_spread_correction( const math::vector3& aim_angle, int tick ) const
@@ -951,8 +939,8 @@ namespace features::combat {
 		if ( velocity::game::latest_convars( ).weapon_accuracy_nospread.value_or( false ) )
 			return math::vector3{ aim_angle.x, aim_angle.y, 0.f };
 		if ( !std::isfinite( inaccuracy ) || !std::isfinite( spread ) || !std::isfinite( recoil ) || inaccuracy < 0.f || spread < 0.f ) return {};
-		const auto mode = m_ctx.item_def_idx == 64 ? memory::safe_read<int>( m_ctx.weapon + combat_offset( { "C_CSWeaponBase", "m_weaponMode" } ) ) : std::optional<int>{ 0 };
-		if ( !mode ) return {};
+		const auto mode = memory::safe_read<int>( m_ctx.weapon + combat_offset( { "C_CSWeaponBase", "m_weaponMode" } ) );
+		if ( !mode || *mode < 0 || *mode > 1 ) return {};
 		return invert_spread( aim_angle, tick,
 			[]( const math::vector3& angles, int shot_tick ) { return velocity::game::native_spread_seed( angles, shot_tick ); },
 			[&]( std::uint32_t seed ) { return velocity::game::native_calculate_spread( static_cast<int>( seed ), inaccuracy,
@@ -1092,65 +1080,66 @@ namespace features::combat {
 		return segment_capsule( ray_origin, ray_dir, capsule_a, capsule_b, radius, out_fraction );
 	}
 
-	void shared::apply_backtrack( proto::csgo_usercmd_pb& user_cmd, const lagcomp::record& rec, int target_ent_index )
+	void shared::apply_backtrack( proto::csgo_usercmd_pb& user_cmd, const lagcomp::record& rec, int target_ent_index,
+		const shoot_history::eye_candidate& source_eye )
 	{
-		if ( rec.current_pose || rec.extrapolated ) return;
+		const bool rewind = !rec.current_pose && !rec.extrapolated;
 		constexpr float tick_interval = 0.015625f;
-		const float exact_ticks = rec.simulation_time / tick_interval;
-		const int target_tick = static_cast<int>( std::floor( exact_ticks ) );
-		const float target_frac = exact_ticks - static_cast<float>( target_tick );
+		const auto time = split_record_time(rec.simulation_time, tick_interval);
+		if ( !time ) return;
 
 		const int history_size = user_cmd.input_history_size( );
-		// Only the firing sample rewinds the target; the shooter keeps its own clock.
 		if ( history_size <= 0 ) return;
-		auto* entry = user_cmd.mutable_input_history( history_size - 1 );
-		if ( !entry ) return;
+		const auto player_time = source_eye.is_uninterpolated || source_eye.player_tick <= 0
+			? std::optional<record_time>{}
+			: tick_add( record_time{ source_eye.player_tick, source_eye.player_frac },
+				source_eye.lerp_ticks_int, source_eye.lerp_ticks_frac );
 
-		entry->set_render_tick_count( target_tick + 1 );
-		entry->set_render_tick_fraction( target_frac );
-
-		if ( target_ent_index > 0 ) entry->set_target_ent_index( target_ent_index );
-
-		const int dst_tick = target_tick + ( target_frac > 0.0f ? 1 : 0 );
-		if ( auto* interp0 = entry->mutable_sv_interp0( ) )
+		math::vector3 head_pos{};
+		bool have_head = false;
+		if ( rewind )
 		{
-			interp0->set_src_tick( target_tick );
-			interp0->set_dst_tick( dst_tick );
-			interp0->set_frac( target_frac );
-		}
-		if ( auto* interp1 = entry->mutable_sv_interp1( ) )
-		{
-			interp1->set_src_tick( target_tick );
-			interp1->set_dst_tick( dst_tick );
-			interp1->set_frac( target_frac );
-		}
-		if ( auto* cl_interp = entry->mutable_cl_interp( ) )
-		{
-			cl_interp->set_frac( 0.0f );
+			const auto hitboxes = velocity::game::query_hitboxes( rec.game_scene_node );
+			const auto head = std::find_if( hitboxes.begin( ), hitboxes.end( ), []( const auto& box ) { return box.index == 0; } );
+			have_head = head != hitboxes.end( ) && head->bone >= 0 && head->bone < rec.bone_count;
+			if ( have_head ) head_pos = rec.bones[ head->bone ].position;
 		}
 
-		if ( auto* abs_pos = entry->mutable_target_abs_pos_check( ) )
+		// The server may resolve the attack from any entry in the command's input
+		// history (subtick timing / attack-start index). Stamp every entry with the
+		// same record tick, interpolated player clock and target checks so no
+		// entry blends toward the un-rewound live pose.
+		for ( int i = 0; i < history_size; ++i )
 		{
-			abs_pos->set_x( rec.origin.x );
-			abs_pos->set_y( rec.origin.y );
-			abs_pos->set_z( rec.origin.z );
-		}
+			auto* entry = user_cmd.mutable_input_history( i );
+			if ( !entry ) continue;
 
-		if ( auto* abs_ang = entry->mutable_target_abs_ang_check( ) )
-		{
-			abs_ang->set_x( rec.rotation.x );
-			abs_ang->set_y( rec.rotation.y );
-			abs_ang->set_z( rec.rotation.z );
-		}
+			write_record_time( *entry, *time, player_time );
 
-		const auto hitboxes = velocity::game::query_hitboxes( rec.game_scene_node );
-		const auto head = std::find_if( hitboxes.begin( ), hitboxes.end( ), []( const auto& box ) { return box.index == 0; } );
-		if ( head != hitboxes.end( ) && head->bone >= 0 && head->bone < rec.bone_count )
-		{
-			if ( auto* position = entry->mutable_target_head_pos_check( ) )
+			if ( !rewind ) continue;
+
+			if ( target_ent_index > 0 ) entry->set_target_ent_index( target_ent_index );
+
+			if ( auto* abs_pos = entry->mutable_target_abs_pos_check( ) )
 			{
-				const auto& bone = rec.bones[ head->bone ];
-				position->set_x( bone.position.x ); position->set_y( bone.position.y ); position->set_z( bone.position.z );
+				abs_pos->set_x( rec.origin.x );
+				abs_pos->set_y( rec.origin.y );
+				abs_pos->set_z( rec.origin.z );
+			}
+
+			if ( auto* abs_ang = entry->mutable_target_abs_ang_check( ) )
+			{
+				abs_ang->set_x( rec.rotation.x );
+				abs_ang->set_y( rec.rotation.y );
+				abs_ang->set_z( rec.rotation.z );
+			}
+
+			if ( have_head )
+			{
+				if ( auto* position = entry->mutable_target_head_pos_check( ) )
+				{
+					position->set_x( head_pos.x ); position->set_y( head_pos.y ); position->set_z( head_pos.z );
+				}
 			}
 		}
 	}
