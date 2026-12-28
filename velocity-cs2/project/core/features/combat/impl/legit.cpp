@@ -100,7 +100,7 @@ namespace features::combat {
 				{
 					const auto compensated = sane_angle( view - *punch );
 					if ( !silent_only ) result.camera = compensated;
-					if ( !silent_only || manual_fire || attack ) result.shot_angles = compensated;
+					if ( manual_fire || attack ) result.shot_angles = compensated;
 				}
 				return result;
 			}
@@ -124,7 +124,7 @@ namespace features::combat {
 			if ( recoil || angle_delta( corrected, view ).length_sqr( ) > .000001f )
 			{
 				if ( !silent_only ) result.camera = corrected;
-				if ( !silent_only || manual_fire || attack ) result.shot_angles = corrected;
+				if ( manual_fire || attack ) result.shot_angles = corrected;
 			}
 
 			return result;
@@ -229,7 +229,6 @@ namespace features::combat {
 		std::uint32_t selected_handle=0;
 		const weapon_options* active_config=nullptr;
 		const auto report = [&](const char* reason, legit_plan plan) {
-#if defined(VELOCITY_DEVELOPMENT)
 			static thread_local auto next=std::chrono::steady_clock::time_point{};
 			const auto now=std::chrono::steady_clock::now();
 			if ( now >= next ) {
@@ -240,8 +239,7 @@ namespace features::combat {
 					active_config ? active_config->fov : 0.f,players_seen,valid_poses,damage_contexts,selected_handle,
 					int(plan.camera.has_value()),int(plan.shot_angles.has_value()),int(plan.attack));
 			}
-#endif
-			(void)reason; (void)players_seen; (void)valid_poses; (void)damage_contexts; (void)selected_handle; (void)active_config;
+
 			return plan;
 		};
 		const auto first_weapon = cstypes::weapon_type::pistol;
@@ -307,7 +305,7 @@ namespace features::combat {
 				} else result.camera = sane_angle( result.camera.value_or( reference ) - rcs_punch );
 			}
 			if ( releasing && !use_silent && !result.camera ) result.camera = reference;
-			if ( (primary || standalone || releasing) && result.camera && !use_silent )
+			if ( (manual_fire || attack) && (primary || standalone) && result.camera && !use_silent )
 			{
 				result.shot_angles = result.camera;
 			}

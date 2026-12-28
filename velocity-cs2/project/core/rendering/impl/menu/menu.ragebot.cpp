@@ -40,32 +40,13 @@ namespace rendering {
 
 		xui::layout::set_cursor( content_x - wx, body_y - wy );
 
-		if ( xui::begin_child( "##ragebot_aimbot", col_w ) )
+		const auto heading = []( std::string_view label ) {
+			xui::layout::separator();
+			xui::text(label, xui::ctx().style.text);
+		};
+		if ( xui::begin_child( "##ragebot_aimbot", col_w, this->m_body_h, true ) )
 		{
 			xui::checkbox( "enabled", rb.enabled );
-			if ( xui::begin_popup( "##ragebot_enabled_popup", 220.0f ) )
-			{
-				xui::checkbox( "backtrack", rb.backtrack );
-				if ( xui::begin_popup( "##backtrack_settings", 220.0f ) )
-				{
-					int ticks = std::clamp( int( std::lround( rb.backtrack_limit_ms.value / settings::combat::ragebot::history_tick_ms ) ),
-						settings::combat::ragebot::history_min_ticks, settings::combat::ragebot::history_max_ticks );
-					const auto format = std::string{ "%d ticks (~" } + std::to_string( int( std::lround( ticks * settings::combat::ragebot::history_tick_ms ) ) ) + " ms)";
-					if ( xui::slider_int( "limit", ticks, settings::combat::ragebot::history_min_ticks, settings::combat::ragebot::history_max_ticks, format ) )
-						rb.backtrack_limit_ms.value = int( std::lround( ticks * settings::combat::ragebot::history_tick_ms ) );
-					xui::end_popup( );
-				}
-				xui::checkbox( "extrapolation", lg.extrapolation );
-				if ( xui::begin_popup( "##extrapolation_settings", 220.0f ) )
-				{
-					const auto ticks = std::clamp( lg.max_extrapolate_ticks.value, 0, settings::combat::ragebot::history_max_ticks );
-					const auto format = std::string{ "%d ticks (~" } + std::to_string( int( std::lround( ticks * settings::combat::ragebot::history_tick_ms ) ) ) + " ms)";
-					xui::slider_int( "predict", lg.max_extrapolate_ticks, 0, settings::combat::ragebot::history_max_ticks, format );
-					xui::end_popup( );
-				}
-				xui::slider_int( "fire delay", rb.fire_delay_ms, 0, 1000, "%d ms" );
-				xui::end_popup( );
-			}
 			xui::checkbox( "silent", wg.silent );
 			xui::checkbox( "nospread", wg.no_spread );
 
@@ -104,24 +85,41 @@ namespace rendering {
 				xui::end_popup( );
 			}
 
-			xui::end_child( );
-		}
-
-		if ( xui::begin_child( "##ragebot_extras", col_w, 190.0f, true ) )
-		{
+			heading("targeting");
+			xui::multicombo( "hitboxes", wg.hitboxes, detail::hitbox_names, 6 );
 			xui::checkbox( "force bodyaim", wg.body_aim );
+			xui::slider_float( "pointscale", wg.pointscale, 0.0f, 100.0f, "%.0f%%" );
 			xui::checkbox( "dynamic point scale", wg.dynamic_pointscale );
 			xui::checkbox( "debug multipoints", wg.debug_multipoints );
-			xui::slider_float( "pointscale", wg.pointscale, 0.0f, 100.0f, "%.0f%%" );
-			xui::multicombo( "hitboxes", wg.hitboxes, detail::hitbox_names, 6 );
 
 			xui::end_child( );
 		}
 
 		xui::layout::set_cursor( right_x - wx, body_y - wy );
 
-		if ( xui::begin_child( "##ragebot_antiaim", col_w ) )
+		if ( xui::begin_child( "##ragebot_timing", col_w, this->m_body_h, true ) )
 		{
+			xui::checkbox( "backtrack", rb.backtrack );
+			if ( xui::begin_popup( "##backtrack_settings", 220.0f ) )
+			{
+				int ticks = std::clamp( int( std::lround( rb.backtrack_limit_ms.value / settings::combat::ragebot::history_tick_ms ) ),
+					settings::combat::ragebot::history_min_ticks, settings::combat::ragebot::history_max_ticks );
+				const auto format = std::string{ "%d ticks (~" } + std::to_string( int( std::lround( ticks * settings::combat::ragebot::history_tick_ms ) ) ) + " ms)";
+				if ( xui::slider_int( "limit", ticks, settings::combat::ragebot::history_min_ticks, settings::combat::ragebot::history_max_ticks, format ) )
+					rb.backtrack_limit_ms.value = int( std::lround( ticks * settings::combat::ragebot::history_tick_ms ) );
+				xui::end_popup( );
+			}
+			xui::checkbox( "extrapolation", lg.extrapolation );
+			if ( xui::begin_popup( "##extrapolation_settings", 220.0f ) )
+			{
+				const auto ticks = std::clamp( lg.max_extrapolate_ticks.value, 0, settings::combat::lagcomp_settings::max_prediction_ticks );
+				const auto format = std::string{ "%d ticks (~" } + std::to_string( int( std::lround( ticks * settings::combat::ragebot::history_tick_ms ) ) ) + " ms)";
+				xui::slider_int( "prediction limit", lg.max_extrapolate_ticks, 0, settings::combat::lagcomp_settings::max_prediction_ticks, format );
+				xui::end_popup( );
+			}
+			xui::slider_int( "fire delay", rb.fire_delay_ms, 0, 1000, "%d ms" );
+
+			heading("anti-aim");
 			xui::checkbox( "anti aim", aa.enabled );
 
 			xui::combo( "pitch", aa.pitch.value, detail::pitch_items, 3 );
@@ -163,11 +161,7 @@ namespace rendering {
 				xui::end_popup( );
 			}
 
-			xui::end_child( );
-		}
-
-		if ( xui::begin_child( "##ragebot_otherbots", col_w ) )
-		{
+			heading("other weapons");
 			xui::checkbox( "auto revolver", autos.revolver );
 			if ( xui::begin_popup( "##revolver_mode", 220.f ) ) {
 				constexpr const char* modes[]{"primary", "secondary"};
@@ -190,11 +184,7 @@ namespace rendering {
 				xui::end_popup( );
 			}
 
-			xui::end_child( );
-		}
-
-		if ( xui::begin_child( "##ragebot_peek", col_w ) )
-		{
+			heading("peek assistance");
 			xui::checkbox( "quick peek assist", qp.enabled );
 			if ( xui::begin_popup( "##qp_colors", 220.0f ) )
 			{

@@ -1,7 +1,6 @@
 // ================================================================================
 // Velocity CS2 Lagcomp Extrapolation — Reworked Kinematic + Step-Up + Gap-Gated
-// Only extrapolates when the target actually has a simulation gap (choke/lag)
-// or lagcomp break; models ground/air acceleration, curved airstrafe yaw,
+// Extrapolates bounded stalls between observed simulation updates; models ground/air acceleration, curved airstrafe yaw,
 // estimated stair stepping and gravity/wall-slide collisions.
 // ================================================================================
 
@@ -138,20 +137,21 @@ namespace features::combat {
 			return std::nullopt;
 		}
 
-		const auto configured_max = std::clamp( settings::g_combat.m_lagcomp.max_extrapolate_ticks.value, 0, 8 );
+		const auto configured_max = std::clamp( settings::g_combat.m_lagcomp.max_extrapolate_ticks.value, 0, settings::combat::lagcomp_settings::max_prediction_ticks );
 		if ( configured_max <= 0 )
 		{
 			return std::nullopt;
 		}
 
 		auto it = this->m_records.find( pawn );
-		if ( it == this->m_records.end( ) || it->second.empty( ) )
+		if ( it == this->m_records.end( ) || it->second.updates.empty( ) )
 		{
 			return std::nullopt;
 		}
 
-		const auto& latest = it->second.front( );
-		if ( !latest.is_valid( ) )
+		const auto& updates = it->second.updates;
+		const auto& latest = updates.front();
+		if ( !latest.valid || !it->second.live.valid )
 		{
 			return std::nullopt;
 		}
@@ -188,13 +188,13 @@ namespace features::combat {
 		// Estimate smooth yaw curvature (airstrafing / turning) and speed trend (accelerating vs braking)
 		float direction_change = 0.0f;
 		float speed_delta_per_tick = 0.0f;
-		const bool has_prev_rec = ( it->second.size( ) > 1 && it->second[ 1 ].valid );
+		const bool has_prev_rec = ( updates.size() > 1 && updates[1].valid );
 		if ( has_prev_rec || latest.has_prev_kinematics )
 		{
-			const math::vector3 prev_vel = has_prev_rec ? it->second[ 1 ].velocity : latest.prev_velocity;
-			const float prev_sim = has_prev_rec ? it->second[ 1 ].simulation_time : latest.prev_sim_time;
+			const math::vector3 prev_vel = has_prev_rec ? updates[1].velocity : latest.prev_velocity;
+			const float prev_sim = has_prev_rec ? updates[1].simulation_time : latest.prev_sim_time;
 			const float dt = latest.simulation_time - prev_sim;
-			if ( dt > 0.001f && dt < 0.25f )
+			if ( finite_vector(prev_vel) && dt > 0.001f && dt < 0.25f )
 			{
 				const float dt_ticks = dt / cstypes::tick_interval;
 				const float prev_speed = std::hypot( prev_vel.x, prev_vel.y );

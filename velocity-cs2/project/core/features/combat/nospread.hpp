@@ -1,4 +1,5 @@
 #pragma once
+#include <core/features/combat/shot_angles.hpp>
 #include <utilities/math/math.hpp>
 #include <cmath>
 #include <cstdint>
@@ -6,9 +7,27 @@
 
 namespace features::combat {
 	template<class Seed, class Spread>
-	std::optional<math::vector3> invert_spread( const math::vector3& aim, int tick, Seed seed_for, Spread spread_for )
+	std::optional<math::vector3> invert_spread( const math::vector3& aim, int tick, Seed seed_for, Spread spread_for, const std::optional<math::vector3>& punch = {} )
 	{
 		if ( tick <= 0 || !std::isfinite( aim.x ) || !std::isfinite( aim.y ) || !std::isfinite( aim.z ) ) return {};
+		math::vector3 desired{};
+		math::helpers::angle_vectors_left(aim, &desired);
+		const auto accepts = [&](const math::vector3& candidate, std::uint32_t seed, const math::vector2& spread) {
+			auto bullet = candidate;
+			if ( punch )
+			{
+				const auto wire = make_shot_angles(candidate, *punch);
+				if ( !wire ) return false;
+				bullet = wire->bullet;
+			}
+			if ( seed_for(bullet, tick) != seed ) return false;
+			math::vector3 forward{}, left{}, up{};
+			math::helpers::angle_vectors_left(bullet, &forward, &left, &up);
+			const auto ray = (forward + left * spread.x + up * spread.y).normalized();
+			// Require the emitted first pellet to point at the intended ray,
+			// with a small tolerance for the float angle round trip.
+			return (ray - desired).length_sqr() <= 1.0e-10f;
+		};
 		for ( int i = 0; i < 720; ++i )
 		{
 			const auto seed = seed_for( math::vector3{ float( i ) * .5f, aim.y, 0.f }, tick );
@@ -18,12 +37,12 @@ namespace features::combat {
 			auto corrected = aim;
 			corrected.x += math::helpers::rad_to_deg( std::atan( std::hypot( spread->x, spread->y ) ) );
 			corrected.z = -math::helpers::rad_to_deg( std::atan2( spread->x, spread->y ) );
-			if ( corrected.x >= -89.f && corrected.x <= 89.f && seed_for( corrected, tick ) == seed ) return corrected;
+			if ( corrected.x >= -89.f && corrected.x <= 89.f && accepts(corrected, *seed, *spread) ) return corrected;
 			// The opposite pitch and a half-turn of roll produce the same
 			// compensated direction, but can land in another seed bucket.
 			corrected.x = aim.x - math::helpers::rad_to_deg( std::atan( std::hypot( spread->x, spread->y ) ) );
 			corrected.z = std::remainder( corrected.z + 180.f, 360.f );
-			if ( corrected.x >= -89.f && corrected.x <= 89.f && seed_for( corrected, tick ) == seed ) return corrected;
+			if ( corrected.x >= -89.f && corrected.x <= 89.f && accepts(corrected, *seed, *spread) ) return corrected;
 		}
 		// A fixed yaw does not always have a seed-consistent solution. Try
 		// neighboring half-degree seed buckets and solve pitch and roll so the
@@ -61,7 +80,7 @@ namespace features::combat {
 					const double up = ( std::sin( pitch ) * a - std::cos( pitch ) * b ) * scale;
 					const float roll = float( std::atan2( sy * left - sx * up, sx * left + sy * up ) * degrees );
 					const math::vector3 corrected{ float( pitch * degrees ), yaw, roll };
-					if ( seed_for( corrected, tick ) == seed ) return corrected;
+					if ( accepts(corrected, *seed, *spread) ) return corrected;
 				}
 			}
 		}

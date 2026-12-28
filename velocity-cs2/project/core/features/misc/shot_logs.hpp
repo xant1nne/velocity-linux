@@ -11,6 +11,7 @@
 #include <format>
 #include <core/systems/hitboxes.hpp>
 #include <core/features/misc/shot_geometry.hpp>
+#include <utilities/debug_log.hpp>
 
 namespace features::misc {
 	class shot_log_queue {
@@ -71,6 +72,7 @@ namespace features::misc {
 			std::lock_guard lock( mutex_ );
 			for ( auto& s : shots_ ) if ( s.command == command ) {
 				s.committed = success;
+				if (s.geometry.valid) velocity::debug::log("[rage] commit command=%d accepted=%d",command,int(success));
 				return;
 			}
 		}
@@ -92,6 +94,7 @@ namespace features::misc {
 			{
 				if ( !it->committed || it->fire_id || it->reported || now - it->time >= std::chrono::milliseconds( 350 ) ) continue;
 				it->fire_id = fire_id_;
+				if (it->geometry.valid) velocity::debug::log("[rage] weapon_fire command=%d",it->command);
 				return;
 			}
 		}
@@ -105,7 +108,11 @@ namespace features::misc {
 			auto* shot = active_shot( now );
 			if ( !shot ) return;
 
-			if ( shot->impact_time == clock::time_point{} ) shot->impact_time = now;
+			if ( shot->impact_time == clock::time_point{} ) {
+				shot->impact_time = now;
+				if (shot->geometry.valid)
+					velocity::debug::log("[rage] bullet_impact command=%d position=(%.2f, %.2f, %.2f)",shot->command,point.x,point.y,point.z);
+			}
 			const auto distance = shot->geometry.valid ? ( point - shot->geometry.target ).length_sqr( ) : 0.f;
 			if ( std::isfinite( distance ) && distance < shot->impact_distance )
 			{
@@ -122,12 +129,14 @@ namespace features::misc {
 				}
 			}
 		}
-		hurt_result hurt( std::uintptr_t target, int actual )
+		hurt_result hurt( std::uintptr_t target, int actual, int damage, int remaining_health )
 		{
 			std::lock_guard lock( mutex_ );
 			if ( auto* it = active_shot( clock::now( ) ); it && it->target == target )
 			{
 				it->hurt = true;
+				if (it->geometry.valid)
+					velocity::debug::log("[rage] player_hurt command=%d hitgroup=%d damage=%d remaining_hp=%d",it->command,actual,damage,remaining_health);
 				const char* reason = "unknown";
 				if ( it->expected != actual ) {
 					if ( it->geometry.prediction_error ) reason = "prediction error";

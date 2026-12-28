@@ -483,7 +483,7 @@ namespace features::misc {
 	{
 		const auto options = m_options.load( std::memory_order_acquire );
 		const bool want_shockwave = settings::g_misc.m_post_process.kill_shockwave.enabled.value;
-		if ( !m_ready || ( !( options & ( 61 | 2048 | 4096 ) ) && !want_shockwave ) || !client )
+		if ( !m_ready || !client )
 		{
 			return;
 		}
@@ -502,7 +502,9 @@ namespace features::misc {
 		const auto victim_pawn = memory::safe_read<std::uint32_t>( victim + layout->pawn_handle );
 		const auto pawn = victim_pawn ? entities->by_handle( *victim_pawn ) : std::nullopt;
 		if ( !pawn || memory::safe_read<std::uintptr_t>( pawn->object ) != layout->pawn_vtable ) return;
-		const auto shot_result = g_shot_logs.hurt( pawn->object, data.get_int( m_hitgroup ) );
+		const auto damage = data.get_int( m_damage );
+		const auto shot_result = g_shot_logs.hurt( pawn->object, data.get_int( m_hitgroup ), damage, data.get_int( m_health, -1 ) );
+		if ( !( options & ( 61 | 2048 | 4096 ) ) && !want_shockwave ) return;
 		const auto victim_team = memory::safe_read<std::uint8_t>( pawn->object + layout->team );
 		if ( !victim_team || ( ( options & 2 ) && local->team == *victim_team ) ) return;
 		const auto node = memory::safe_read<std::uintptr_t>( pawn->object + layout->scene ).value_or( 0 );
@@ -510,7 +512,6 @@ namespace features::misc {
 		const auto eye = velocity::game::read_eye_position( *pawn );
 		const auto time = local->current_time;
 		if ( !time ) return;
-		const auto damage = data.get_int( m_damage );
 		const bool show_marker = ( options & 1 ) && origin && eye;
 		const auto position = show_marker ? *origin + ( *eye - *origin ) * .75f : math::vector3{ };
 		const bool is_kill = data.get_int( m_health, 1 ) <= 0;

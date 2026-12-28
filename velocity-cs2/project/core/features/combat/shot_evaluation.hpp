@@ -19,13 +19,18 @@ namespace features::combat {
 	// that shot; an unreadable sample invalidates the estimate, not a miss.
 	template<class Pattern, class Damage>
 	std::optional<shot_probability> evaluate_shot( int samples, float minimum_damage,
-		Pattern&& pattern_for, Damage&& damage_for, float health=std::numeric_limits<float>::infinity() )
+		Pattern&& pattern_for, Damage&& damage_for, float health=std::numeric_limits<float>::infinity(), std::optional<int> successes_needed = {} )
 	{
-		if ( samples < 1 || samples > 256 || !std::isfinite(minimum_damage) || minimum_damage <= 0.f ) return {};
-		if ( std::isnan(health) || health <= 0.f ) return {};
+		if ( samples < 1 || samples > 256 || !std::isfinite(minimum_damage) || minimum_damage < 0.f ) return {};
+		if ( std::isnan(health) || health <= 0.f ||
+			(successes_needed && (*successes_needed < 0 || *successes_needed > samples)) ) return {};
 		shot_probability result;
 		double total = 0., effective_total=0.;
 		for ( int seed = 0; seed < samples; ++seed ) {
+			// Gate-only callers need a proof of passing or failing the complete
+			// set. Ranking callers still consume every sample and its damage.
+			if ( successes_needed && (result.successes >= *successes_needed ||
+				result.successes + samples - seed < *successes_needed) ) return result;
 			const auto pattern = pattern_for(seed);
 			if ( !pattern || pattern->count < 1 || pattern->count > velocity::game::spread_pattern::capacity ) return {};
 			double damage = 0.;
@@ -36,7 +41,7 @@ namespace features::combat {
 				if ( !value || !std::isfinite(*value) || *value < 0.f ) return {};
 				damage += *value;
 			}
-			if ( damage >= minimum_damage ) ++result.successes;
+			if ( damage > 0. && damage >= minimum_damage ) ++result.successes;
 			if ( damage >= health ) ++result.kills;
 			total += damage;
 			effective_total += std::min(damage,double(health));
@@ -55,6 +60,7 @@ namespace features::combat {
 		float chance{}, expected_damage{}, fov{};
 		int tick{};
 		float lethal_chance{};
+		bool extrapolated{};
 		[[nodiscard]] bool valid() const {
 			return std::isfinite(chance) && chance >= 0.f && chance <= 1.f &&
 				std::isfinite(expected_damage) && expected_damage >= 0.f && std::isfinite(fov) && fov >= 0.f &&
@@ -65,11 +71,9 @@ namespace features::combat {
 	{
 		if ( !a.valid() ) return false;
 		if ( !b.valid() ) return true;
-		// Compare actual shot quality first; a live collision pose is only a
-		// tie-breaker. Letting observed outrank lethal/chance disables backtrack
-		// and extrapolation whenever the live pose has any passing geometry hit.
-		return std::tuple(a.passes, a.lethal, a.lethal_chance, a.expected_damage, a.chance, a.observed, a.direct, a.center, -a.fov, a.tick) >
-			std::tuple(b.passes, b.lethal, b.lethal_chance, b.expected_damage, b.chance, b.observed, b.direct, b.center, -b.fov, b.tick);
+		// Treat a predicted pose as a fallback behind passing observed records.
+		return std::tuple(a.passes, !a.extrapolated, a.lethal, a.lethal_chance, a.expected_damage, a.chance, a.observed, a.direct, a.center, -a.fov, a.tick) >
+			std::tuple(b.passes, !b.extrapolated, b.lethal, b.lethal_chance, b.expected_damage, b.chance, b.observed, b.direct, b.center, -b.fov, b.tick);
 	}
 	// Unevaluated ranks are unobstructed upper bounds. Refine the leading
 	// bound until the leader has an actual result; no fixed top-K cut-off.

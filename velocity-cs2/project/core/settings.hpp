@@ -299,8 +299,9 @@ namespace settings {
 		} m_duckpeek{ };
 
 		struct lagcomp_settings {
+			static constexpr int max_prediction_ticks = 8;
 			xui::setting extrapolation{ true, { }, "extrapolation", "ragebot" };
-			config::val<int> max_extrapolate_ticks{ 8, "ragebot", "max extrapolate ticks" };
+			config::val<int> max_extrapolate_ticks{ max_prediction_ticks, "ragebot", "max extrapolate ticks" };
 		} m_lagcomp{ };
 
 		struct zeusbot {

@@ -105,7 +105,11 @@ namespace features::combat {
 
 		private:
 			// Owned by the command callback; record pointers stay valid until the next run().
-			std::unordered_map<std::uintptr_t, std::deque<record>> m_records{ };
+			struct target_history {
+				record live{};
+				std::deque<record> updates;
+			};
+			std::unordered_map<std::uintptr_t, target_history> m_records{ };
 		};
 
 		class penetration {
@@ -131,6 +135,8 @@ namespace features::combat {
 				bool damage_known{};
 				std::array<hitbox_geometry,20> geometry{};
 				int geometry_count{};
+				math::vector3 bounds_min{}, bounds_max{};
+				bool has_bounds{};
 				std::uintptr_t target_pawn{ 0 };
 				int target_armor{ 0 };
 				int target_team{ 0 };
@@ -156,7 +162,7 @@ namespace features::combat {
 
 			[[nodiscard]] run_context prepare_target( std::uintptr_t target_pawn, lagcomp::record* record ) const;
 			// A zero-damage result is a measured miss/block; nullopt is unavailable.
-			[[nodiscard]] std::optional<result> evaluate( const math::vector3& start, const math::vector3& end, const run_context& ctx, std::uintptr_t local_pawn, int local_team, std::uint64_t mask = 0x1c3003, std::uint8_t layer = 4, float minimum_damage = 0.f, int required_hitgroup = -1, velocity::game::trace_line_batch* line_batch = nullptr, bool trace_world = true ) const;
+			[[nodiscard]] std::optional<result> evaluate( const math::vector3& start, const math::vector3& end, const run_context& ctx, std::uintptr_t local_pawn, int local_team, std::uint64_t mask = 0x1c3003, std::uint8_t layer = 4, float minimum_damage = 0.f, int required_hitgroup = -1, velocity::game::trace_line_batch* line_batch = nullptr, bool trace_world = true, bool confirm_live_hit = false ) const;
 			[[nodiscard]] bool run( const math::vector3& start, const math::vector3& end, const run_context& ctx, std::uintptr_t local_pawn, int local_team, result& out, std::uint64_t mask = 0x1c3003, std::uint8_t layer = 4, float minimum_damage = 0.f, int required_hitgroup = -1, velocity::game::trace_line_batch* line_batch = nullptr ) const;
 			[[nodiscard]] bool can( const math::vector3& start, const math::vector3& direction, float& out_damage, const velocity::game::local_player& local ) const;
 			[[nodiscard]] float get_max_damage( int hitgroup, int target_armor, bool has_helmet, int target_team ) const;
@@ -179,11 +185,6 @@ namespace features::combat {
 
 			struct eye_candidate {
 				math::vector3 position{ };
-				int player_tick{ 0 };
-				float player_frac{ 0.0f };
-				int lerp_ticks_int{ 0 };
-				float lerp_ticks_frac{ 0.0f };
-				bool is_uninterpolated{ false };
 			};
 
 			struct eye_candidates {
@@ -197,8 +198,6 @@ namespace features::combat {
 			[[nodiscard]] int client_tick( ) const { return this->m_client_tick; }
 			[[nodiscard]] float client_tick_frac( ) const { return this->m_client_tick_frac; }
 			[[nodiscard]] int server_tick( ) const { return this->m_server_tick; }
-			[[nodiscard]] int lerp_ticks_int( ) const { return this->m_lerp_ticks_int; }
-			[[nodiscard]] float lerp_ticks_frac( ) const { return this->m_lerp_ticks_frac; }
 			[[nodiscard]] int count( ) const { return this->m_count; }
 			[[nodiscard]] int oldest_tick( ) const { return this->m_count > 0 ? this->m_entries[ 0 ].tick : -1; }
 			[[nodiscard]] int newest_tick( ) const { return this->m_count > 0 ? this->m_entries[ this->m_count - 1 ].tick : -1; }
@@ -209,8 +208,6 @@ namespace features::combat {
 			int m_client_tick{ 0 };
 			float m_client_tick_frac{ 0.0f };
 			int m_server_tick{ 0 };
-			int m_lerp_ticks_int{ 0 };
-			float m_lerp_ticks_frac{ 0.0f };
 		};
 
 		struct context {
@@ -253,8 +250,8 @@ namespace features::combat {
 		[[nodiscard]] math::vector3 get_aim_punch( std::uintptr_t local_pawn ) const;
 		// nullopt means the estimate is unavailable, not a measured 0% chance.
 		[[nodiscard]] std::optional<float> calculate_hitchance( const math::vector3& shoot_position, const math::vector3& aim_angle, const velocity::game::hitbox_entry& hitbox, const velocity::game::bone_data& bone, float inaccuracy, float spread, int samples = 256 ) const;
-		[[nodiscard]] std::optional<math::vector3> find_spread_correction( const math::vector3& aim_angle, int tick ) const;
-		[[nodiscard]] std::optional<math::vector3> find_spread_correction( const math::vector3& aim_angle, int tick, float inaccuracy, float spread, float recoil ) const;
+		[[nodiscard]] std::optional<math::vector3> find_spread_correction( const math::vector3& aim_angle, int tick, const math::vector3& punch ) const;
+		[[nodiscard]] std::optional<math::vector3> find_spread_correction( const math::vector3& aim_angle, int tick, float inaccuracy, float spread, float recoil, const std::optional<math::vector3>& punch = {} ) const;
 		[[nodiscard]] math::vector3 get_eye_position( std::uintptr_t local_pawn ) const;
 		[[nodiscard]] math::vector3 get_shoot_position( ) const;
 		[[nodiscard]] math::vector3 get_interpolated_shoot_position( std::uintptr_t local_pawn, bool newest = false ) const;
@@ -268,8 +265,7 @@ namespace features::combat {
 
 		bool ray_vs_capsule( const math::vector3& ray_origin, const math::vector3& ray_dir, const math::vector3& capsule_a, const math::vector3& capsule_b, float radius, float& out_fraction ) const;
 
-		static void apply_backtrack( proto::csgo_usercmd_pb& user_cmd, const lagcomp::record& rec, int target_ent_index,
-			const shoot_history::eye_candidate& source_eye );
+		static void apply_backtrack( proto::input_history_entry& entry, const lagcomp::record& rec, int target_ent_index );
 
 	private:
 		context m_ctx{ };
@@ -402,7 +398,8 @@ namespace features::combat {
 		[[nodiscard]] target refine_aim_point( const target& original, const aim_context& ctx, float inaccuracy, float spread ) const;
 		[[nodiscard]] std::vector<target> rank_targets( const aim_context& ctx, const std::vector<scan_hit>& hits, float inaccuracy ) const;
 		[[nodiscard]] std::optional<shot_probability> assess_shot( const scan_hit& hit, const math::vector3& angles,
-			float inaccuracy, float spread, bool trace_world, std::optional<int> fixed_seed = {} ) const;
+			float inaccuracy, float spread, bool trace_world, std::optional<int> fixed_seed = {}, bool confirm_live_hit = false,
+			std::optional<int> successes_needed = {} ) const;
 		[[nodiscard]] float get_standing_inaccuracy( const velocity::game::local_player& local, const aim_context& ctx ) const;
 
 		[[nodiscard]] std::vector<scan_hit> scan_taser( const math::vector3& eye, const aim_context& ctx, std::vector<candidate>& candidates, const velocity::game::local_player& local ) const;

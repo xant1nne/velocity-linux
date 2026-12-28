@@ -14,6 +14,7 @@
 #include <core/systems/prediction.hpp>
 #include <core/systems/tracing.hpp>
 #include <core/systems/tracing_protocol.hpp>
+#include <core/systems/native_bullet_segments.hpp>
 #include <core/systems/player_discovery.hpp>
 #include <utilities/memory/memory.hpp>
 #include <utilities/math/math.hpp>
@@ -22,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <unordered_set>
 
 namespace features::combat {
@@ -93,8 +95,12 @@ namespace features::combat {
 				: velocity::game::execute_trace( *backend, {}, current, end, skip, mask, layer );
 			if ( !trace ) return {};
 			const bool obstruction = trace->all_solid || ( trace->hit && ( !target || trace->hit_entity != target ) );
+			// Historical penetration is disabled. A blocked ray is a failed
+			// sample under that policy, while an unreadable trace is unknown.
 			if ( obstruction && context && context->require_native_penetration &&
-				( !context->record || !context->record->current_pose || !context->record->pawn_handle || !target || !context->native_trace ) ) return {};
+				context->record && !context->record->current_pose ) return 0.f;
+			if ( obstruction && context && context->require_native_penetration &&
+				( !context->record || !context->record->pawn_handle || !target || !context->native_trace ) ) return {};
 			if ( obstruction && !penetrated && context && context->record && context->record->current_pose &&
 				context->record->pawn_handle && target )
 			{
@@ -188,6 +194,9 @@ namespace features::combat {
 		}
 
 		if (!record || record->bone_count<=0 || record->bone_count>128 || ctx.hitboxes.count<=0 || ctx.hitboxes.count>20) return ctx;
+		ctx.bounds_min = {INFINITY, INFINITY, INFINITY};
+		ctx.bounds_max = {-INFINITY, -INFINITY, -INFINITY};
+		bool bounded_geometry = true;
 		for (const auto& box:ctx.hitboxes) {
 			if (box.bone<0 || box.bone>=record->bone_count) return ctx;
 			const auto& bone=record->bones[box.bone];
@@ -201,7 +210,48 @@ namespace features::combat {
 			shape.position=bone.position; shape.mins=box.mins; shape.maxs=box.maxs;
 			shape.radius=box.radius; shape.index=box.index;
 			shape.inverse=rotation; shape.inverse.x=-rotation.x; shape.inverse.y=-rotation.y; shape.inverse.z=-rotation.z;
+
+			math::vector3 low{
+				std::min(shape.start.x,shape.end.x)-shape.radius,
+				std::min(shape.start.y,shape.end.y)-shape.radius,
+				std::min(shape.start.z,shape.end.z)-shape.radius
+			};
+			math::vector3 high{
+				std::max(shape.start.x,shape.end.x)+shape.radius,
+				std::max(shape.start.y,shape.end.y)+shape.radius,
+				std::max(shape.start.z,shape.end.z)+shape.radius
+			};
+			if ( shape.radius <= .001f )
+			{
+				// Bound the same inverse transform used by the box test. For
+				// a non-unit quaternion its smallest scale may be below one.
+				const double axis_sq = double(rotation.x)*rotation.x + double(rotation.y)*rotation.y + double(rotation.z)*rotation.z;
+				const double gain_sq = std::min(1., 1. + 4.*axis_sq*(axis_sq + double(rotation.w)*rotation.w - 1.));
+				if ( gain_sq < .5 )
+				{
+					bounded_geometry = false;
+					continue;
+				}
+				const math::vector3 corner{
+					std::max(std::abs(box.mins.x),std::abs(box.maxs.x)),
+					std::max(std::abs(box.mins.y),std::abs(box.maxs.y)),
+					std::max(std::abs(box.mins.z),std::abs(box.maxs.z))
+				};
+				const auto reach = float(corner.length() / std::sqrt(gain_sq));
+				const math::vector3 extent{reach,reach,reach};
+				low = bone.position - extent;
+				high = bone.position + extent;
+			}
+			// Include float rounding in the conservative broad phase.
+			const auto rounding = 8.f * std::numeric_limits<float>::epsilon() *
+				std::max({1.f,std::abs(low.x),std::abs(low.y),std::abs(low.z),std::abs(high.x),std::abs(high.y),std::abs(high.z)});
+			ctx.bounds_min = {std::min(ctx.bounds_min.x,low.x-rounding),
+				std::min(ctx.bounds_min.y,low.y-rounding),std::min(ctx.bounds_min.z,low.z-rounding)};
+			ctx.bounds_max = {std::max(ctx.bounds_max.x,high.x+rounding),
+				std::max(ctx.bounds_max.y,high.y+rounding),std::max(ctx.bounds_max.z,high.z+rounding)};
 		}
+		ctx.has_bounds = bounded_geometry && ctx.geometry_count > 1 && finite_vector(ctx.bounds_min) && finite_vector(ctx.bounds_max);
+
 		const auto armor=memory::safe_read<int>(target_pawn+combat_offset({"C_CSPlayerPawn","m_ArmorValue"}));
 		const auto team=memory::safe_read<std::uint8_t>(target_pawn+combat_offset({"C_BaseEntity","m_iTeamNum"}));
 		if (!armor || *armor<0 || !team || *team<2 || *team>3 || !m_weapon_data.valid) return ctx;
@@ -230,7 +280,7 @@ namespace features::combat {
 		return result && result->damage > 0.f;
 	}
 
-	std::optional<shared::penetration::result> shared::penetration::evaluate( const math::vector3& start, const math::vector3& end, const run_context& ctx, std::uintptr_t local_pawn, int local_team, std::uint64_t mask, std::uint8_t layer, float minimum_damage, int required_hitgroup, velocity::game::trace_line_batch* line_batch, bool trace_world ) const
+	std::optional<shared::penetration::result> shared::penetration::evaluate( const math::vector3& start, const math::vector3& end, const run_context& ctx, std::uintptr_t local_pawn, int local_team, std::uint64_t mask, std::uint8_t layer, float minimum_damage, int required_hitgroup, velocity::game::trace_line_batch* line_batch, bool trace_world, bool confirm_live_hit ) const
 	{
 		result out{};
 		if ( !ctx.damage_known || !m_weapon_data.valid || !ctx.record || !ctx.record->valid || ctx.record->bone_count <= 0 || ctx.record->bone_count > 128 ||
@@ -242,7 +292,11 @@ namespace features::combat {
 
 		const auto delta = end - start;
 		const auto distance = delta.length( );
-		if ( distance <= 0.001f || distance > std::nextafter(m_weapon_data.range,INFINITY) )
+		// A float endpoint formed at full weapon range can round outward when
+		// adding and subtracting world coordinates.
+		const auto rounding = 4.f * std::numeric_limits<float>::epsilon() *
+			std::max({m_weapon_data.range, std::abs(start.x), std::abs(start.y), std::abs(start.z)});
+		if ( !std::isfinite(distance) || distance <= 0.001f || distance - m_weapon_data.range > rounding )
 		{
 			return {};
 		}
@@ -252,6 +306,8 @@ namespace features::combat {
 		float closest_hitbox_fraction = 1.0f;
 
 		if (ctx.geometry_count<=0 || ctx.geometry_count>20) return {};
+		float bounds_fraction = 1.f;
+		if ( ctx.has_bounds && !segment_box(start,delta,ctx.bounds_min,ctx.bounds_max,bounds_fraction) ) return out;
 		for (int i=0;i<ctx.geometry_count;++i) {
 			float fraction=1.f;
 			if (ctx.geometry[i].intersect(start,delta,fraction) && fraction<=closest_hitbox_fraction) {
@@ -264,16 +320,34 @@ namespace features::combat {
 			return out;
 		}
 
-		const auto hitgroup = velocity::game::hitgroup_from_hitbox( actual_hitbox );
-		if ( required_hitgroup >= 0 && hitgroup != required_hitgroup )
-		{
-			return out;
-		}
-
+		auto hitgroup = velocity::game::hitgroup_from_hitbox( actual_hitbox );
 		const auto intercept = start + delta * std::min( 1.f, closest_hitbox_fraction + .03125f / distance );
-		const auto damage = trace_world
-			? this->trace_damage( start, intercept, local_pawn, ctx.target_pawn, out.penetrated, mask, layer, &ctx, hitgroup, minimum_damage, local_team, &intercept, line_batch )
-			: std::optional{m_weapon_data.damage * std::pow(m_weapon_data.range_modifier, (intercept-start).length()/500.f)};
+		std::optional<float> damage;
+		if ( confirm_live_hit && trace_world && ctx.record->current_pose && ctx.native_trace && ctx.record->pawn_handle )
+		{
+			using velocity::game::native_bullet_protocol::segment_status;
+			// The cached shape is only a candidate. Ask the engine to trace the
+			// complete emitted ray before accepting damage on a live target.
+			const auto probe = start + delta * ( (m_weapon_data.range - 1.f) / distance );
+			const auto native = velocity::game::observe_native_bullet( -1, start, probe, local_pawn, ctx.record->pawn_handle,
+				local_team, m_weapon_data.damage, m_weapon_data.penetration, m_weapon_data.range_modifier,
+				m_weapon_data.range, &*ctx.native_trace );
+			if ( native && native->status == int(segment_status::no_hit) ) return out;
+			if ( native && native->status == int(segment_status::hit) )
+			{
+				if ( native->hitgroup <= 0 ) return {};
+				hitgroup = native->hitgroup;
+				if ( native->hitbox >= 0 ) actual_hitbox = native->hitbox;
+				else if ( hitgroup != velocity::game::hitgroup_from_hitbox(actual_hitbox) ) actual_hitbox = -1;
+				out.penetrated = native->penetrated;
+				damage = native->damage;
+			}
+		}
+		if ( required_hitgroup >= 0 && hitgroup != required_hitgroup ) return out;
+		if ( !damage )
+			damage = trace_world
+				? this->trace_damage( start, intercept, local_pawn, ctx.target_pawn, out.penetrated, mask, layer, &ctx, hitgroup, minimum_damage, local_team, &intercept, line_batch )
+				: std::optional{m_weapon_data.damage * std::pow(m_weapon_data.range_modifier, (intercept-start).length()/500.f)};
 		if ( !damage ) return {};
 		const auto current_damage = *damage;
 
@@ -535,14 +609,15 @@ namespace features::combat {
 			const auto current = entities->by_handle( pawn.handle );
 			if ( !current || current->object != pawn.object || current->identity != pawn.identity ) continue;
 			active_pawns.insert( pawn.object );
-			auto& records = m_records[ pawn.object ];
+			auto& target = m_records[ pawn.object ];
+			auto& records = target.updates;
 			if ( !records.empty( ) && records.front( ).pawn_handle != pawn.handle ) records.clear( );
 			// Keep a live pose even when the latest network simulation timestamp is
 			// older than the backtrack window. Do not turn it into a rewind record.
 			record rec{ };
 			if ( !rec.setup( pawn.object ) )
 			{
-				records.clear( );
+				target = {};
 				continue;
 			}
 			if ( !records.empty( ) && history_discontinuity( records.front( ).game_scene_node, rec.game_scene_node,
@@ -560,22 +635,15 @@ namespace features::combat {
 				records.clear( );
 			}
 			rec.pawn_handle = pawn.handle;
+			if ( records.empty() || rec.simulation_time != records.front().simulation_time )
+			{
+				rec.received_time = local->current_time;
+				records.push_front(rec);
+			}
+			// The live bones can still move while the network simulation time
+			// stays fixed. Keep the first capture for rewind and extrapolation.
 			rec.current_pose = true;
-			rec.received_time = local->current_time;
-			if ( !records.empty( ) && rec.simulation_time == records.front( ).simulation_time )
-			{
-				rec.received_time = records.front().received_time;
-				rec.broke_lc = records.front().broke_lc;
-				rec.has_prev_kinematics = records.front().has_prev_kinematics;
-				rec.prev_velocity = records.front().prev_velocity;
-				rec.prev_sim_time = records.front().prev_sim_time;
-				records.front( ) = std::move( rec );
-			}
-			else
-			{
-				if ( !records.empty( ) ) records.front( ).current_pose = false;
-				records.emplace_front( std::move( rec ) );
-			}
+			target.live = std::move(rec);
 
 			while ( records.size( ) > 48 )
 			{
@@ -586,9 +654,9 @@ namespace features::combat {
 		std::erase_if( m_records, [ & ]( const auto& entry ) { return !active_pawns.contains( entry.first ); } );
 		const auto history_limit_ms = features::combat::automatic_history_ms( );
 		const float limit_sec = float( history_limit_ms ) / 1000.f;
-		for ( auto& [pawn_id, records] : m_records )
+		for ( auto& [pawn_id, target] : m_records )
 		{
-			for ( auto& rec : records )
+			for ( auto& rec : target.updates )
 			{
 				const auto delta = local->current_time ? *local->current_time - rec.simulation_time : NAN;
 				rec.was_valid = rec.valid && std::isfinite( rec.simulation_time ) && rec.simulation_time > 0.f &&
@@ -599,8 +667,9 @@ namespace features::combat {
 		{
 			std::vector<features::esp::player::backtrack_pose> poses;
 			poses.reserve( m_records.size( ) );
-			for ( const auto& [pawn_id, records] : m_records )
+			for ( const auto& [pawn_id, target] : m_records )
 			{
+				const auto& records = target.updates;
 				for ( auto it = records.rbegin( ); it != records.rend( ); ++it )
 				{
 					if ( !it->valid || !local->current_time || !features::esp::player::visual_history_time_valid( it->simulation_time,
@@ -619,12 +688,12 @@ namespace features::combat {
 	shared::lagcomp::record* shared::lagcomp::get_oldest_valid( std::uintptr_t pawn_id )
 	{
 		auto it = m_records.find( pawn_id );
-		if ( it == m_records.end( ) || it->second.empty( ) )
+		if ( it == m_records.end( ) || it->second.updates.empty( ) )
 		{
 			return nullptr;
 		}
 
-		for ( auto rit = it->second.rbegin( ); rit != it->second.rend( ); ++rit )
+		for ( auto rit = it->second.updates.rbegin( ); rit != it->second.updates.rend( ); ++rit )
 		{
 			if ( rit->is_valid( ) )
 			{
@@ -638,12 +707,12 @@ namespace features::combat {
 	shared::lagcomp::record* shared::lagcomp::get_oldest_was_valid( std::uintptr_t pawn_id )
 	{
 		auto it = m_records.find( pawn_id );
-		if ( it == m_records.end( ) || it->second.empty( ) )
+		if ( it == m_records.end( ) || it->second.updates.empty( ) )
 		{
 			return nullptr;
 		}
 
-		for ( auto rit = it->second.rbegin( ); rit != it->second.rend( ); ++rit )
+		for ( auto rit = it->second.updates.rbegin( ); rit != it->second.updates.rend( ); ++rit )
 		{
 			if ( rit->was_valid )
 			{
@@ -657,12 +726,12 @@ namespace features::combat {
 	std::optional<shared::lagcomp::visual_record> shared::lagcomp::get_oldest_was_valid_visual( std::uintptr_t pawn_id ) const
 	{
 		const auto it = m_records.find( pawn_id );
-		if ( it == m_records.end( ) || it->second.empty( ) )
+		if ( it == m_records.end( ) || it->second.updates.empty( ) )
 		{
 			return std::nullopt;
 		}
 
-		for ( auto rit = it->second.rbegin( ); rit != it->second.rend( ); ++rit )
+		for ( auto rit = it->second.updates.rbegin( ); rit != it->second.updates.rend( ); ++rit )
 		{
 			if ( !rit->valid || !is_time_valid( rit->simulation_time ) )
 			{
@@ -690,10 +759,12 @@ namespace features::combat {
 			return result;
 		}
 
-		result.reserve( it->second.size( ) );
-		for ( auto& rec : it->second )
+		auto& target = it->second;
+		result.reserve(target.updates.size() + 1);
+		if ( target.live.valid ) result.push_back(&target.live);
+		for ( auto& rec : target.updates )
 		{
-			if ( rec.is_valid( ) )
+			if ( rec.simulation_time != target.live.simulation_time && rec.is_valid() )
 			{
 				result.push_back( &rec );
 			}
@@ -714,7 +785,7 @@ namespace features::combat {
 
 	void shared::shoot_history::snapshot( std::uintptr_t local_pawn, std::uintptr_t weapon_services, velocity::game::native_command* command )
 	{
-		m_count = 0; m_client_tick = 0; m_server_tick = 0; m_client_tick_frac = 0; m_lerp_ticks_int = 0; m_lerp_ticks_frac = 0;
+		m_count = 0; m_client_tick = 0; m_server_tick = 0; m_client_tick_frac = 0;
 		if ( !local_pawn || !weapon_services || !command ) return;
 		const auto live_eye = g_shared.get_eye_position( local_pawn );
 		if ( !std::isfinite( live_eye.x ) || !std::isfinite( live_eye.y ) || !std::isfinite( live_eye.z ) ) return;
@@ -740,7 +811,6 @@ namespace features::combat {
 			if ( !std::isfinite( eye.x ) || !std::isfinite( eye.y ) || !std::isfinite( eye.z ) || eye.length_sqr( ) > 1e12f || !std::isfinite( fraction ) || fraction < 0 || fraction >= 1 || entry->player_tick_count( ) <= 0 ) continue;
 			m_entries[ m_count++ ] = { entry->player_tick_count( ), fraction, eye };
 			m_client_tick_frac = fraction;
-			if ( entry->has_render_tick_count( ) ) m_lerp_ticks_int = std::clamp( entry->player_tick_count( ) - entry->render_tick_count( ), 0, 64 );
 		}
 
 	}
@@ -750,7 +820,7 @@ namespace features::combat {
 		eye_candidates out{};
 		if ( !m_count ) return out;
 		const auto add = [ & ]( const ring_entry& entry ) {
-			out.entries[ out.count++ ] = { entry.position, entry.tick, entry.fraction, m_lerp_ticks_int, m_lerp_ticks_frac, false };
+			out.entries[ out.count++ ] = { entry.position };
 		};
 		add( m_entries[ m_count - 1 ] );
 		// fire_gun writes the attack to the final input-history sample. Scanning
@@ -926,12 +996,12 @@ namespace features::combat {
 		return probability ? std::optional{probability->chance} : std::nullopt;
 	}
 
-	std::optional<math::vector3> shared::find_spread_correction( const math::vector3& aim_angle, int tick ) const
+	std::optional<math::vector3> shared::find_spread_correction( const math::vector3& aim_angle, int tick, const math::vector3& punch ) const
 	{
-		return find_spread_correction( aim_angle, tick, m_ctx.inaccuracy, m_ctx.spread, m_ctx.recoil_index );
+		return find_spread_correction( aim_angle, tick, m_ctx.inaccuracy, m_ctx.spread, m_ctx.recoil_index, punch );
 	}
 
-	std::optional<math::vector3> shared::find_spread_correction( const math::vector3& aim_angle, int tick, float inaccuracy, float spread, float recoil ) const
+	std::optional<math::vector3> shared::find_spread_correction( const math::vector3& aim_angle, int tick, float inaccuracy, float spread, float recoil, const std::optional<math::vector3>& punch ) const
 	{
 		if ( !m_ctx.valid || !m_ctx.weapon || tick <= 0 ) return {};
 		// When the server disables weapon spread, applying an inverse spread
@@ -944,7 +1014,7 @@ namespace features::combat {
 		return invert_spread( aim_angle, tick,
 			[]( const math::vector3& angles, int shot_tick ) { return velocity::game::native_spread_seed( angles, shot_tick ); },
 			[&]( std::uint32_t seed ) { return velocity::game::native_calculate_spread( static_cast<int>( seed ), inaccuracy,
-				spread, recoil, m_ctx.item_def_idx, m_ctx.num_bullets, *mode ); } );
+				spread, recoil, m_ctx.item_def_idx, m_ctx.num_bullets, *mode ); }, punch );
 	}
 
 	math::vector3 shared::get_eye_position( std::uintptr_t local_pawn ) const
@@ -1080,66 +1150,42 @@ namespace features::combat {
 		return segment_capsule( ray_origin, ray_dir, capsule_a, capsule_b, radius, out_fraction );
 	}
 
-	void shared::apply_backtrack( proto::csgo_usercmd_pb& user_cmd, const lagcomp::record& rec, int target_ent_index,
-		const shoot_history::eye_candidate& source_eye )
+	void shared::apply_backtrack( proto::input_history_entry& entry, const lagcomp::record& rec, int target_ent_index )
 	{
-		const bool rewind = !rec.current_pose && !rec.extrapolated;
+		if ( rec.current_pose || rec.extrapolated ) return;
 		constexpr float tick_interval = 0.015625f;
 		const auto time = split_record_time(rec.simulation_time, tick_interval);
 		if ( !time ) return;
 
-		const int history_size = user_cmd.input_history_size( );
-		if ( history_size <= 0 ) return;
-		const auto player_time = source_eye.is_uninterpolated || source_eye.player_tick <= 0
-			? std::optional<record_time>{}
-			: tick_add( record_time{ source_eye.player_tick, source_eye.player_frac },
-				source_eye.lerp_ticks_int, source_eye.lerp_ticks_frac );
-
 		math::vector3 head_pos{};
-		bool have_head = false;
-		if ( rewind )
+		const auto hitboxes = velocity::game::query_hitboxes( rec.game_scene_node );
+		const auto head = std::find_if( hitboxes.begin(), hitboxes.end(), [](const auto& box) { return box.index == 0; } );
+		const bool have_head = head != hitboxes.end() && head->bone >= 0 && head->bone < rec.bone_count;
+		if ( have_head ) head_pos = rec.bones[head->bone].position;
+
+		write_record_time( entry, *time );
+
+		if ( target_ent_index > 0 ) entry.set_target_ent_index( target_ent_index );
+
+		if ( auto* abs_pos = entry.mutable_target_abs_pos_check( ) )
 		{
-			const auto hitboxes = velocity::game::query_hitboxes( rec.game_scene_node );
-			const auto head = std::find_if( hitboxes.begin( ), hitboxes.end( ), []( const auto& box ) { return box.index == 0; } );
-			have_head = head != hitboxes.end( ) && head->bone >= 0 && head->bone < rec.bone_count;
-			if ( have_head ) head_pos = rec.bones[ head->bone ].position;
+			abs_pos->set_x( rec.origin.x );
+			abs_pos->set_y( rec.origin.y );
+			abs_pos->set_z( rec.origin.z );
 		}
 
-		// The server may resolve the attack from any entry in the command's input
-		// history (subtick timing / attack-start index). Stamp every entry with the
-		// same record tick, interpolated player clock and target checks so no
-		// entry blends toward the un-rewound live pose.
-		for ( int i = 0; i < history_size; ++i )
+		if ( auto* abs_ang = entry.mutable_target_abs_ang_check( ) )
 		{
-			auto* entry = user_cmd.mutable_input_history( i );
-			if ( !entry ) continue;
+			abs_ang->set_x( rec.rotation.x );
+			abs_ang->set_y( rec.rotation.y );
+			abs_ang->set_z( rec.rotation.z );
+		}
 
-			write_record_time( *entry, *time, player_time );
-
-			if ( !rewind ) continue;
-
-			if ( target_ent_index > 0 ) entry->set_target_ent_index( target_ent_index );
-
-			if ( auto* abs_pos = entry->mutable_target_abs_pos_check( ) )
+		if ( have_head )
+		{
+			if ( auto* position = entry.mutable_target_head_pos_check( ) )
 			{
-				abs_pos->set_x( rec.origin.x );
-				abs_pos->set_y( rec.origin.y );
-				abs_pos->set_z( rec.origin.z );
-			}
-
-			if ( auto* abs_ang = entry->mutable_target_abs_ang_check( ) )
-			{
-				abs_ang->set_x( rec.rotation.x );
-				abs_ang->set_y( rec.rotation.y );
-				abs_ang->set_z( rec.rotation.z );
-			}
-
-			if ( have_head )
-			{
-				if ( auto* position = entry->mutable_target_head_pos_check( ) )
-				{
-					position->set_x( head_pos.x ); position->set_y( head_pos.y ); position->set_z( head_pos.z );
-				}
+				position->set_x( head_pos.x ); position->set_y( head_pos.y ); position->set_z( head_pos.z );
 			}
 		}
 	}

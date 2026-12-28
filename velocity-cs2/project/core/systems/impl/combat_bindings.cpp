@@ -137,10 +137,14 @@ namespace velocity::game {
 			if ( expected.command >= 0 && item == expected.item &&
 				 std::chrono::steady_clock::now( ) - expected.recorded < std::chrono::milliseconds( 250 ) )
 			{
-				if ( seed == expected.seed + 1u )
-					features::misc::g_shot_logs.note_prediction_error( expected.command,
-						std::abs( inaccuracy - expected.inaccuracy ) > .003f || std::abs( spread - expected.spread ) > .001f || std::abs( recoil - expected.recoil ) > .05f );
-
+				if ( seed == expected.seed + 1u &&
+					(std::abs(inaccuracy - expected.inaccuracy) > .003f || std::abs(spread - expected.spread) > .001f ||
+					 std::abs(recoil - expected.recoil) > .05f) )
+				{
+					features::misc::g_shot_logs.note_prediction_error(expected.command, true);
+					velocity::debug::log("[rage] spread-input command=%d expected=%.6f,%.6f,%.4f actual=%.6f,%.6f,%.4f",
+						expected.command,expected.inaccuracy,expected.spread,expected.recoil,inaccuracy,spread,recoil);
+				}
 			}
 		}
 		std::uint32_t observe_engine_seed( void* object, const math::vector3* angles, int tick )
@@ -154,17 +158,14 @@ namespace velocity::game {
 			{
 				expected.engine_seed = seed; expected.engine_tick = tick; expected.engine_angle = *angles;
 				expected.engine_seed_time = std::chrono::steady_clock::now( );
-				// A different tick with the same corrected angles is evidence that
-				// this prediction used a different seed. Do not infer this merely
-				// from a nearby calculation whose angles belong to another shot.
 				const bool same_angles = std::abs( angles->x - expected.corrected.x ) < .0001f &&
 					std::abs( angles->y - expected.corrected.y ) < .0001f && std::abs( angles->z - expected.corrected.z ) < .0001f;
-				if ( same_angles && tick != expected.tick && seed != expected.seed )
+				if ( seed != expected.seed && (scoped || same_angles) )
 				{
-					features::misc::g_shot_logs.note_prediction_error( expected.command, true );
-
+					features::misc::g_shot_logs.note_prediction_error(expected.command, true);
+					velocity::debug::log("[rage] seed-mismatch command=%d expected_tick=%d actual_tick=%d expected_seed=%u actual_seed=%u angle_match=%d",
+						expected.command, expected.tick, tick, expected.seed, seed, int(same_angles));
 				}
-
 			}
 			return seed;
 		}

@@ -102,7 +102,8 @@ namespace velocity::game {
 		setter( input, 0, &angles );
 		const auto written = read_input_angles_object( input, binding.layout );
 		const bool result = written && std::abs( written->x - angles.x ) < 0.001f &&
-			std::abs( written->y - angles.y ) < 0.001f;
+			std::abs( written->y - angles.y ) < 0.001f &&
+			std::abs( written->z - angles.z ) < 0.001f;
 		
 		return result;
 	}

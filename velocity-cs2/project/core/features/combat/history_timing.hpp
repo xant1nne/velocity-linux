@@ -28,7 +28,7 @@ namespace features::combat {
 	inline int configured_history_ticks( )
 	{
 		const auto configured_ms = settings::g_combat.m_ragebot.effective_backtrack_limit_ms( );
-		return std::clamp( int( std::ceil( float( configured_ms ) / settings::combat::ragebot::history_tick_ms ) ),
+		return std::clamp( int( std::lround( float( configured_ms ) / settings::combat::ragebot::history_tick_ms ) ),
 			settings::combat::ragebot::history_min_ticks, settings::combat::ragebot::history_max_ticks );
 	}
 	inline int history_ticks_from_ping( int ping )

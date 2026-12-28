@@ -1088,6 +1088,16 @@ namespace velocity::game {
 		}
 		void apply_fastladder( std::uintptr_t movement, std::uintptr_t command );
 
+		std::optional<math::vector3> replay_shoot_position( const proto::input_history_entry& entry )
+		{
+			const auto address = reinterpret_cast<std::uintptr_t>(entry.m_shoot_position);
+			if ( !entry.has_shoot_position() || !address ||
+				memory::safe_read<std::uintptr_t>(address) != command_binding.protobuf.vector_vtable ) return {};
+			const auto position = memory::safe_read<proto::msg_vector>(address + proto::message_impl_offset);
+			if ( !position || !std::isfinite(position->x()) || !std::isfinite(position->y()) || !std::isfinite(position->z()) ) return {};
+			return math::vector3{position->x(), position->y(), position->z()};
+		}
+
 		struct replay_shot {
 			int sequence{ -1 };
 			std::uint64_t owner{}, attack{};
@@ -1101,6 +1111,10 @@ namespace velocity::game {
 			float render_frac{};
 			bool has_render_tick{}, has_render_frac{};
 			replay_player_clock player_clock{};
+			std::optional<math::vector3> shoot_position;
+			std::optional<int> target_index;
+			std::optional<proto::msg_vector> target_origin, target_head;
+			std::optional<proto::msg_qangle> target_angles;
 			std::optional<proto::interpolation_info_cl> cl_interp;
 			std::optional<proto::interpolation_info> sv_interp0, sv_interp1;
 		};
@@ -1140,18 +1154,24 @@ namespace velocity::game {
 			if ( result.preserve_player_clock )
 			{
 				result.player_clock = capture_replay_player_clock( *entry );
+				result.shoot_position = replay_shoot_position(*entry);
+				if ( entry->has_shoot_position() && !result.shoot_position ) return {};
 			}
 			if ( result.backtrack )
 			{
 				result.render_tick = entry->m_render_tick_count; result.render_frac = entry->m_render_tick_fraction;
 				result.has_render_tick = entry->has_render_tick_count( ); result.has_render_frac = entry->has_render_tick_fraction( );
+				if ( entry->has_target_ent_index() ) result.target_index = entry->target_ent_index();
+				if ( const auto* value = entry->has_target_abs_pos_check() ? entry->target_abs_pos_check() : nullptr ) result.target_origin = *value;
+				if ( const auto* value = entry->has_target_head_pos_check() ? entry->target_head_pos_check() : nullptr ) result.target_head = *value;
+				if ( const auto* value = entry->has_target_abs_ang_check() ? entry->target_abs_ang_check() : nullptr ) result.target_angles = *value;
 				if ( entry->has_cl_interp( ) && entry->cl_interp( ) ) result.cl_interp = *entry->cl_interp( );
 				if ( entry->has_sv_interp0( ) && entry->sv_interp0( ) ) result.sv_interp0 = *entry->sv_interp0( );
 				if ( entry->has_sv_interp1( ) && entry->sv_interp1( ) ) result.sv_interp1 = *entry->sv_interp1( );
 			}
 			return result;
 		}
-		bool apply_replay_shot( native_command& command, const command_frame& frame, const replay_shot& shot )
+		bool apply_replay_shot( native_command& command, const command_frame& frame, const replay_shot& shot, std::uintptr_t input, bool private_shot )
 		{
 			command_checkpoint checkpoint(command);
 			if ( !checkpoint.ready() || shot.weapon!=features::combat::g_shared.ctx().weapon ||
@@ -1164,6 +1184,12 @@ namespace velocity::game {
 			auto* history_view = entry ? entry->mutable_view_angles( ) : nullptr;
 			auto* buttons = base ? command_button_message( *base, command_binding.layout, command_binding.protobuf.functions ) : nullptr;
 			if ( !base || !entry || !view || !history_view || !buttons ) return false;
+			if ( shot.preserve_player_clock )
+			{
+				const auto eye = replay_shoot_position(*entry);
+				// The captured angles were checked from this history origin.
+				if ( entry->has_shoot_position() != eye.has_value() || eye != shot.shoot_position ) return false;
+			}
 			if ( shot.attack_step_count && !replace_command_steps(*base,command_binding.layout,
 				command_binding.protobuf.functions,shot.attack,0,
 				std::span(shot.attack_steps.data(),std::size_t(shot.attack_step_count))) ) return false;
@@ -1182,6 +1208,10 @@ namespace velocity::game {
 			}
 			if ( shot.backtrack )
 			{
+				if ( shot.target_index ) entry->set_target_ent_index(*shot.target_index);
+				if ( shot.target_origin && entry->mutable_target_abs_pos_check() ) *entry->mutable_target_abs_pos_check() = *shot.target_origin;
+				if ( shot.target_head && entry->mutable_target_head_pos_check() ) *entry->mutable_target_head_pos_check() = *shot.target_head;
+				if ( shot.target_angles && entry->mutable_target_abs_ang_check() ) *entry->mutable_target_abs_ang_check() = *shot.target_angles;
 				if ( shot.has_render_tick ) entry->set_render_tick_count( shot.render_tick );
 				if ( shot.has_render_frac ) entry->set_render_tick_fraction( shot.render_frac );
 				if ( shot.cl_interp && entry->mutable_cl_interp( ) ) *entry->mutable_cl_interp( ) = *shot.cl_interp;
@@ -1199,8 +1229,23 @@ namespace velocity::game {
 			const bool crc = assign_command_crc( *base, outgoing, command_binding.protobuf.functions );
 			if ( command_binding.command_size ) reinterpret_cast<std::size_t ( * )( std::uintptr_t )>( command_binding.command_size )( reinterpret_cast<std::uintptr_t>( &command ) + proto::message_impl_offset );
 
-			if ( crc ) checkpoint.commit();
-			return crc;
+			if ( !crc ) return false;
+			if ( shot.preserve_player_clock && (private_shot || shot.angles.z != 0.f) )
+			{
+				const auto active = memory::safe_read<int>(input + command_binding.input.layout.count);
+				if ( active && *active > 0 && *active <= 4096 )
+				{
+					const auto before = read_input_angles_object(input, command_binding.input.layout);
+					if ( !before ) return false;
+					if ( !write_shot_input_angles(command_binding.input, input, shot.angles) )
+					{
+						reinterpret_cast<void (*)(std::uintptr_t,int,const math::vector3*)>(command_binding.input.setter)(input,0,&*before);
+						return false;
+					}
+				}
+			}
+			checkpoint.commit();
+			return true;
 		}
 		struct replay_synthetic_buttons {
 			int sequence{};
@@ -1735,15 +1780,12 @@ namespace velocity::game {
 
 		void note_legit_command_reject( int command, const char* reason )
 		{
-#if defined(VELOCITY_DEVELOPMENT)
 			static thread_local auto next=std::chrono::steady_clock::time_point{};
 			const auto now=std::chrono::steady_clock::now();
 			if ( now >= next ) {
 				next=now+std::chrono::seconds(1);
 				velocity::debug::log("[legit] command=%d rejected=%s",command,reason);
 			}
-#endif
-			(void)command; (void)reason;
 		}
 
 		bool apply_legit_shot_angles( native_command& command, const math::vector3& angles, std::optional<int> sample = {} )
@@ -1867,8 +1909,9 @@ namespace velocity::game {
 					 last_shot && last_shot->sequence == sequence &&
 					 last_shot->owner == command_owner && last_shot->weapon == features::combat::g_shared.ctx().weapon )
 				{
-					if ( apply_replay_shot( *reinterpret_cast<native_command*>( expected ), *frame, *last_shot ) &&
-						 ( settings::g_combat.m_ragebot.get_group( features::combat::g_shared.ctx( ).weapon_type ).silent.value || settings::g_combat.m_antiaim.enabled.value || last_shot->hidden ) )
+					const bool replay_private = settings::g_combat.m_ragebot.get_group(replay_weapon).silent.value ||
+						settings::g_combat.m_antiaim.enabled.value || last_shot->hidden;
+					if ( apply_replay_shot(*reinterpret_cast<native_command*>(expected),*frame,*last_shot,input,replay_private) && replay_private )
 					{
 						saved_input_angles=last_shot->camera; silent_hold=true;
 						silent_owner=command_owner; silent_started=std::chrono::steady_clock::now();
@@ -1945,7 +1988,10 @@ namespace velocity::game {
 				{
 					auto& command = *reinterpret_cast<native_command*>( expected );
 					command_checkpoint checkpoint(command);
-					if (!checkpoint.ready()) return;
+					if (!checkpoint.ready()) {
+						if (legit) note_legit_command_reject(frame->sequence,"checkpoint");
+						return;
+					}
 					bool command_accepted=false;
 					struct rejected_shot_guard {
 						bool& accepted;
@@ -2196,11 +2242,10 @@ namespace velocity::game {
 							if ( firing && committed )
 							{
 								const auto native_before=read_input_angles_object(input,command_binding.input.layout);
-								if ( private_shot )
+								const auto& expected_angles = features::combat::g_rage.pending_angles();
+								if ( private_shot || (expected_angles && expected_angles->history.z != 0.f) )
 								{
-									// The setter's non-zero-index path is the Linux equivalent of
-									// the guide's internal shot-angle copy. It updates the current
-									// input record and leaves the fallback camera angle untouched.
+									// A private shot or nonzero shot roll needs the active input record.
 									math::vector3 shot_angles = outgoing.angles;
 									if ( command.message.input_history_size( ) > 0 )
 									{
@@ -2211,7 +2256,18 @@ namespace velocity::game {
 											shot_angles = { view->x( ), view->y( ), view->z( ) };
 										}
 									}
-									( void )write_shot_input_angles( command_binding.input, input, shot_angles );
+									const bool wrote = write_shot_input_angles( command_binding.input, input, shot_angles );
+									if ( expected_angles && !wrote )
+									{
+										const auto count = memory::safe_read<int>(input + command_binding.input.layout.count);
+										// With no active record the protobuf is the shot-angle carrier.
+										// A live record that failed its readback may carry a stale ray.
+										if ( count && *count > 0 && *count <= 4096 )
+										{
+											committed = false;
+											velocity::debug::log("[rage] rejected command=%d reason=native-shot-angles",command.number);
+										}
+									}
 								}
 								else
 								{
@@ -2220,7 +2276,7 @@ namespace velocity::game {
 									camera_angles.z = 0.f;
 									reinterpret_cast<void ( * )( std::uintptr_t, int, const math::vector3* )>( command_binding.input.setter )( input, 0, &camera_angles );
 								}
-								if ( const auto& expected=features::combat::g_rage.pending_angles(); expected ) {
+								if ( const auto& expected = expected_angles; committed && expected ) {
 									auto* sample=command.message.mutable_input_history(command.message.input_history_size()-1);
 									auto* shot_view=sample ? sample->mutable_view_angles() : nullptr;
 									auto* base_view=base->mutable_viewangles();
@@ -2727,7 +2783,8 @@ namespace velocity::game {
 				return;
 			}
 									const auto traced = memory::safe_read<native_command>( command );
-			const bool trace_prediction = traced && ( traced->buttons.value & cstypes::command_buttons::in_attack );
+			const bool trace_prediction = traced && ( traced->buttons.value &
+				(cstypes::command_buttons::in_attack | cstypes::command_buttons::in_second_attack) );
 			const auto previous_spread_prediction = enter_spread_prediction( trace_prediction ? traced->number : -1 );
 			next( movement, command, data );
 			leave_spread_prediction( previous_spread_prediction );
@@ -2768,10 +2825,13 @@ namespace velocity::game {
 				? read_input_angles_object( input, command_binding.input.layout ) : std::nullopt;
 			if ( angles ) { if ( silent_hold && saved_input_angles ) *angles = *saved_input_angles; angles->z = 0.f; }
 			const auto restore_target = angles;
+			const bool fallback_only = requested && silent_hold;
 			if ( slot == 0 ) preserve_input_angles = false;
 			next( input, slot );
 			if ( requested && silent_hold ) { silent_hold = false; saved_input_angles.reset( ); }
 			const auto after = requested ? read_input_angles_object( input, command_binding.input.layout ) : std::nullopt;
+			if ( fallback_only && memory::safe_read<int>(input + command_binding.input.layout.count) != 0 )
+				return; // Slot zero would still write into the active shot record.
 			if ( restore_target && command_binding.input.setter && after &&
 				( std::abs( after->x - restore_target->x ) > .0001f ||
 				  std::abs( after->y - restore_target->y ) > .0001f ||

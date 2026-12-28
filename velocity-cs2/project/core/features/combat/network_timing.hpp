@@ -10,8 +10,8 @@ namespace features::combat {
 		const double ticks = (double(now) - received) / interval;
 		// A longer stall cannot be represented by the configured horizon.
 		// Clamping it would publish a pose that is still known to be stale.
-		if ( ticks > double(maximum) + 1.0 ) return 0;
-		return std::min( int(std::floor(ticks)), maximum );
+		if ( ticks >= double(maximum) + 1.0 ) return 0;
+		return int(std::floor(ticks));
 	}
 	inline int history_window_ticks( int ping_ms, float max_unlag, float interval, int configured_ticks )
 	{

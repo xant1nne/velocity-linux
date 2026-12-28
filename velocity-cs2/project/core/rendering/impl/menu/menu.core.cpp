@@ -1075,8 +1075,8 @@ namespace rendering {
 		constexpr auto tab_count{ 8 };
 		static constexpr const char* tab_labels[ tab_count ]{ "rage", "legit", "player", "world", "skins", "misc", "config", "extensions" };
 		// Display order is independent of persisted page indices and script names.
-		static constexpr int order[ tab_count ]{ 1, 0, 2, 3, 4, 5, 7, 6 };
-		static constexpr const char* tui_labels[ tab_count ]{ "2:rage", "1:legit", "3:player", "4:world", "5:skins", "6:misc", "8:config", "7:ext" };
+		static constexpr int order[ tab_count ]{ 1, 0, 2, 3, 5, 4, 7, 6 };
+		static constexpr const char* tui_labels[ tab_count ]{ "2:rage", "1:legit", "3:player", "4:world", "6:skins", "5:misc", "8:config", "7:ext" };
 		const float max_tabs_w = nav_x + w - item_h - pad - 8.f - tabs_start_x;
 		float text_w = 0.f, icons_w = 0.f;
 		for ( const int i : order )
