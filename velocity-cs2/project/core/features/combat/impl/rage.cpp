@@ -468,35 +468,94 @@ namespace features::combat {
 		m_force_shot_binds.store( mask, std::memory_order_relaxed );
 	}
 
+	bool rage::scan_time_remaining( bool geometry ) const
+	{
+		const auto deadline = geometry ? m_geometry_deadline : m_scan_deadline;
+		if ( deadline == std::chrono::steady_clock::time_point{} || std::chrono::steady_clock::now() < deadline ) return true;
+		m_scan_deferred = true;
+		return false;
+	}
+
 	void rage::run_gun( velocity::game::native_command* cmd, const aim_context& ctx, const velocity::game::local_player& local, bool allow_fire )
 	{
 		if ( !settings::g_combat.m_ragebot.enabled.value ) { m_fire_delay.reset(); return; }
+		using clock = std::chrono::steady_clock;
+		const auto started = clock::now();
+		// Keep native traces on the engine thread. Reserve time for the
+		// outgoing shot after point generation and geometric ranking.
+		m_scan_deadline = started + std::chrono::milliseconds(7);
+		m_geometry_deadline = started + std::chrono::milliseconds(4);
+		m_scan_offset = m_scan_deferred ? m_scan_offset + 1 : 0;
+		m_scan_deferred = false;
+		struct scan_timer {
+			rage& owner;
+			clock::time_point started;
+			int command;
+			~scan_timer() {
+				owner.m_scan_line_batch = nullptr;
+				owner.m_scan_native_trace.reset();
+				owner.m_scan_deadline = {};
+				owner.m_geometry_deadline = {};
+				if ( owner.m_scan_deferred && !owner.m_firing_this_tick )
+					owner.m_decision = shot_decision::deferred;
+				const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(clock::now() - started);
+				if ( elapsed < std::chrono::milliseconds(4) ) return;
+				static thread_local auto next_report = clock::time_point{};
+				const auto now = clock::now();
+				if ( now < next_report ) return;
+				next_report = now + std::chrono::seconds(1);
+				velocity::debug::log("[rage] scan_perf command=%d elapsed_us=%lld deferred=%d", command,
+					static_cast<long long>(elapsed.count()), int(owner.m_scan_deferred));
+			}
+		} timer{*this, started, cmd ? cmd->number : -1};
 		const auto weapon = g_shared.ctx();
 		const auto& config = settings::g_combat.m_ragebot.get_group(weapon.weapon_type);
 		const float required = std::clamp(config.hitchance_override.value ? config.hitchance_override_value.value : config.hitchance.value, 0, 100) / 100.f;
 		auto candidates = gather_candidates(local);
 		if ( candidates.empty() ) { m_fire_delay.reset(); m_decision=m_unavailable_samples ? shot_decision::unavailable : shot_decision::no_target; return; }
+		std::rotate(candidates.begin(), candidates.begin() + m_scan_offset % candidates.size(), candidates.end());
+		m_scan_native_trace = velocity::game::prepare_native_bullet_context();
+		const auto backend = m_scan_native_trace ? std::optional{m_scan_native_trace->backend} : velocity::game::acquire_trace_backend();
+		const auto entities = velocity::game::runtime_entities();
+		const auto shooter = entities ? entities->by_handle(local.pawn_handle) : std::nullopt;
+		if ( !shooter ) return;
+		m_scan_shooter = shooter->object;
+		m_scan_team = local.team;
+		m_scan_weapon_mode = memory::safe_read<int>(weapon.weapon+combat_offset({"C_CSWeaponBase","m_weaponMode"}));
+		if ( !m_scan_weapon_mode || *m_scan_weapon_mode < 0 || *m_scan_weapon_mode > 1 ) return;
+		m_scan_engine_no_spread = velocity::game::latest_convars().weapon_accuracy_nospread.value_or(false);
+		velocity::game::trace_line_batch batch;
+		if ( backend && velocity::game::prepare_trace_line_batch(batch,*backend,m_scan_shooter,0x1c3003,4) )
+			m_scan_line_batch = &batch;
 		auto eyes = g_shared.sh().get_candidates();
 		if ( eyes.count == 0 ) { eyes.entries[0].position=g_shared.get_shoot_position(); eyes.count=1; }
 		const auto scan = [&](const math::vector3& offset, float inaccuracy) {
 			std::vector<scan_hit> hits;
+			const auto rank_deadline = m_geometry_deadline;
+			m_geometry_deadline = std::min(rank_deadline, clock::now() + std::chrono::milliseconds(2));
 			for ( int i=0; i<eyes.count; ++i ) {
 				const auto eye = eyes.entries[i].position + offset;
 				if ( !finite_vector(eye) ) continue;
-				auto found = scan_players(eye, inaccuracy, ctx, candidates, local);
-				for ( auto& hit : found ) { hit.source_eye=eyes.entries[i]; hit.source_eye.position=eye; hits.push_back(std::move(hit)); }
+				auto found = scan_players(eye, inaccuracy, ctx, candidates);
+				const auto first = hits.size();
+				for ( auto& hit : found ) {
+					hit.source_eye.position = eye;
+					hit.geometry_index += first;
+					hits.push_back(std::move(hit));
+				}
 			}
-			return rank_targets(ctx, hits, inaccuracy);
+			m_geometry_deadline = rank_deadline;
+			return hits;
 		};
 		const auto& groups = settings::g_combat.m_ragebot.groups;
 		const auto group_index = &config - groups.data();
 		const bool bound = (m_force_shot_binds.load(std::memory_order_relaxed) & (std::uint32_t{1} << group_index)) != 0;
 		const bool force_enabled = ctx.on_ground ? bound : config.force_shot_air.value || (bound && ctx.velocity.length_2d() <= .1f);
 		const bool force = force_enabled && g_shared.is_max_accuracy(ctx.predicted_inaccuracy);
-		auto ranked = scan({}, ctx.predicted_inaccuracy);
-		if ( ranked.empty() ) { m_fire_delay.reset(); m_decision=m_unavailable_samples ? shot_decision::unavailable : shot_decision::no_target; return; }
-		if ( allow_fire && cmd && settings::g_combat.m_autos.scope.value &&
-			weapon.weapon_type == cstypes::weapon_type::sniper && !weapon.is_scoped ) {
+		auto hits = scan({}, ctx.predicted_inaccuracy);
+		const bool want_scope = allow_fire && cmd && settings::g_combat.m_autos.scope.value &&
+			weapon.weapon_type == cstypes::weapon_type::sniper && !weapon.is_scoped;
+		const auto request_scope = [&] {
 			const auto now=std::chrono::steady_clock::now();
 			if ( m_scope_weapon != weapon.weapon ) { m_scope_weapon=weapon.weapon; m_next_scope={}; }
 			if ( now >= m_next_scope && !(cmd->buttons.value & cstypes::command_buttons::in_second_attack) ) {
@@ -509,20 +568,35 @@ namespace features::combat {
 					std::chrono::duration<float>(8.f*cstypes::tick_interval));
 			}
 			m_decision=shot_decision::scoping;
+		};
+		if ( want_scope )
+		{
+			for ( auto& hit : hits )
+			{
+				if ( !scan_time_remaining() ) break;
+				if ( trace_scan_point(hit) ) { request_scope(); return; }
+			}
+			m_decision = shot_decision::no_target;
+			return;
+		}
+		auto ranked = rank_targets(ctx,hits,ctx.predicted_inaccuracy);
+		if ( ranked.empty() ) {
+			if ( !m_scan_deferred ) m_fire_delay.reset();
+			m_decision=m_unavailable_samples ? shot_decision::unavailable : shot_decision::no_target;
 			return;
 		}
 		const bool duckpeek=settings::g_combat.m_duckpeek.enabled.value && ctx.on_ground;
 		if ( duckpeek && !m_duckpeek_reduck ) {
 			const float inaccuracy=get_standing_inaccuracy(local,ctx);
-			auto standing=scan({0.f,0.f,ctx.standing_eye_delta},inaccuracy);
+			auto standing=rank_targets(ctx,scan({0.f,0.f,ctx.standing_eye_delta},inaccuracy),inaccuracy);
 			const auto planned=refine_best(standing,inaccuracy,ctx.spread,false);
 			m_release_duck_for_shot=planned.valid && planned.hitchance >= required;
 		}
 		bool point_refined=false;
-		while ( !ranked.empty() ) {
+		while ( !ranked.empty() && scan_time_remaining() ) {
 			auto best=refine_best(ranked,ctx.predicted_inaccuracy,ctx.spread,force);
 			if ( duckpeek && m_duckpeek_reduck ) break;
-			if (!point_refined && !ranked.empty() && allow_fire && cmd && config.dynamic_pointscale.value &&
+			if (!point_refined && !m_scan_deferred && !ranked.empty() && allow_fire && cmd && config.dynamic_pointscale.value &&
 				config.pointscale>0.f && !config.no_spread.value) {
 				point_refined=true;
 				const auto& original = best.valid ? best : ranked.front();
@@ -544,16 +618,16 @@ namespace features::combat {
 			ranked.erase(ranked.begin());
 		}
 		m_decision=m_unavailable_samples ? shot_decision::unavailable : shot_decision::inaccurate;
-		if ( config.autostop.value && should_stop_movement(ctx) ) {
+		if ( scan_time_remaining(true) && config.autostop.value && should_stop_movement(ctx) ) {
 			if ( const auto stop=predict_stop(ctx,eyes.entries[0].position,local) ) {
 				const auto offset=config.autostop_early.value ? stop->eye-eyes.entries[0].position : math::vector3{};
-				auto stopped=scan(offset,stop->inaccuracy);
+				auto stopped=rank_targets(ctx,scan(offset,stop->inaccuracy),stop->inaccuracy);
 				const auto planned=refine_best(stopped,stop->inaccuracy,ctx.spread,false);
 				m_should_stop=planned.valid && planned.hitchance >= required;
 				if ( m_should_stop ) m_decision=shot_decision::stopping;
 			}
 		}
-		m_fire_delay.reset();
+		if ( !m_scan_deferred ) m_fire_delay.reset();
 	}
 
 	void rage::run_taser( velocity::game::native_command* cmd, const aim_context& ctx, const velocity::game::local_player& local )
@@ -806,82 +880,56 @@ namespace features::combat {
 		++this->m_revolver_cock_ticks;
 	}
 
-	std::vector<rage::scan_hit> rage::scan_players( const math::vector3& eye, float inaccuracy, const aim_context& ctx, std::vector<candidate>& candidates, const velocity::game::local_player& local ) const
+	std::vector<rage::scan_hit> rage::scan_players( const math::vector3& eye, float inaccuracy, const aim_context& ctx, std::vector<candidate>& candidates ) const
 	{
-		std::vector<std::vector<scan_hit>> per_candidate( candidates.size( ) );
-
-		for ( std::size_t ci = 0; ci < candidates.size( ); ++ci )
+		std::vector<scan_hit> hits;
+		hits.reserve(candidates.size() * 24);
+		for ( auto& candidate : candidates )
 		{
-			auto& cand = candidates[ ci ];
-			auto& candidate_hits = per_candidate[ ci ];
-			candidate_hits.reserve( 24 );
-			struct prior_scan { const shared::lagcomp::record* record; std::size_t begin, count; int record_index; };
+			if ( !scan_time_remaining(true) ) break;
+			struct prior_scan { int index; std::size_t begin, count; };
 			std::array<prior_scan, k_max_scan_records> scanned{};
 			int scanned_count = 0;
-
-			for ( auto ri = 0; ri < cand.record_count; ++ri )
+			for ( int i = 0; i < candidate.record_count && scan_time_remaining(true); ++i )
 			{
-				if ( !cand.records[ ri ] || !cand.records[ ri ]->valid )
-				{
-					continue;
-				}
-				const auto* record = cand.records[ri];
+				auto* record = candidate.records[i];
+				if ( !record || !record->valid ) continue;
+				const auto first = hits.size();
 				const prior_scan* equivalent = nullptr;
-				for ( int i = 0; i < scanned_count; ++i )
+				for ( int j = 0; j < scanned_count; ++j )
 				{
-					const auto* previous = scanned[i].record;
-					if ( record->current_pose && !previous->current_pose ) continue;
-					const auto& context = cand.penetration_contexts[scanned[i].record_index];
-					if ( context && same_hitbox_pose( record->game_scene_node, record->bones, record->bone_count,
-						previous->game_scene_node, previous->bones, previous->bone_count, context->hitboxes ) )
-					{ equivalent = &scanned[i]; break; }
+					const auto* previous = candidate.records[scanned[j].index];
+					const auto& context = candidate.penetration_contexts[scanned[j].index];
+					if ( context && same_hitbox_pose(record->game_scene_node, record->bones, record->bone_count,
+						previous->game_scene_node, previous->bones, previous->bone_count, context->hitboxes) )
+					{
+						equivalent = &scanned[j];
+						break;
+					}
 				}
 				if ( equivalent )
 				{
-					// Identical hitbox poses have identical traces from this eye. Preserve
-					// each record in the results so normal tick selection still applies.
-					const auto begin = equivalent->begin, count = equivalent->count;
-					const auto first = candidate_hits.size();
-					auto context = std::make_shared<shared::penetration::run_context>(*cand.penetration_contexts[equivalent->record_index]);
-					context->record = cand.records[ri];
-					cand.penetration_contexts[ri] = context;
-					append_reused_record_hits( candidate_hits, begin, count, cand.records[ri] );
-					for ( auto i=first; i<candidate_hits.size(); ++i ) candidate_hits[i].penetration_context=context;
+					auto context = std::make_shared<shared::penetration::run_context>(*candidate.penetration_contexts[equivalent->index]);
+					context->record = record;
+					candidate.penetration_contexts[i] = context;
+					append_reused_record_hits(hits, equivalent->begin, equivalent->count, record);
+					for ( auto j = first; j < hits.size(); ++j ) hits[j].penetration_context = context;
 					continue;
 				}
-
-				auto hits = this->scan_player( eye, inaccuracy, ctx, cand, cand.records[ ri ], local );
-
-				scanned[scanned_count++] = { record, candidate_hits.size(), hits.size(), ri };
-				for ( auto& h : hits )
-				{
-					candidate_hits.push_back( std::move( h ) );
+				auto points = scan_player(eye, inaccuracy, ctx, candidate, i);
+				scanned[scanned_count++] = {i, first, points.size()};
+				for ( auto& hit : points ) {
+					hit.geometry_index = hits.size();
+					hits.push_back(std::move(hit));
 				}
-
 			}
 		}
-
-		std::vector<scan_hit> flat;
-		auto total_hits{ std::size_t{ } };
-		for ( const auto& hits : per_candidate )
-		{
-			total_hits += hits.size( );
-		}
-		flat.reserve( total_hits );
-
-		for ( auto& v : per_candidate )
-		{
-			for ( auto& h : v )
-			{
-				flat.push_back( std::move( h ) );
-			}
-		}
-
-		return flat;
+		return hits;
 	}
 
-	std::vector<rage::scan_hit> rage::scan_player( const math::vector3& eye, float inaccuracy, const aim_context& ctx, candidate& cand, shared::lagcomp::record* record, const velocity::game::local_player& local ) const
+	std::vector<rage::scan_hit> rage::scan_player( const math::vector3& eye, float inaccuracy, const aim_context& ctx, candidate& cand, int record_index ) const
 	{
+		auto* record = cand.records[record_index];
 		if ( !cand.pawn || cand.record_count <= 0 || cand.health <= 0 )
 		{
 			return { };
@@ -890,15 +938,16 @@ namespace features::combat {
 		const auto& shared_ctx = g_shared.ctx( );
 		const auto& config = settings::g_combat.m_ragebot.get_group( shared_ctx.weapon_type );
 
-		int record_index = -1;
-		for ( int i = 0; i < cand.record_count; ++i ) if ( cand.records[i] == record ) { record_index = i; break; }
-		if ( record_index < 0 ) return {};
 		auto& cached_context = cand.penetration_contexts[ record_index ];
 		if ( !cached_context )
 		{
-			cached_context=std::make_shared<shared::penetration::run_context>(g_shared.pen().prepare_target(cand.pawn,record));
+			if ( !cand.hitboxes || cand.hitbox_scene != record->game_scene_node ) {
+				cand.hitboxes = velocity::game::query_hitboxes(record->game_scene_node);
+				cand.hitbox_scene = record->game_scene_node;
+			}
+			cached_context=std::make_shared<shared::penetration::run_context>(g_shared.pen().prepare_target(cand.pawn,record,&*cand.hitboxes));
 			cached_context->require_native_penetration=true;
-			cached_context->native_trace=velocity::game::prepare_native_bullet_context();
+			cached_context->native_trace=m_scan_native_trace;
 		}
 
 		const auto& pen_ctx = *cached_context;
@@ -967,8 +1016,6 @@ namespace features::combat {
 		struct trace_point {
 			math::vector3 position;
 			int hitbox_index;
-			int bone_index;
-			velocity::game::hitbox_entry hitbox;
 			bool is_center;
 		};
 
@@ -1014,8 +1061,6 @@ namespace features::combat {
 			trace_point cp{ };
 			cp.position = center;
 			cp.hitbox_index = hitbox_index;
-			cp.bone_index = hb->bone;
-			cp.hitbox = *hb;
 			cp.is_center = true;
 			points.push_back( cp );
 
@@ -1040,8 +1085,6 @@ namespace features::combat {
 					trace_point tp{ };
 					tp.position = mp;
 					tp.hitbox_index = hitbox_index;
-					tp.bone_index = hb->bone;
-					tp.hitbox = *hb;
 					tp.is_center = false;
 					points.push_back( tp );
 
@@ -1061,16 +1104,6 @@ namespace features::combat {
 		std::vector<scan_hit> results;
 		results.reserve( static_cast<std::size_t>( scan_count ) * 2 );
 
-		const auto entities = velocity::game::runtime_entities( );
-		const auto pawn_rec = entities ? entities->by_handle( local.pawn_handle ) : std::nullopt;
-		const auto local_pawn = pawn_rec ? pawn_rec->object : 0;
-
-		constexpr std::uint64_t trace_mask = 0x1c3003;
-		constexpr std::uint8_t trace_layer = 4;
-		velocity::game::trace_line_batch line_batch;
-		const bool batch_ready = pen_ctx.native_trace &&
-			velocity::game::prepare_trace_line_batch( line_batch, pen_ctx.native_trace->backend, local_pawn, trace_mask, trace_layer );
-		auto* batch = batch_ready ? &line_batch : nullptr;
 
 		for ( const auto& tp : points )
 		{
@@ -1089,22 +1122,11 @@ namespace features::combat {
 			}
 
 			const auto hitgroup = velocity::game::hitgroup_from_hitbox( tp.hitbox_index );
-			shared::penetration::result pen{};
-			if ( !g_shared.pen( ).run( eye, tp.position, pen_ctx, local_pawn, local.team, pen, trace_mask, trace_layer, cand.min_damage / std::clamp(shared_ctx.num_bullets, 1, 32), hitgroup, batch ) )
-			{
-				continue;
-			}
-
-			if ( pen.damage * std::clamp(shared_ctx.num_bullets, 1, 32) < cand.min_damage )
-			{
-				continue;
-			}
-			// fire_gun cannot validate a wallbang against a historical or predicted
-			// collision pose. Do not let such a point suppress a shootable target.
-			if ( !record_passes_penetration_gate( pen.penetrated, record->current_pose ) )
-			{
-				continue;
-			}
+			if ( !scan_time_remaining(true) ) break;
+			const auto bound = g_shared.pen().evaluate(eye,tp.position,pen_ctx,0,0,
+				0x1c3003,4,0.f,hitgroup,nullptr,false);
+			if ( !bound || bound->damage <= 0.f || bound->damage * shared_ctx.num_bullets < cand.min_damage ) continue;
+			const auto& pen = *bound;
 
 			scan_hit h{ };
 			h.position = tp.position;
@@ -1141,34 +1163,31 @@ namespace features::combat {
 		const auto weapon = g_shared.ctx();
 		if ( !weapon.valid || weapon.num_bullets < 1 || weapon.num_bullets > 32 ||
 			!std::isfinite(weapon.range) || weapon.range <= 0.f ) return {};
-		const auto local = velocity::game::latest_local_player();
-		const auto entities = velocity::game::runtime_entities();
-		const auto shooter = local && entities ? entities->by_handle(local->pawn_handle) : std::nullopt;
-		if ( !local || !shooter ) return {};
-		const auto mode=memory::safe_read<int>(weapon.weapon+combat_offset({"C_CSWeaponBase","m_weaponMode"}));
-		if (!mode || *mode<0 || *mode>1) return {};
+		const auto mode = confirm_live_hit
+			? memory::safe_read<int>(weapon.weapon+combat_offset({"C_CSWeaponBase","m_weaponMode"}))
+			: m_scan_weapon_mode;
+		if ( !mode || *mode < 0 || *mode > 1 || !m_scan_shooter ) return {};
 		const auto& context = *hit.penetration_context;
 		const auto& config = settings::g_combat.m_ragebot.get_group(weapon.weapon_type);
-		const bool ideal = velocity::game::latest_convars().weapon_accuracy_nospread.value_or(false) ||
-			( config.no_spread.value && !fixed_seed );
+		const bool ideal = m_scan_engine_no_spread || (config.no_spread.value && !fixed_seed);
 		const int samples = ideal || fixed_seed ? 1 : 256;
 		math::vector3 forward{}, left{}, up{};
 		math::helpers::angle_vectors_left(angles, &forward, &left, &up);
-		velocity::game::trace_line_batch batch;
-		const bool batched = trace_world && context.native_trace && velocity::game::prepare_trace_line_batch(
-			batch, context.native_trace->backend, shooter->object, 0x1c3003, 4);
 		return evaluate_shot(samples, hit.minimum_damage,
 			[&](int sample) -> std::optional<velocity::game::spread_pattern> {
+				if ( (trace_world || (sample & 7) == 0) && !scan_time_remaining(false) ) return {};
 				if ( ideal ) { velocity::game::spread_pattern zero; zero.count = weapon.num_bullets; return zero; }
 				return g_shared.calculate_pattern(fixed_seed.value_or(sample), inaccuracy, spread,
 					weapon.recoil_index, weapon.item_def_idx, weapon.num_bullets, *mode);
 			},
 			[&](int, int, const math::vector2& offset) -> std::optional<float> {
+				if ( trace_world && weapon.num_bullets > 1 && !scan_time_remaining() ) return {};
 				const auto direction = (forward + left*offset.x + up*offset.y).normalized();
 				if ( !finite_vector(direction) ) return {};
 				const auto result = g_shared.pen().evaluate(hit.source_eye.position,
-					hit.source_eye.position + direction*weapon.range, context, shooter->object, local->team,
-					0x1c3003, 4, 0.f, -1, batched ? &batch : nullptr, trace_world, confirm_live_hit);
+					hit.source_eye.position + direction*weapon.range, context, m_scan_shooter, m_scan_team,
+					0x1c3003, 4, successes_needed && weapon.num_bullets == 1 ? hit.minimum_damage : 0.f, -1,
+					trace_world ? m_scan_line_batch : nullptr, trace_world, confirm_live_hit);
 				return result ? std::optional{result->damage} : std::nullopt;
 			},float(hit.health),successes_needed);
 	}
@@ -1179,9 +1198,12 @@ namespace features::combat {
 		ranked.reserve(hits.size());
 		const auto& config = settings::g_combat.m_ragebot.get_group(g_shared.ctx().weapon_type);
 		const float required = std::clamp(config.hitchance_override.value ? config.hitchance_override_value.value : config.hitchance.value, 0, 100) / 100.f;
-		for ( const auto& hit : hits ) {
+		std::vector<std::optional<shot_probability>> geometry(hits.size());
+		for ( std::size_t i = 0; i < hits.size() && scan_time_remaining(true); ++i ) {
+			const auto& hit = hits[(i + m_scan_offset) % hits.size()];
 			if ( !hit.record || !hit.record->valid || (!hit.record->extrapolated && !hit.record->is_valid()) ) continue;
-			const auto estimate = assess_shot(hit, hit.aim_angle, inaccuracy, ctx.spread, false);
+			auto& estimate = geometry[hit.geometry_index];
+			if ( !estimate ) estimate = assess_shot(hit, hit.aim_angle, inaccuracy, ctx.spread, false);
 			if ( !estimate ) { ++m_unavailable_samples; continue; }
 			target choice;
 			choice.hit = hit;
@@ -1202,12 +1224,30 @@ namespace features::combat {
 		return ranked;
 	}
 
+	bool rage::trace_scan_point( scan_hit& hit ) const
+	{
+		if ( !hit.penetration_context ) return false;
+		shared::penetration::result pilot{};
+		const auto bullets = std::clamp(g_shared.ctx().num_bullets,1,32);
+		if ( !g_shared.pen().run(hit.source_eye.position,hit.position,*hit.penetration_context,m_scan_shooter,m_scan_team,
+			pilot,0x1c3003,4,hit.minimum_damage/bullets,hit.hitgroup,m_scan_line_batch) ||
+			pilot.damage*bullets < hit.minimum_damage ) return false;
+		hit.damage = pilot.damage;
+		hit.penetrated = pilot.penetrated;
+		return true;
+	}
+
 	rage::target rage::refine_best( std::vector<target>& ranked, float inaccuracy, float spread, bool force ) const
 	{
 		const auto& config=settings::g_combat.m_ragebot.get_group(g_shared.ctx().weapon_type);
 		const float required=std::clamp(config.hitchance_override.value ? config.hitchance_override_value.value : config.hitchance.value,0,100)/100.f;
-		const auto found=refine_shots(ranked,force,
-			[&](const target& choice) { auto result=assess_shot(choice.hit,choice.hit.aim_angle,inaccuracy,spread,true); if (!result) ++m_unavailable_samples; return result; },
+		const auto found=refine_sorted_shots(ranked,force,[&] { return scan_time_remaining(); },
+			[&](target& choice) -> std::optional<shot_probability> {
+				if ( !trace_scan_point(choice.hit) ) return {};
+				const auto result = assess_shot(choice.hit,choice.hit.aim_angle,inaccuracy,spread,true);
+				if ( !result && !m_scan_deferred ) ++m_unavailable_samples;
+				return result;
+			},
 			[&](target& choice,const shot_probability& result) {
 				choice.hitchance=result.chance;
 				choice.rank.chance=result.chance;
@@ -1215,6 +1255,7 @@ namespace features::combat {
 				choice.rank.lethal=result.lethal_chance>0.f && result.lethal_chance>=required;
 				choice.rank.lethal_chance=result.lethal_chance;
 				choice.rank.expected_damage=result.effective_damage;
+				choice.rank.direct=!choice.hit.penetrated;
 			});
 		return found ? ranked.front() : target{};
 	}
@@ -1229,10 +1270,6 @@ namespace features::combat {
 			(original.evaluation && original.hitchance>=1.f && original.rank.lethal_chance>=1.f)) return original;
 		const auto& weapon=g_shared.ctx();
 		if (!weapon.valid || weapon.num_bullets!=1) return original;
-		const auto local=velocity::game::latest_local_player();
-		const auto entities=velocity::game::runtime_entities();
-		const auto shooter=local && entities ? entities->by_handle(local->pawn_handle) : std::nullopt;
-		if (!shooter) return original;
 		const auto& config=settings::g_combat.m_ragebot.get_group(weapon.weapon_type);
 		const auto& context=*original.hit.penetration_context;
 		if (context.geometry_count<1 || context.geometry_count>int(context.geometry.size())) return original;
@@ -1242,13 +1279,12 @@ namespace features::combat {
 		const auto cone=inaccuracy+spread;
 		if (!std::isfinite(cone) || cone<=0.f) return original;
 		aim_ray_centroid centroid;
-		velocity::game::trace_line_batch batch;
-		const bool batched=context.native_trace && velocity::game::prepare_trace_line_batch(
-			batch,context.native_trace->backend,shooter->object,0x1c3003,4);
+
 		for (const auto& sample:refinement_disk()) {
+			if ( !scan_time_remaining() ) return original;
 			const auto direction=(forward+left*(sample.x*cone)+up*(sample.y*cone)).normalized();
-			const auto result=g_shared.pen().evaluate(eye,eye+direction*weapon.range,context,shooter->object,local->team,
-				0x1c3003,4,0.f,-1,batched ? &batch : nullptr,true);
+			const auto result=g_shared.pen().evaluate(eye,eye+direction*weapon.range,context,m_scan_shooter,m_scan_team,
+				0x1c3003,4,0.f,-1,m_scan_line_batch,true);
 			if ( !result ) return original;
 			if ( result->hitbox == original.hit.hitbox_index && result->damage >= original.hit.minimum_damage &&
 				!centroid.add(direction,result->damage,float(original.hit.health)) ) return original;
@@ -1299,8 +1335,8 @@ namespace features::combat {
 			rank(candidate,*bound);
 			if ( bound->chance < best.hitchance || !better_shot(candidate.rank,best.rank) ) continue;
 
-			const auto central = g_shared.pen().evaluate(eye,eye+direction*weapon.range,context,shooter->object,local->team,
-				0x1c3003,4,0.f,-1,batched ? &batch : nullptr,true);
+			const auto central = g_shared.pen().evaluate(eye,eye+direction*weapon.range,context,m_scan_shooter,m_scan_team,
+				0x1c3003,4,0.f,-1,m_scan_line_batch,true);
 			if ( !central || central->hitbox != original.hit.hitbox_index || central->damage < original.hit.minimum_damage ) continue;
 			const auto estimate = assess_shot(candidate.hit,aim,inaccuracy,spread,true);
 			if ( !estimate || estimate->chance < best.hitchance ) continue;

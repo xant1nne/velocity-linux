@@ -160,7 +160,7 @@ namespace features::combat {
 
 			void prepare( std::uintptr_t weapon_vdata, std::uintptr_t weapon );
 
-			[[nodiscard]] run_context prepare_target( std::uintptr_t target_pawn, lagcomp::record* record ) const;
+			[[nodiscard]] run_context prepare_target( std::uintptr_t target_pawn, lagcomp::record* record, const velocity::game::hitbox_set* hitboxes = nullptr ) const;
 			// A zero-damage result is a measured miss/block; nullopt is unavailable.
 			[[nodiscard]] std::optional<result> evaluate( const math::vector3& start, const math::vector3& end, const run_context& ctx, std::uintptr_t local_pawn, int local_team, std::uint64_t mask = 0x1c3003, std::uint8_t layer = 4, float minimum_damage = 0.f, int required_hitgroup = -1, velocity::game::trace_line_batch* line_batch = nullptr, bool trace_world = true, bool confirm_live_hit = false ) const;
 			[[nodiscard]] bool run( const math::vector3& start, const math::vector3& end, const run_context& ctx, std::uintptr_t local_pawn, int local_team, result& out, std::uint64_t mask = 0x1c3003, std::uint8_t layer = 4, float minimum_damage = 0.f, int required_hitgroup = -1, velocity::game::trace_line_batch* line_batch = nullptr ) const;
@@ -335,6 +335,8 @@ namespace features::combat {
 			float min_damage{ 0.0f };
 			std::array<shared::lagcomp::record*, k_max_scan_records> records{ };
 			std::array<std::shared_ptr<shared::penetration::run_context>, k_max_scan_records> penetration_contexts{ };
+			std::optional<velocity::game::hitbox_set> hitboxes;
+			std::uintptr_t hitbox_scene{};
 			int record_count{ 0 };
 		};
 
@@ -353,6 +355,7 @@ namespace features::combat {
 			bool is_center{ false };
 			bool penetrated{ false };
 			bool is_backstab{ false };
+			std::size_t geometry_index{};
 			int attack_type{ 0 };
 			shared::shoot_history::eye_candidate source_eye{ };
 
@@ -392,8 +395,9 @@ namespace features::combat {
 		void run_knife( velocity::game::native_command* cmd, const aim_context& ctx, const velocity::game::local_player& local );
 		void auto_revolver( velocity::game::native_command* cmd, const aim_context& ctx, const velocity::game::local_player& local );
 
-		[[nodiscard]] std::vector<scan_hit> scan_players( const math::vector3& eye, float inaccuracy, const aim_context& ctx, std::vector<candidate>& candidates, const velocity::game::local_player& local ) const;
-		[[nodiscard]] std::vector<scan_hit> scan_player( const math::vector3& eye, float inaccuracy, const aim_context& ctx, candidate& cand, shared::lagcomp::record* record, const velocity::game::local_player& local ) const;
+		[[nodiscard]] std::vector<scan_hit> scan_players( const math::vector3& eye, float inaccuracy, const aim_context& ctx, std::vector<candidate>& candidates ) const;
+		[[nodiscard]] std::vector<scan_hit> scan_player( const math::vector3& eye, float inaccuracy, const aim_context& ctx, candidate& cand, int record_index ) const;
+		[[nodiscard]] bool trace_scan_point( scan_hit& hit ) const;
 		[[nodiscard]] target refine_best( std::vector<target>& ranked, float inaccuracy, float spread, bool force ) const;
 		[[nodiscard]] target refine_aim_point( const target& original, const aim_context& ctx, float inaccuracy, float spread ) const;
 		[[nodiscard]] std::vector<target> rank_targets( const aim_context& ctx, const std::vector<scan_hit>& hits, float inaccuracy ) const;
@@ -428,6 +432,17 @@ namespace features::combat {
 
 		shot_decision m_decision{shot_decision::idle};
 		mutable int m_unavailable_samples{};
+		velocity::game::trace_line_batch* m_scan_line_batch{};
+		std::optional<velocity::game::native_bullet_context> m_scan_native_trace;
+		std::uintptr_t m_scan_shooter{};
+		int m_scan_team{};
+		std::optional<int> m_scan_weapon_mode;
+		bool m_scan_engine_no_spread{};
+		mutable std::chrono::steady_clock::time_point m_scan_deadline{};
+		mutable std::chrono::steady_clock::time_point m_geometry_deadline{};
+		mutable bool m_scan_deferred{};
+		std::size_t m_scan_offset{};
+		[[nodiscard]] bool scan_time_remaining( bool geometry = false ) const;
 		int m_pending_shot_tick{};
 		float m_pending_shot_time{};
 		bool m_pending_melee{};

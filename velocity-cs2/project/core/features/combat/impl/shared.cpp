@@ -72,9 +72,9 @@ namespace features::combat {
 		const auto delta = end - start;
 		const auto distance = delta.length( );
 		if ( !std::isfinite( distance ) || distance <= .001f || distance > m_weapon_data.range || m_weapon_data.damage <= 0 || m_weapon_data.range_modifier <= 0 || m_weapon_data.range_modifier > 1 ) return {};
-		const auto backend = context && context->native_trace ? std::optional{ context->native_trace->backend } : velocity::game::acquire_trace_backend( );
+		const auto backend = line_batch ? std::optional{line_batch->backend} :
+			context && context->native_trace ? std::optional{context->native_trace->backend} : velocity::game::acquire_trace_backend();
 		if ( !backend ) return {};
-		const auto direction = delta / distance;
 		const bool use_minimum = context && std::isfinite(minimum_damage) && minimum_damage > 0.f &&
 			std::isfinite(context->armor_ratio) && context->armor_ratio >= 0.f && context->armor_ratio <= 2.f &&
 			std::isfinite(context->headshot_multiplier) && context->headshot_multiplier >= 0.f &&
@@ -127,6 +127,7 @@ namespace features::combat {
 			// This is already a hard rejection after exit discovery; reject before
 			// the reverse-ray search when the entry alone is impenetrable.
 			if ( entry->penetration < .1f ) return 0.f;
+			const auto direction = delta / distance;
 			const auto exit = surface_exit( *backend, *trace, direction, skip, mask, layer );
 			const auto leaving = exit ? velocity::game::read_ballistic_surface( exit->surface ) : std::nullopt;
 			if ( !exit ) return {};
@@ -174,13 +175,14 @@ namespace features::combat {
 		m_weapon_data={true,float(*damage),*penetration,*range_modifier,*range,*armor,*head};
 	}
 
-	shared::penetration::run_context shared::penetration::prepare_target( std::uintptr_t target_pawn, lagcomp::record* record ) const
+	shared::penetration::run_context shared::penetration::prepare_target( std::uintptr_t target_pawn, lagcomp::record* record, const velocity::game::hitbox_set* hitboxes ) const
 	{
 		run_context ctx{ };
 		ctx.target_pawn = target_pawn;
 		ctx.record = record;
 
-		if ( record && record->game_scene_node )
+		if ( hitboxes ) ctx.hitboxes = *hitboxes;
+		else if ( record && record->game_scene_node )
 		{
 			ctx.hitboxes = velocity::game::query_hitboxes( record->game_scene_node );
 		}

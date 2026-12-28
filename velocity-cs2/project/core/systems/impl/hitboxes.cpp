@@ -7,6 +7,7 @@
 #include <cstring>
 #include <mutex>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 
 namespace velocity::game {
@@ -14,6 +15,8 @@ namespace velocity::game {
 		std::optional<hitbox_schema_layout> runtime_hitbox_layout() {
 			static std::mutex guard;
 			static std::optional<hitbox_schema_layout> cached;
+			static std::atomic<bool> published{false};
+			if ( published.load(std::memory_order_acquire) ) return cached;
 			static auto retry=std::chrono::steady_clock::time_point{};
 			const std::lock_guard lock{guard};
 			if (cached) return cached;
@@ -24,20 +27,16 @@ namespace velocity::game {
 			if (!module) return {};
 			const auto type=systems::discover_schema_class(*module,"CHitBox");
 			if (type) cached=decode_hitbox_schema(*type);
+			if (cached) published.store(true,std::memory_order_release);
 			return cached;
 		}
 	}
 	hitbox_set query_hitboxes( std::uintptr_t game_scene_node )
 	{
 		hitbox_set result{ };
-		if ( !combat_bindings_ready( ) ) return result;
+		if ( !game_scene_node || !combat_bindings_ready( ) ) return result;
 		const auto layout = runtime_hitbox_layout();
 		if (!layout) return result;
-		if ( !game_scene_node )
-		{
-			return result;
-		}
-
 		const auto state_offset = combat_offset( { "CSkeletonInstance", "m_modelState" } );
 		const auto handle_offset = combat_offset( { "CModelState", "m_hModel" } );
 		if ( !state_offset )
@@ -114,15 +113,21 @@ namespace velocity::game {
 		const auto ofs_a = mesh_a ? memory::safe_read<std::uint16_t>( mesh_a ).value_or( 0 ) : 0;
 		const auto ofs_b = mesh_b ? memory::safe_read<std::uint16_t>( mesh_b ).value_or( 0 ) : 0;
 
+		const auto required = std::max({layout->mins+12u,layout->maxs+12u,layout->radius+4u,
+			layout->shape+1u,layout->translation+1u,layout->index+2u});
+		const auto bytes = std::size_t(count-1)*layout->stride + required;
+		std::array<std::byte,4096> packed;
+		const bool packed_ok = bytes <= packed.size() && memory::copy_read(array_ptr,packed.data(),bytes);
+		std::array<std::byte,4096> single;
 		for ( auto i = 0; i < count; ++i )
 		{
-			const auto base = array_ptr + static_cast<std::size_t>( i ) * layout->stride;
-			std::array<std::byte,4096> raw;
-			const auto required = std::max({layout->mins+12u,layout->maxs+12u,layout->radius+4u,layout->shape+1u,layout->translation+1u,layout->index+2u});
-			const bool copied = memory::copy_read(base,raw.data(),required);
+			const auto offset = std::size_t(i)*layout->stride;
+			const auto base = array_ptr + offset;
+			const bool copied = packed_ok || memory::copy_read(base,single.data(),required);
+			const auto* raw = packed_ok ? packed.data()+offset : single.data();
 			const auto read = [&]<class T>( std::size_t offset ) -> std::optional<T> {
 				if (!copied) return memory::safe_read<T>(base+offset);
-				T value{}; std::memcpy(&value,raw.data()+offset,sizeof(value)); return value;
+				T value{}; std::memcpy(&value,raw+offset,sizeof(value)); return value;
 			};
 			auto bone = -1;
 

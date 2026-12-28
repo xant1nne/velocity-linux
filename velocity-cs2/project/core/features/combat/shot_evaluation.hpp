@@ -75,13 +75,12 @@ namespace features::combat {
 		return std::tuple(a.passes, !a.extrapolated, a.lethal, a.lethal_chance, a.expected_damage, a.chance, a.observed, a.direct, a.center, -a.fov, a.tick) >
 			std::tuple(b.passes, !b.extrapolated, b.lethal, b.lethal_chance, b.expected_damage, b.chance, b.observed, b.direct, b.center, -b.fov, b.tick);
 	}
-	// Unevaluated ranks are unobstructed upper bounds. Refine the leading
-	// bound until the leader has an actual result; no fixed top-K cut-off.
-	template<class Candidate, class Assess, class Update>
-	bool refine_shots( std::vector<Candidate>& choices, bool force, Assess&& assess, Update&& update )
+	// The caller supplies sorted unobstructed upper bounds. Preserve that
+	// order as each leading candidate receives its traced score.
+	template<class Candidate, class Continue, class Assess, class Update>
+	bool refine_sorted_shots( std::vector<Candidate>& choices, bool force, Continue&& keep_going, Assess&& assess, Update&& update )
 	{
-		std::stable_sort(choices.begin(),choices.end(),[](const auto& a,const auto& b){ return better_shot(a.rank,b.rank); });
-		while (!choices.empty()) {
+		while (!choices.empty() && keep_going()) {
 			auto& choice=choices.front();
 			if (!force && !choice.rank.passes) return false;
 			if (choice.evaluation) return true;
@@ -99,7 +98,7 @@ namespace features::combat {
 	}
 
 	enum class shot_decision {
-		idle, no_target, unavailable, inaccurate, stopping, scoping, delaying, rejected, proposed, committed
+		idle, no_target, unavailable, inaccurate, stopping, scoping, delaying, deferred, rejected, proposed, committed
 	};
 	inline const char* shot_decision_name(shot_decision decision) {
 		switch(decision) {
@@ -110,6 +109,7 @@ namespace features::combat {
 		case shot_decision::stopping:return "stopping";
 		case shot_decision::scoping:return "scoping";
 		case shot_decision::delaying:return "fire delay";
+		case shot_decision::deferred:return "scan deferred";
 		case shot_decision::rejected:return "command rejected";
 		case shot_decision::proposed:return "shot proposed";
 		case shot_decision::committed:return "command accepted";

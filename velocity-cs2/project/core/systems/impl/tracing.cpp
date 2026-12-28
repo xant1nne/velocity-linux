@@ -200,6 +200,28 @@ namespace velocity::game {
 		const bool own_entries = trace.entries == trace.inline_entries.data( );
 		if ( ( own_elements && element_count > trace.inline_elements.size( ) ) || ( own_entries && entry_count > trace.inline_entries.size( ) ) ) return {};
 
+
+		bullet_data bullet{};
+		bullet.damage=damage; bullet.penetration=penetration; bullet.range_modifier=range_modifier;
+		const auto trace_length = trace.delta.length( );
+		bullet.tail_length = trace_length;
+		bullet.penetration_count = 5;
+		if ( !std::isfinite(bullet.tail_length) || bullet.tail_length < 1.f ) return {};
+		const auto target_fraction=std::min(1.f,(distance+8.f)/bullet.tail_length);
+
+		if ( distance > bullet.tail_length + 8.f )
+		{
+
+			return native_bullet_observation{int(segment_status::no_hit)};
+		}
+
+		const contact_layout contacts{ bullet_bindings->contact_handle, bullet_bindings->contact_kind, bullet_bindings->contact_hitbox };
+		const bool reject_absent = command < 0 && context;
+		if ( reject_absent && own_elements && own_entries &&
+			target_absent(std::span(trace.inline_elements.data(),element_count),
+				std::span(trace.inline_entries.data(),entry_count),target_handle,contacts) )
+			return native_bullet_observation{int(segment_status::no_hit)};
+
 		std::array<trace_element, 128> element_snapshot;
 		std::array<modulation, 8> entry_snapshot;
 		std::vector<trace_element> extra_elements;
@@ -218,20 +240,6 @@ namespace velocity::game {
 			if ( own_entries ) std::copy_n( trace.inline_entries.begin( ), entry_count, entries.begin( ) );
 			else if ( !memory::copy_read( reinterpret_cast<std::uintptr_t>( trace.entries ), entries.data( ), entries.size_bytes( ) ) ) return {};
 		}
-		bullet_data bullet{};
-		bullet.damage=damage; bullet.penetration=penetration; bullet.range_modifier=range_modifier;
-		const auto trace_length = trace.delta.length( );
-		bullet.tail_length = trace_length;
-		bullet.penetration_count = 5;
-		if ( !std::isfinite(bullet.tail_length) || bullet.tail_length < 1.f ) return {};
-		const auto target_fraction=std::min(1.f,(distance+8.f)/bullet.tail_length);
-
-		if ( distance > bullet.tail_length + 8.f )
-		{
-
-			return native_bullet_observation{int(segment_status::no_hit)};
-		}
-
 		using process_fn=bool(*)(trace_data*,bullet_data*,modulation*,int,void*);
 		const auto process=[&](trace_data& data,bullet_data& value,modulation& entry)->std::optional<bool> {
 			const auto stopped = reinterpret_cast<process_fn>(bullet_bindings->process)(&data,&value,&entry,shooter_team,nullptr);
@@ -243,8 +251,7 @@ namespace velocity::game {
 			if (!group) return {};
 			return hitbox_info{*group,-1};
 		};
-		const contact_layout contacts{ bullet_bindings->contact_handle, bullet_bindings->contact_kind, bullet_bindings->contact_hitbox };
-		if ( command < 0 && context && target_absent( elements, entries, target_handle, contacts ) )
+		if ( reject_absent && (!own_elements || !own_entries) && target_absent(elements,entries,target_handle,contacts) )
 			return native_bullet_observation{ int( segment_status::no_hit ) };
 
 		const auto result = evaluate_segments( trace, elements, entries, bullet, target_handle, target_fraction, process, hitbox, contacts );
