@@ -62,19 +62,19 @@ namespace features::combat {
 			indices[used++] = index;
 		};
 		append(first);
-		// Prefer an observed direct hit; prediction is an estimate and should
-		// only be scanned when the current pose did not provide one.
-		if (first) append(0);
 		const int last = count-1;
 		if (last > first) {
-			// Include freshest consecutive ticks for jiggle/quick-peekers + oldest backtrack + midpoints
-			append(first + 1);
+			// Prioritize oldest backtrack and midpoint right after live pose so
+			// bounded record scans always cover full rewind and jiggle-peekers.
 			append(last);
 			const int span=last-first;
 			append(first+span/2);
-			append(first + 2);
+			if (first) append(0);
+			append(first + 1);
 			append(first+span/4);
 			append(first+3*span/4);
+		} else if (first) {
+			append(0);
 		}
 		return used;
 	}

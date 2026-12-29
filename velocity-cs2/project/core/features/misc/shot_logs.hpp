@@ -25,6 +25,7 @@ namespace features::misc {
 			shot_geometry geometry{};
 			math::vector3 impact{}, ray_impact{};
 			float impact_distance{ std::numeric_limits<float>::infinity( ) }, farthest_impact{};
+			int impact_count{};
 		};
 		std::mutex mutex_;
 		std::deque<shot> shots_;
@@ -46,11 +47,27 @@ namespace features::misc {
 			for ( auto& s : shots_ ) {
 				const bool impact_settled = s.impact_time != clock::time_point{} && now - s.impact_time >= std::chrono::milliseconds(250);
 				const bool timed_out = now - s.time >= std::chrono::seconds(2);
-				if ( s.committed && s.fire_id && !s.hurt && !s.reported && ( impact_settled || timed_out ) ) {
-					const auto ray_point = s.farthest_impact > .1f ? s.ray_impact : s.impact;
-					const auto* reason = s.impact_time != clock::time_point{} ? classify_shot( s.geometry, ray_point, s.farthest_impact ) : "unknown";
-					if ( messages_.size( ) >= 128 ) messages_.pop_front( );
-					messages_.push_back( std::format( "missed due to {}", reason ) ); s.reported = true;
+				if ( s.committed && !s.hurt && !s.reported ) {
+					if ( s.fire_id && ( impact_settled || timed_out ) ) {
+						const auto ray_point = s.farthest_impact > .1f ? s.ray_impact : s.impact;
+						const auto* reason = s.impact_time != clock::time_point{}
+							? classify_shot( s.geometry, ray_point, s.farthest_impact )
+							: "event timeout";
+						if ( s.geometry.valid )
+							velocity::debug::log( "[rage] miss command=%d reason=%s fired=1 impacts=%d farthest=%.2f",
+								s.command, reason, s.impact_count, s.farthest_impact );
+						if ( messages_.size( ) >= 128 ) messages_.pop_front( );
+						messages_.push_back( std::format( "missed due to {}", reason ) );
+						s.reported = true;
+					} else if ( !s.fire_id && timed_out ) {
+						const auto* reason = "unregistered shot";
+						if ( s.geometry.valid )
+							velocity::debug::log( "[rage] miss command=%d reason=%s fired=0 impacts=0 farthest=0.00",
+								s.command, reason );
+						if ( messages_.size( ) >= 128 ) messages_.pop_front( );
+						messages_.push_back( std::format( "missed due to {}", reason ) );
+						s.reported = true;
+					}
 				}
 			}
 			while ( !shots_.empty( ) && now - shots_.front( ).time >= std::chrono::seconds( 2 ) ) shots_.pop_front( );
@@ -85,6 +102,10 @@ namespace features::misc {
 			std::lock_guard lock( mutex_ );
 			settle( clock::now( ) );
 		}
+		void tick( clock::time_point now ) {
+			std::lock_guard lock( mutex_ );
+			settle( now );
+		}
 		void fire( )
 		{
 			std::lock_guard lock( mutex_ );
@@ -113,6 +134,7 @@ namespace features::misc {
 				if (shot->geometry.valid)
 					velocity::debug::log("[rage] bullet_impact command=%d position=(%.2f, %.2f, %.2f)",shot->command,point.x,point.y,point.z);
 			}
+			++shot->impact_count;
 			const auto distance = shot->geometry.valid ? ( point - shot->geometry.target ).length_sqr( ) : 0.f;
 			if ( std::isfinite( distance ) && distance < shot->impact_distance )
 			{
@@ -135,8 +157,6 @@ namespace features::misc {
 			if ( auto* it = active_shot( clock::now( ) ); it && it->target == target )
 			{
 				it->hurt = true;
-				if (it->geometry.valid)
-					velocity::debug::log("[rage] player_hurt command=%d hitgroup=%d damage=%d remaining_hp=%d",it->command,actual,damage,remaining_health);
 				const char* reason = "unknown";
 				if ( it->expected != actual ) {
 					if ( it->geometry.prediction_error ) reason = "prediction error";
@@ -148,6 +168,14 @@ namespace features::misc {
 							expected_geometry.hitboxes.entries[ expected_geometry.hitboxes.count++ ] = box;
 						reason = classify_shot( expected_geometry, ray_point, it->farthest_impact );
 					}
+				}
+				if ( it->geometry.valid ) {
+					if ( it->expected != actual )
+						velocity::debug::log( "[rage] player_hurt command=%d hitgroup=%d expected_hitgroup=%d damage=%d remaining_hp=%d reason=%s",
+							it->command, actual, it->expected, damage, remaining_health, reason );
+					else
+						velocity::debug::log( "[rage] player_hurt command=%d hitgroup=%d damage=%d remaining_hp=%d",
+							it->command, actual, damage, remaining_health );
 				}
 				return { it->expected != actual ? it->expected : -1, reason };
 			}

@@ -17,14 +17,14 @@ namespace features::movement {
 				   path.mins.x <= path.maxs.x && path.mins.y <= path.maxs.y && path.mins.z <= path.maxs.z &&
 				   std::isfinite( path.gravity ) && path.gravity >= 0.f && std::isfinite( path.standable_normal ) &&
 				   path.standable_normal >= 0.f && path.standable_normal <= 1.f && std::isfinite( jump_impulse ) &&
-				   jump_impulse >= 0.f && -path.velocity.z > jump_impulse + path.gravity / 64.f;
+				   jump_impulse >= 0.f && path.velocity.z < -20.f;
 		}
 
 		bool flat_contact( const std::optional<velocity::game::trace_result>& contact, float standable_normal )
 		{
 			return contact && !contact->all_solid && std::isfinite( contact->fraction ) && contact->fraction > 0.f &&
 				   contact->fraction < 1.f && finite( contact->normal ) && finite( contact->end ) &&
-				   contact->normal.length_sqr( ) <= 1.01f && contact->normal.z >= std::max( .985f, standable_normal );
+				   contact->normal.length_sqr( ) <= 1.01f && contact->normal.z >= standable_normal;
 		}
 	}
 
@@ -33,7 +33,8 @@ namespace features::movement {
 		using namespace velocity::game;
 		constexpr std::uint64_t jump = 2, duck = 4;
 		constexpr float tick = 1.f / 64.f;
-		if ( !command.message.m_base || !query || !( physical_buttons & jump ) || ( physical_buttons & duck ) ||
+		if ( !command.message.m_base || !query || ( physical_buttons & duck ) ||
+			 ( !( physical_buttons & jump ) && path.velocity.z >= -540.f ) ||
 			 !fast_fall( path, jump_impulse ) )
 		{
 			return false;
@@ -41,7 +42,7 @@ namespace features::movement {
 
 		bool found_contact=false;
 		auto start=path.origin;
-		for (int i=1;i<=10;++i) {
+		for (int i=1;i<=2;++i) {
 			const float time=i*tick;
 			auto end=path.origin+path.velocity*time;
 			end.z-=.5f*path.gravity*time*time;
@@ -97,10 +98,11 @@ namespace features::movement {
 		return true;
 	}
 
-	bool jumpbug::on_create_move( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, float jump_impulse, std::uint64_t physical_buttons, contact_trace query, std::uintptr_t context, bool native_duck_held )
+	bool jumpbug::on_create_move( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, float jump_impulse, std::uint64_t physical_buttons, contact_trace query, std::uintptr_t context, bool native_crouched )
 	{
 		using namespace velocity::game;
-		if ( !command.message.m_base || !query || !( physical_buttons & 2 ) || ( physical_buttons & 4 ) ||
+		if ( !command.message.m_base || !query ||
+			 ( !( physical_buttons & 2 ) && path.velocity.z >= -540.f ) ||
 			 !fast_fall( path, jump_impulse ) )
 		{
 			return false;
@@ -115,11 +117,12 @@ namespace features::movement {
 		constexpr float tick = 1.f / 64.f;
 		const float drop=path.origin.z-result->end.z;
 		const auto impact=falling_time(drop,path.velocity.z,path.gravity);
-		const auto earliest=falling_time(std::max(0.f,drop-1.f),path.velocity.z,path.gravity);
+		const auto earliest=falling_time(std::max(0.f,drop-2.f),path.velocity.z,path.gravity);
 		if (!impact || !earliest || *impact>tick) return false;
 		const auto release=jumpbug_release_fraction(*earliest/tick,*impact/tick);
 		if (!release) return false;
 		const float release_at=*release;
+		const bool restore_duck = (physical_buttons & 4) != 0 && release_at + tick < 1.f;
 
 		auto& base = *proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
 		auto* buttons = command_button_message( base, layout, functions );
@@ -127,19 +130,22 @@ namespace features::movement {
 		{
 			return false;
 		}
-		std::array<proto::subtick_move_step,5> steps{};
+		std::array<proto::subtick_move_step,6> steps{};
 		std::size_t count=0;
 		const auto add=[&](std::uint64_t button,bool pressed,float when) {
 			auto& step=steps[count++]; step.set_button(button); step.set_pressed(pressed); step.set_when(when);
 		};
 		add(2,false,0.f);
-		if (!native_duck_held) add(4,true,0.f);
+		if (!native_crouched) add(4,true,0.f);
 		add(2,true,release_at);
 		add(4,false,release_at);
-		if (native_duck_held) add(4,true,release_at+tick);
+		// Plaguecheat 0x53c219: never leave IN_JUMP held in base buttons after the
+		// subtick jump pulse, otherwise the next tick hits jump spam_penalty.
+		if (release_at + tick <= 1.f) add(2,false,release_at+tick);
+		if (restore_duck) add(4,true,release_at+tick);
 		if (!replace_command_steps(base,layout,functions,6,0,std::span(steps).first(count))) return false;
 
-		command.buttons.value = (command.buttons.value & ~std::uint64_t{6}) | 2 | (native_duck_held ? 4 : 0);
+		command.buttons.value = (command.buttons.value & ~std::uint64_t{6}) | (restore_duck ? 4 : 0);
 		command.buttons.changed |= 6;
 		command.buttons.scroll &= ~std::uint64_t{ 6 };
 		buttons->set_buttonstate1( command.buttons.value );

@@ -41,6 +41,14 @@ namespace settings {
 			struct weapon_group {
 				xui::setting silent{ true, { }, "silent", "ragebot" };
 				xui::setting no_spread{ false, { }, "no spread", "ragebot" };
+				config::val<int> spread_mode{ 0 }; // 0 = none, 1 = seed check, 2 = nospread
+				[[nodiscard]] int effective_spread_mode( ) const noexcept
+				{
+					const int m = std::clamp( spread_mode.value, 0, 2 );
+					return m == 0 && no_spread.value ? 2 : m;
+				}
+				[[nodiscard]] bool seed_check_enabled( ) const noexcept { return effective_spread_mode( ) == 1; }
+				[[nodiscard]] bool nospread_enabled( ) const noexcept { return effective_spread_mode( ) == 2; }
 				xui::setting body_aim{ false, { }, "force b-aim", "ragebot" };
 				xui::setting force_shot_air{ false, { }, "force shot in air", "ragebot" };
 				xui::setting force_shot{ false, { .mode = xui::bind_mode::hold_on }, "force shot on ground", "ragebot" };
@@ -85,6 +93,7 @@ namespace settings {
 					this->debug_multipoints.category = s;
 
 					this->max_fov.reg( s, "max fov" );
+					this->spread_mode.reg( s, "spread mode" );
 					this->hitchance.reg( s, "hit chance" );
 					this->min_damage.reg( s, "min damage" );
 					this->min_damage_override_value.reg( s, "min damage override value" );

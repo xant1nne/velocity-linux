@@ -33,9 +33,8 @@ namespace features::combat {
 	}
 	inline int history_ticks_from_ping( int ping )
 	{
-		const auto max_unlag = velocity::game::latest_convars().max_unlag;
-		if ( !max_unlag ) return 1;
-		return history_window_ticks( ping, *max_unlag, settings::combat::ragebot::history_tick_ms * .001f, configured_history_ticks( ) );
+		const float max_unlag = velocity::game::latest_convars().max_unlag.value_or( 0.2f );
+		return history_window_ticks( ping, max_unlag, settings::combat::ragebot::history_tick_ms * .001f, configured_history_ticks( ) );
 	}
 	inline int extrapolation_ticks( float age, float tick_interval, int /*history_ticks*/ )
 	{

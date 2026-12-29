@@ -66,7 +66,7 @@ namespace features::combat {
 			return {};
 		}
 	}
-	std::optional<float> shared::penetration::trace_damage( const math::vector3& start, const math::vector3& end, std::uintptr_t skip, std::uintptr_t target, bool& penetrated, std::uint64_t mask, std::uint8_t layer, const run_context* context, int hitgroup, float minimum_damage, int local_team, const math::vector3* target_point, velocity::game::trace_line_batch* line_batch ) const
+	std::optional<float> shared::penetration::trace_damage( const math::vector3& start, const math::vector3& end, std::uintptr_t skip, std::uintptr_t target, bool& penetrated, std::uint64_t mask, std::uint8_t layer, const run_context* context, int hitgroup, float minimum_damage, int local_team, const math::vector3* target_point, velocity::game::trace_line_batch* line_batch, int* actual_hitgroup ) const
 	{
 		penetrated = false;
 		const auto delta = end - start;
@@ -104,11 +104,26 @@ namespace features::combat {
 			if ( obstruction && !penetrated && context && context->record && context->record->current_pose &&
 				context->record->pawn_handle && target )
 			{
-				const auto native = velocity::game::observe_native_bullet( -1, start, target_point ? *target_point : end,
+				// Extend the native bullet ray to full weapon range along the aimed
+				// direction instead of stopping at the approximated capsule surface,
+				// which otherwise causes short-stop misses through walls.
+				const auto ray_dir = ( (target_point ? *target_point : end) - start );
+				const auto ray_len = ray_dir.length();
+				const auto probe_end = (std::isfinite(ray_len) && ray_len > .001f)
+					? (start + ray_dir * ((m_weapon_data.range - 1.f) / ray_len))
+					: (target_point ? *target_point : end);
+				const auto native = velocity::game::observe_native_bullet( -1, start, probe_end,
 					skip, context->record->pawn_handle, local_team, m_weapon_data.damage, m_weapon_data.penetration,
 					m_weapon_data.range_modifier, m_weapon_data.range, context->native_trace ? &*context->native_trace : nullptr );
 				if ( native && native->status == 0 ) {
-					if ( native->hitgroup != hitgroup || !meets_minimum(native->damage) ) return 0.f;
+					if ( native->hitgroup <= 0 ) return 0.f;
+					float check_dmg = native->damage;
+					if ( use_minimum ) {
+						scale_damage(native->hitgroup, context->target_armor, context->has_helmet, context->target_team,
+							context->armor_ratio, context->headshot_multiplier, context->scales, check_dmg);
+						if ( !std::isfinite(check_dmg) || check_dmg < minimum_damage ) return 0.f;
+					}
+					if ( actual_hitgroup ) *actual_hitgroup = native->hitgroup;
 					penetrated = native->penetrated;
 					return native->damage;
 				}
@@ -244,35 +259,46 @@ namespace features::combat {
 				low = bone.position - extent;
 				high = bone.position + extent;
 			}
-			// Include float rounding in the conservative broad phase.
-			const auto rounding = 8.f * std::numeric_limits<float>::epsilon() *
-				std::max({1.f,std::abs(low.x),std::abs(low.y),std::abs(low.z),std::abs(high.x),std::abs(high.y),std::abs(high.z)});
-			ctx.bounds_min = {std::min(ctx.bounds_min.x,low.x-rounding),
-				std::min(ctx.bounds_min.y,low.y-rounding),std::min(ctx.bounds_min.z,low.z-rounding)};
-			ctx.bounds_max = {std::max(ctx.bounds_max.x,high.x+rounding),
-				std::max(ctx.bounds_max.y,high.y+rounding),std::max(ctx.bounds_max.z,high.z+rounding)};
+			if (!shape.set_bounds(low, high)) {
+				bounded_geometry = false;
+				continue;
+			}
+			ctx.bounds_min = {std::min(ctx.bounds_min.x,shape.bounds_min.x),
+				std::min(ctx.bounds_min.y,shape.bounds_min.y),std::min(ctx.bounds_min.z,shape.bounds_min.z)};
+			ctx.bounds_max = {std::max(ctx.bounds_max.x,shape.bounds_max.x),
+				std::max(ctx.bounds_max.y,shape.bounds_max.y),std::max(ctx.bounds_max.z,shape.bounds_max.z)};
 		}
 		ctx.has_bounds = bounded_geometry && ctx.geometry_count > 1 && finite_vector(ctx.bounds_min) && finite_vector(ctx.bounds_max);
 
+		(void)refresh_target_damage(ctx);
+		return ctx;
+	}
+
+	bool shared::penetration::refresh_target_damage( run_context& ctx ) const
+	{
+		ctx.damage_known = false;
+		ctx.has_helmet = false;
+		const auto target_pawn = ctx.target_pawn;
+		if (!target_pawn || !ctx.record || !ctx.record->valid || !m_weapon_data.valid) return false;
 		const auto armor=memory::safe_read<int>(target_pawn+combat_offset({"C_CSPlayerPawn","m_ArmorValue"}));
 		const auto team=memory::safe_read<std::uint8_t>(target_pawn+combat_offset({"C_BaseEntity","m_iTeamNum"}));
-		if (!armor || *armor<0 || !team || *team<2 || *team>3 || !m_weapon_data.valid) return ctx;
+		if (!armor || *armor<0 || !team || *team<2 || *team>3 || !m_weapon_data.valid) return false;
 		ctx.target_armor=*armor; ctx.target_team=*team;
 		if (*armor>0) {
 			const auto services=memory::safe_read<std::uintptr_t>(target_pawn+combat_offset({"C_BasePlayerPawn","m_pItemServices"}));
 			const auto helmet=services && *services ? memory::safe_read<bool>(*services+combat_offset({"CCSPlayer_ItemServices","m_bHasHelmet"})) : std::nullopt;
-			if (!helmet) return ctx;
+			if (!helmet) return false;
 			ctx.has_helmet=*helmet;
 		}
 		const auto cv=velocity::game::latest_convars();
-		if (!cv.damage_scale_ct_head || !cv.damage_scale_t_head || !cv.damage_scale_ct_body || !cv.damage_scale_t_body) return ctx;
+		if (!cv.damage_scale_ct_head || !cv.damage_scale_t_head || !cv.damage_scale_ct_body || !cv.damage_scale_t_body) return false;
 		for (float value : {*cv.damage_scale_ct_head,*cv.damage_scale_t_head,*cv.damage_scale_ct_body,*cv.damage_scale_t_body})
-			if (!std::isfinite(value) || value<0.f) return ctx;
+			if (!std::isfinite(value) || value<0.f) return false;
 		ctx.scales={*cv.damage_scale_ct_head,*cv.damage_scale_t_head,*cv.damage_scale_ct_body,*cv.damage_scale_t_body};
 		ctx.armor_ratio=m_weapon_data.armor_ratio; ctx.headshot_multiplier=m_weapon_data.headshot_multiplier;
 		ctx.damage_known=true;
 
-		return ctx;
+		return true;
 	}
 
 	bool shared::penetration::run( const math::vector3& start, const math::vector3& end, const run_context& ctx, std::uintptr_t local_pawn, int local_team, result& out, std::uint64_t mask, std::uint8_t layer, float minimum_damage, int required_hitgroup, velocity::game::trace_line_batch* line_batch ) const
@@ -325,32 +351,33 @@ namespace features::combat {
 		auto hitgroup = velocity::game::hitgroup_from_hitbox( actual_hitbox );
 		const auto intercept = start + delta * std::min( 1.f, closest_hitbox_fraction + .03125f / distance );
 		std::optional<float> damage;
-		if ( confirm_live_hit && trace_world && ctx.record->current_pose && ctx.native_trace && ctx.record->pawn_handle )
+		if ( confirm_live_hit && trace_world && ctx.record->current_pose )
 		{
 			using velocity::game::native_bullet_protocol::segment_status;
+			if ( !ctx.native_trace || !ctx.record->pawn_handle ) return {};
 			// The cached shape is only a candidate. Ask the engine to trace the
 			// complete emitted ray before accepting damage on a live target.
 			const auto probe = start + delta * ( (m_weapon_data.range - 1.f) / distance );
 			const auto native = velocity::game::observe_native_bullet( -1, start, probe, local_pawn, ctx.record->pawn_handle,
 				local_team, m_weapon_data.damage, m_weapon_data.penetration, m_weapon_data.range_modifier,
 				m_weapon_data.range, &*ctx.native_trace );
-			if ( native && native->status == int(segment_status::no_hit) ) return out;
-			if ( native && native->status == int(segment_status::hit) )
-			{
-				if ( native->hitgroup <= 0 ) return {};
-				hitgroup = native->hitgroup;
-				if ( native->hitbox >= 0 ) actual_hitbox = native->hitbox;
-				else if ( hitgroup != velocity::game::hitgroup_from_hitbox(actual_hitbox) ) actual_hitbox = -1;
-				out.penetrated = native->penetrated;
-				damage = native->damage;
-			}
+			if ( !native ) return {};
+			if ( native->status == int(segment_status::no_hit) ) return out;
+			if ( native->status != int(segment_status::hit) ) return {};
+			if ( native->hitgroup <= 0 ) return {};
+			hitgroup = native->hitgroup;
+			if ( native->hitbox >= 0 ) actual_hitbox = native->hitbox;
+			else if ( hitgroup != velocity::game::hitgroup_from_hitbox(actual_hitbox) ) actual_hitbox = -1;
+			out.penetrated = native->penetrated;
+			damage = native->damage;
 		}
 		if ( required_hitgroup >= 0 && hitgroup != required_hitgroup ) return out;
 		if ( !damage )
 			damage = trace_world
-				? this->trace_damage( start, intercept, local_pawn, ctx.target_pawn, out.penetrated, mask, layer, &ctx, hitgroup, minimum_damage, local_team, &intercept, line_batch )
+				? this->trace_damage( start, intercept, local_pawn, ctx.target_pawn, out.penetrated, mask, layer, &ctx, hitgroup, minimum_damage, local_team, &intercept, line_batch, &hitgroup )
 				: std::optional{m_weapon_data.damage * std::pow(m_weapon_data.range_modifier, (intercept-start).length()/500.f)};
 		if ( !damage ) return {};
+		if ( required_hitgroup >= 0 && hitgroup != required_hitgroup ) return out;
 		const auto current_damage = *damage;
 
 		out.hitbox = actual_hitbox;
@@ -1130,7 +1157,10 @@ namespace features::combat {
 		if ( !flags ) return false;
 		if ((*flags & 1u)!=0) {
 			const auto stationary=get_inaccuracy_at_velocity(pawn->object,{});
-			if (!std::isfinite(stationary) || stationary<0.f || inaccuracy>std::nextafter(stationary,INFINITY)) return false;
+			// Plaguecheat 0x2b0915 (0x668f48): 0.025 deg in radians tolerance avoids
+			// 1-ULP float jitter rejecting stationary/sliding max-accuracy shots.
+			constexpr float max_acc_tolerance = 0.0004363323f;
+			if (!std::isfinite(stationary) || stationary<0.f || inaccuracy > stationary + max_acc_tolerance) return false;
 		}
 		float apex = 0.f, penalty = 0.f;
 		if ( !( *flags & 1 ) )

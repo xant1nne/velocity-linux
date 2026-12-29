@@ -13,9 +13,9 @@ namespace features::movement {
 		[[nodiscard]] float stamina_scaled_wishspeed( float base_max_speed, float stamina, float duck_amount )
 		{
 			// Reference: supplied dump, 0x2cd420 and 0x2cd860.
-			const auto stamina_scale=std::clamp(1.f-stamina/100.f,0.f,1.f);
+			const auto stamina_scale = movement_resources{stamina}.speed_scale();
 			const auto duck_scale=1.f-.66f*std::clamp(duck_amount,0.f,1.f);
-			return base_max_speed*stamina_scale*stamina_scale*duck_scale;
+			return base_max_speed*stamina_scale*duck_scale;
 		}
 
 		math::vector2 emit_bounded_impulse_delta(
@@ -288,12 +288,6 @@ namespace features::movement {
 			return;
 		}
 
-		this->check_button( buttons, cstypes::command_buttons::in_moveleft );
-		this->check_button( buttons, cstypes::command_buttons::in_moveright );
-		this->check_button( buttons, cstypes::command_buttons::in_forward );
-		this->check_button( buttons, cstypes::command_buttons::in_back );
-		this->m_last_buttons = buttons;
-
 		auto intent = movement_from_buttons( this->m_last_pressed );
 		if ( intent.x == 0.0f && intent.y == 0.0f && !ctx.wants_stop )
 		{
@@ -373,9 +367,9 @@ namespace features::movement {
 				math::helpers::normalize_angle( delta );
 				const auto theta =
 					std::acos( std::clamp( std::fmax( 0.0f, cap - accel ) / speed, -1.0f, 1.0f ) ) / radians;
-				// Alternate subtick pairs (+1/-1) when aligned so net lateral drift cancels to 0 within 1 tick.
+				// Keep one side for the command instead of reversing every interval.
 				const auto side = std::abs( delta ) > 2.0f ? ( delta > 0.0f ? 1.0f : -1.0f )
-														   : ( ( this->m_substep_counter + i ) % 2 ? 1.0f : -1.0f );
+														   : ( this->m_substep_counter % 2 ? 1.0f : -1.0f );
 				wish_yaw = velocity_yaw + side * theta;
 			}
 
@@ -441,12 +435,6 @@ namespace features::movement {
 		{
 			return;
 		}
-
-		this->check_button( current_buttons, cstypes::command_buttons::in_moveleft );
-		this->check_button( current_buttons, cstypes::command_buttons::in_moveright );
-		this->check_button( current_buttons, cstypes::command_buttons::in_forward );
-		this->check_button( current_buttons, cstypes::command_buttons::in_back );
-		this->m_last_buttons = current_buttons;
 
 		const auto& prestate = ctx.pre;
 		const auto velocity = prestate.networked_velocity;
@@ -606,114 +594,22 @@ namespace features::movement {
 			auto selected = solve( selected_yaw );
 			if ( adaptive_yaw )
 			{
-				struct yaw_candidate {
-					float yaw, score;
-				};
-				std::array<yaw_candidate, 25> storage{ };
-				std::size_t candidate_count = 0;
-
-				const auto nearest_basis = [ & ]( float yaw ) {
-					auto delta = yaw - command_yaw;
-					math::helpers::normalize_angle( delta );
-					yaw = command_yaw + std::remainder( delta, 45.0f );
-					math::helpers::normalize_angle( yaw );
-					return yaw;
-				};
-				const auto add_candidate = [ & ]( float yaw ) {
-					yaw = nearest_basis( yaw );
-					for ( const auto& candidate : std::span{ storage.data( ), candidate_count } )
-					{
-						auto delta = yaw - candidate.yaw;
-						math::helpers::normalize_angle( delta );
-						if ( std::abs( delta ) < .01f )
-						{
-							return;
-						}
-					}
-					if ( candidate_count >= storage.size( ) )
-					{
-						return;
-					}
-					storage[ candidate_count++ ] = { yaw, steering_score( solve( yaw ).velocities.back( ) ) };
-				};
-
-				add_candidate( command_yaw );
-				const auto speed = velocity.length_2d( );
-				const auto heading = std::atan2( velocity.y, velocity.x ) / radians;
-				const auto base_wishspeed = stamina_scaled_wishspeed( ctx.max_speed, prestate.stamina, ctx.duck_amount );
-				for ( const auto& direction : directions )
+				const auto heading = std::atan2(velocity.y, velocity.x) / radians;
+				const auto wishspeed = stamina_scaled_wishspeed(ctx.max_speed, prestate.stamina, ctx.duck_amount);
+				const auto preferred = compute_wish_yaw(velocity.x, velocity.y, target_yaw, dt,
+					(m_substep_counter & 1) != 0, wishspeed, sv_airaccelerate, sv_air_max_wishspeed, surface_friction);
+				const float candidates[]{preferred, 2.f * heading - preferred, target_yaw};
+				auto best_score = steering_score(selected.velocities.back());
+				for (const auto wish_yaw : candidates)
 				{
-					const auto x = pitch_scale * direction.x, y = direction.y;
-					const auto magnitude = std::sqrt( x * x + y * y );
-					if ( magnitude < .0001f )
+					const auto yaw = command_yaw + std::remainder(wish_yaw - command_yaw, 45.f);
+					const auto candidate = solve(yaw);
+					const auto score = steering_score(candidate.velocities.back());
+					if (score > best_score + .001f)
 					{
-						continue;
-					}
-					const auto effective_wishspeed = base_wishspeed * std::fmin( magnitude, 1.f );
-					const auto preferred = compute_wish_yaw( velocity.x, velocity.y, target_yaw, dt,
-															 ( this->m_substep_counter & 1 ) != 0, effective_wishspeed,
-															 sv_airaccelerate, sv_air_max_wishspeed, surface_friction );
-					const auto offset = std::atan2( y, x ) / radians;
-					add_candidate( preferred - offset );
-					if ( speed >= 15.f )
-					{
-						add_candidate( 2.f * heading - preferred - offset );
-					}
-					add_candidate( target_yaw - offset );
-				}
-
-				const auto original_score = storage.front( ).score;
-				auto best_score = original_score;
-				for ( const auto& candidate : std::span{ storage.data( ), candidate_count } )
-				{
-					best_score = std::fmax( best_score, candidate.score );
-				}
-				const auto threshold = best_score - std::fmax( .001f, ( best_score - original_score ) * .01f );
-				auto anchor = command_yaw;
-				auto smallest_delta = std::numeric_limits<float>::infinity( );
-				for ( const auto& candidate : std::span{ storage.data( ), candidate_count } )
-				{
-					if ( candidate.score < threshold )
-					{
-						continue;
-					}
-					auto delta = candidate.yaw - command_yaw;
-					math::helpers::normalize_angle( delta );
-					if ( std::abs( delta ) >= smallest_delta )
-					{
-						continue;
-					}
-					smallest_delta = std::abs( delta );
-					anchor = candidate.yaw;
-				}
-				selected_yaw = anchor;
-				selected = solve( anchor );
-
-				constexpr float deviations[]{ 0.f,	-.125f, .125f, -.25f, .25f, -.5f, .5f,
-											  -1.f, 1.f,	-2.f,  2.f,	  -3.f, 3.f };
-				std::array<fixed_plan, std::size( deviations )> plans;
-				std::array<float, std::size( deviations )> scores;
-				const auto baseline = steering_score( selected.velocities.back( ) );
-				auto best = baseline;
-				for ( std::size_t i = 0; i < std::size( deviations ); ++i )
-				{
-					plans[ i ] = solve( nearest_basis( anchor + deviations[ i ] ) );
-					scores[ i ] = steering_score( plans[ i ].velocities.back( ) );
-					best = std::fmax( best, scores[ i ] );
-				}
-				const auto required = best - std::fmax( .001f, ( best - baseline ) * .01f );
-				if ( baseline < required )
-				{
-					for ( std::size_t i = 0; i < std::size( deviations ); ++i )
-					{
-						if ( scores[ i ] < required )
-						{
-							continue;
-						}
-						selected_yaw = nearest_basis( anchor + deviations[ i ] );
-						math::helpers::normalize_angle( selected_yaw );
-						selected = plans[ i ];
-						break;
+						best_score = score;
+						selected_yaw = yaw;
+						selected = candidate;
 					}
 				}
 			}
@@ -822,7 +718,7 @@ namespace features::movement {
 			const auto slice_wishspeed = stamina_scaled_wishspeed( ctx.max_speed, stamina, ctx.duck_amount );
 			stamina = std::fmax( 0.0f, stamina - sub_frame * ctx.stamina_recovery );
 
-			const auto entry_side = ( ( this->m_substep_counter + i ) % 2 ) == 0;
+			const auto entry_side = ( this->m_substep_counter % 2 ) == 0;
 			auto wishdir_yaw = compute_wish_yaw( sim_vx, sim_vy, target_yaw, sub_frame, entry_side, slice_wishspeed,
 												 sv_airaccelerate, sv_air_max_wishspeed, surface_friction );
 			if ( landing && ( ordinary_landing ? interval_start >= *landing : interval_end >= *landing ) )
@@ -855,39 +751,13 @@ namespace features::movement {
 			auto yaw_delta = target_view_yaw - acc_yaw;
 			math::helpers::normalize_angle( yaw_delta );
 
-			proto::subtick_move_step* step = nullptr;
-			if ( ctx.fixed_antiaim )
-			{
-				if ( i == 0 )
-				{
-					step = initial;
-				}
-				else if ( plan.size + 1 < plan.steps.size( ) )
-				{
-					step = plan.acquire( );
-				}
-			}
-			else
-			{
-				const bool is_last = ( i == interval_count - 1 );
-				if ( is_last || plan.size + 1 < plan.steps.size( ) )
-				{
-					step = plan.acquire( );
-					if ( step && is_last )
-					{
-						// Keep lateral push along velocity on landing ticks so ground contact does not brake;
-						// zero impulse on mid-air ticks so rotated acc_yaw never applies backward braking.
-						const math::vector2 end_move = landing ? math::vector2{ 0.0f, lateral_input } : math::vector2{ 0.0f, 0.0f };
-						emit_bounded_impulse_delta( *step, setup_prev, validate_prev, end_move );
-					}
-				}
-			}
+			const auto step = i == 0 ? initial : plan.acquire();
 			if ( !step )
 			{
 				terminal_when = interval_start;
 				break;
 			}
-			step->set_when( ctx.fixed_antiaim ? interval_start : interval_end );
+			step->set_when( interval_start );
 			step->set_button( 0 );
 			step->set_pressed( false );
 			step->set_pitch_delta( 0.0f );
@@ -911,7 +781,7 @@ namespace features::movement {
 			if (landing && ordinary_landing && interval_end>=*landing) sim_vz=contact->velocity.z;
 			interval_start = interval_end;
 		}
-		if ( ctx.fixed_antiaim || terminal_when != endpoint )
+		if ( plan.size < plan.steps.size() )
 		{
 			const auto terminal = plan.acquire( );
 			if ( !terminal )
@@ -1001,7 +871,16 @@ namespace features::movement {
 
 	std::optional<strafe_plan> airstrafe::on_create_move( const strafe_context& ctx )
 	{
-		if ( !valid_strafe_context( ctx ) || !ctx.airstrafe_enabled || ctx.camera_action || ctx.firing ||
+		if ( !valid_strafe_context( ctx ) ) return {};
+		// Remove released keys before resolving either member of an opposing pair.
+		// Otherwise releasing D while A remains held loses A for one command.
+		m_last_pressed &= ctx.buttons;
+		check_button(ctx.buttons, cstypes::command_buttons::in_moveleft);
+		check_button(ctx.buttons, cstypes::command_buttons::in_moveright);
+		check_button(ctx.buttons, cstypes::command_buttons::in_forward);
+		check_button(ctx.buttons, cstypes::command_buttons::in_back);
+		m_last_buttons = ctx.buttons;
+		if ( !ctx.airstrafe_enabled || ctx.camera_action || ctx.firing ||
 			 ctx.assist_active || ( ctx.pre.flags & 1 ) )
 		{
 			return { };

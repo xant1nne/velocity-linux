@@ -22,7 +22,7 @@ namespace features::combat {
 		if ( grounded )
 		{
 			if ( !sniper ) return speed <= max_speed * .34f;
-			return scoped && speed <= .1f;
+			return scoped && speed <= max_speed * .34f;
 		}
 		return std::isfinite( jump_apex ) && std::isfinite( penalty ) && jump_apex >= 0.f && penalty >= 0.f &&
 			inaccuracy <= penalty + jump_apex + .001f;

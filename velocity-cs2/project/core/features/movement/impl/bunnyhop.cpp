@@ -216,7 +216,7 @@ namespace features::movement {
 				if ( landing && !landing->sliding_uphill &&
 					 ( landing->fraction < 1.f || !landing->ground_probe ) )
 				{
-					when = std::fmin( landing->fraction + 1.f / 64.f, 1.f );
+					when = std::clamp( landing->fraction, 1.f / 64.f, 1.f );
 				}
 			}
 			if ( held || !when )

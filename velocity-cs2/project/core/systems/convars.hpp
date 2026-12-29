@@ -46,9 +46,7 @@ namespace velocity::game {
 		std::optional<bool> accelerate_use_weapon_speed;
 		std::optional<float> molotov_max_slope;
 		std::optional<float> damage_scale_ct_head, damage_scale_t_head, damage_scale_ct_body, damage_scale_t_body;
-#if defined(VELOCITY_DEVELOPMENT)
-		std::optional<float> stamina_land_cost, stamina_jump_cost, bhop_time_window;
-#endif
+		std::optional<float> stamina_land_cost, stamina_jump_cost, bhop_time_window, stamina_maximum;
 		[[nodiscard]] bool team_mode( ) const
 		{
 			return !game_type || !game_mode ||

@@ -1,5 +1,6 @@
 #pragma once
 #include <core/systems/prediction.hpp>
+#include <core/features/movement/stamina.hpp>
 #include <core/systems/tracing.hpp>
 #include <core/systems/command_mutation.hpp>
 
@@ -98,7 +99,7 @@ namespace features::movement {
 	class jumpbug {
 	public:
 		[[nodiscard]] static bool prepare_crouch( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, float jump_impulse, std::uint64_t physical_buttons, std::uint64_t previous_buttons, contact_trace query, std::uintptr_t context );
-		[[nodiscard]] static bool on_create_move( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, float jump_impulse, std::uint64_t physical_buttons, contact_trace query, std::uintptr_t context, bool native_duck_held = false );
+		[[nodiscard]] static bool on_create_move( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, float jump_impulse, std::uint64_t physical_buttons, contact_trace query, std::uintptr_t context, bool native_crouched = false );
 	};
 
 	struct bhop_schema {

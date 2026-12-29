@@ -161,6 +161,7 @@ namespace features::combat {
 			void prepare( std::uintptr_t weapon_vdata, std::uintptr_t weapon );
 
 			[[nodiscard]] run_context prepare_target( std::uintptr_t target_pawn, lagcomp::record* record, const velocity::game::hitbox_set* hitboxes = nullptr ) const;
+			[[nodiscard]] bool refresh_target_damage( run_context& context ) const;
 			// A zero-damage result is a measured miss/block; nullopt is unavailable.
 			[[nodiscard]] std::optional<result> evaluate( const math::vector3& start, const math::vector3& end, const run_context& ctx, std::uintptr_t local_pawn, int local_team, std::uint64_t mask = 0x1c3003, std::uint8_t layer = 4, float minimum_damage = 0.f, int required_hitgroup = -1, velocity::game::trace_line_batch* line_batch = nullptr, bool trace_world = true, bool confirm_live_hit = false ) const;
 			[[nodiscard]] bool run( const math::vector3& start, const math::vector3& end, const run_context& ctx, std::uintptr_t local_pawn, int local_team, result& out, std::uint64_t mask = 0x1c3003, std::uint8_t layer = 4, float minimum_damage = 0.f, int required_hitgroup = -1, velocity::game::trace_line_batch* line_batch = nullptr ) const;
@@ -170,7 +171,7 @@ namespace features::combat {
 			[[nodiscard]] const weapon_data& get_weapon_data( ) const { return this->m_weapon_data; }
 
 		private:
-			[[nodiscard]] std::optional<float> trace_damage( const math::vector3& start, const math::vector3& end, std::uintptr_t skip, std::uintptr_t target, bool& penetrated, std::uint64_t mask = 0x1c3003, std::uint8_t layer = 4, const run_context* context = nullptr, int hitgroup = 0, float minimum_damage = 0.f, int local_team = 0, const math::vector3* target_point = nullptr, velocity::game::trace_line_batch* line_batch = nullptr ) const;
+			[[nodiscard]] std::optional<float> trace_damage( const math::vector3& start, const math::vector3& end, std::uintptr_t skip, std::uintptr_t target, bool& penetrated, std::uint64_t mask = 0x1c3003, std::uint8_t layer = 4, const run_context* context = nullptr, int hitgroup = 0, float minimum_damage = 0.f, int local_team = 0, const math::vector3* target_point = nullptr, velocity::game::trace_line_batch* line_batch = nullptr, int* actual_hitgroup = nullptr ) const;
 			void scale_damage( int hitgroup, int armor, bool has_helmet, int team, float armor_ratio, float headshot_multiplier, const damage_scales& scales, float& damage ) const;
 			weapon_data m_weapon_data{ };
 		};
@@ -398,12 +399,12 @@ namespace features::combat {
 		[[nodiscard]] std::vector<scan_hit> scan_players( const math::vector3& eye, float inaccuracy, const aim_context& ctx, std::vector<candidate>& candidates ) const;
 		[[nodiscard]] std::vector<scan_hit> scan_player( const math::vector3& eye, float inaccuracy, const aim_context& ctx, candidate& cand, int record_index ) const;
 		[[nodiscard]] bool trace_scan_point( scan_hit& hit ) const;
-		[[nodiscard]] target refine_best( std::vector<target>& ranked, float inaccuracy, float spread, bool force ) const;
+		[[nodiscard]] target refine_best( std::vector<target>& ranked, float inaccuracy, float spread, bool force, bool gate_only = false ) const;
 		[[nodiscard]] target refine_aim_point( const target& original, const aim_context& ctx, float inaccuracy, float spread ) const;
 		[[nodiscard]] std::vector<target> rank_targets( const aim_context& ctx, const std::vector<scan_hit>& hits, float inaccuracy ) const;
 		[[nodiscard]] std::optional<shot_probability> assess_shot( const scan_hit& hit, const math::vector3& angles,
 			float inaccuracy, float spread, bool trace_world, std::optional<int> fixed_seed = {}, bool confirm_live_hit = false,
-			std::optional<int> successes_needed = {} ) const;
+			std::optional<int> successes_needed = {}, bool stop_on_success = true ) const;
 		[[nodiscard]] float get_standing_inaccuracy( const velocity::game::local_player& local, const aim_context& ctx ) const;
 
 		[[nodiscard]] std::vector<scan_hit> scan_taser( const math::vector3& eye, const aim_context& ctx, std::vector<candidate>& candidates, const velocity::game::local_player& local ) const;

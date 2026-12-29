@@ -196,7 +196,7 @@ namespace velocity::game {
 			const auto& layout = camera_native.layout;
 			const auto view = object + layout.view;
 			if ( settings::g_combat.m_ragebot.enabled.value &&
-				 settings::g_combat.m_ragebot.get_group( features::combat::g_shared.ctx( ).weapon_type ).no_spread.value )
+				 settings::g_combat.m_ragebot.get_group( features::combat::g_shared.ctx( ).weapon_type ).nospread_enabled( ) )
 			{
 				if ( auto angles = memory::safe_read<math::vector3>( view + layout.angles ); angles && angles->z != 0.f )
 				{

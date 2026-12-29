@@ -12,6 +12,22 @@ namespace features::combat {
 		return finite_vector(mins) && finite_vector(maxs) && mins.x<maxs.x && mins.y<maxs.y && mins.z<maxs.z;
 	}
 	struct brake_result { float speed{}, input{}; };
+	// Plaguecheat 0x53e632..0x53e6c4: scale weapon max speed by stamina penalty
+	// (1 - stamina/100)^2 and duck factor lerp(1, 0.34, duck_amount).
+	inline float effective_move_speed( float max_speed, float stamina, float duck_amount, bool crouching )
+	{
+		if ( !std::isfinite(max_speed) || max_speed <= 0.f ) return 0.f;
+		float out = max_speed;
+		if ( std::isfinite(stamina) && stamina > 0.f ) {
+			const float factor = std::clamp(1.f - stamina / 100.f, 0.f, 1.f);
+			out *= factor * factor;
+		}
+		if ( crouching && std::isfinite(duck_amount) && duck_amount > 0.f ) {
+			const float d = std::clamp(duck_amount, 0.f, 1.f);
+			out *= (0.34f * d + (1.f - d));
+		}
+		return out;
+	}
 	inline std::optional<brake_result> predict_air_brake( float speed, float max_speed,
 		float acceleration, float surface, float interval )
 	{

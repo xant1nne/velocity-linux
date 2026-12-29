@@ -19,7 +19,7 @@ namespace features::combat {
 	// that shot; an unreadable sample invalidates the estimate, not a miss.
 	template<class Pattern, class Damage>
 	std::optional<shot_probability> evaluate_shot( int samples, float minimum_damage,
-		Pattern&& pattern_for, Damage&& damage_for, float health=std::numeric_limits<float>::infinity(), std::optional<int> successes_needed = {} )
+		Pattern&& pattern_for, Damage&& damage_for, float health=std::numeric_limits<float>::infinity(), std::optional<int> successes_needed = {}, bool stop_on_success = true )
 	{
 		if ( samples < 1 || samples > 256 || !std::isfinite(minimum_damage) || minimum_damage < 0.f ) return {};
 		if ( std::isnan(health) || health <= 0.f ||
@@ -29,7 +29,7 @@ namespace features::combat {
 		for ( int seed = 0; seed < samples; ++seed ) {
 			// Gate-only callers need a proof of passing or failing the complete
 			// set. Ranking callers still consume every sample and its damage.
-			if ( successes_needed && (result.successes >= *successes_needed ||
+			if ( successes_needed && ((stop_on_success && result.successes >= *successes_needed) ||
 				result.successes + samples - seed < *successes_needed) ) return result;
 			const auto pattern = pattern_for(seed);
 			if ( !pattern || pattern->count < 1 || pattern->count > velocity::game::spread_pattern::capacity ) return {};
@@ -89,10 +89,28 @@ namespace features::combat {
 			choice.evaluation=*result;
 			update(choice,*result);
 			if (!choice.rank.valid()) { choices.erase(choices.begin()); continue; }
+			// Fast reaction: if the leading candidate already passes hitchance and
+			// is lethal, fire immediately instead of spending more world traces.
+			if (choice.rank.passes && choice.rank.lethal) return true;
 			// Only the leader changed. Reinsert it before equal ranks, preserving stable-sort ties.
 			const auto destination=std::lower_bound(choices.begin()+1,choices.end(),choice,
 				[](const auto& a,const auto& b){ return better_shot(a.rank,b.rank); });
 			std::rotate(choices.begin(),choices.begin()+1,destination);
+		}
+		// If the budget expired while checking a higher-upper-bound candidate,
+		// still return the best already-evaluated passing candidate instead of
+		// dropping the shot.
+		auto best_evaluated = choices.end();
+		for ( auto it = choices.begin(); it != choices.end(); ++it ) {
+			if ( !it->evaluation || !it->rank.valid() ) continue;
+			if ( !force && !it->rank.passes ) continue;
+			if ( best_evaluated == choices.end() || better_shot(it->rank, best_evaluated->rank) )
+				best_evaluated = it;
+		}
+		if ( best_evaluated != choices.end() ) {
+			if ( best_evaluated != choices.begin() )
+				std::rotate(choices.begin(), best_evaluated, best_evaluated + 1);
+			return true;
 		}
 		return false;
 	}

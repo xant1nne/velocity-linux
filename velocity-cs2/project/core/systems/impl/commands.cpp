@@ -350,10 +350,12 @@ namespace velocity::game {
 						return true;
 		}
 
-		bool apply_fall_assist( std::uintptr_t client, const entity_record& pawn, native_command& command, const command_frame& frame, std::uint64_t physical_buttons, unsigned edge )
+		bool apply_fall_assist( std::uintptr_t client, const entity_record& pawn, native_command& command, const command_frame& frame, std::uint64_t physical_buttons, unsigned edge, bool* preparing_jumpbug = nullptr )
 		{
+			if (preparing_jumpbug) *preparing_jumpbug = false;
+			bool prepared_jumpbug = false;
 
-			if ( command.number < 0 || ( !edge && ( !( physical_buttons & 2 ) || ( physical_buttons & 4 ) ) ) ||
+			if ( command.number < 0 ||
 				 memory::safe_read<int>( pawn.object + runtime_health ).value_or( 0 ) <= 0 ||
 				 memory::safe_read<std::uint8_t>( pawn.object + runtime_life ) != 0 ||
 				 memory::safe_read<std::uint8_t>( pawn.object + move_type ) != 2 )
@@ -384,7 +386,9 @@ namespace velocity::game {
 				std::uint32_t handle{ };
 				int sequence{ -1 };
 				std::uint64_t held{ };
-				float duck{ };
+				float duck{ }, stamina{ };
+				std::optional<float> duck_speed;
+				bool crouched{ };
 				features::movement::contact_path path{ };
 			};
 			static thread_local auto states_ptr = std::make_unique<std::array<cached_fall_state, max_command_ring_size>>( );
@@ -411,11 +415,16 @@ namespace velocity::game {
 				{
 					return false;
 				}
+				std::optional<float> duck_speed;
+				if (!edge) {
+					const auto offset = systems::schemas::try_lookup("CCSPlayer_MovementServices", fnv1a::runtime_hash("m_flDuckSpeed"));
+					if (offset) duck_speed = memory::safe_read<float>(movement + *offset);
+				}
 				state = { pawn.object,
 						  pawn.handle,
 						  command.number,
 						  held->value,
-						  *duck,
+						  *duck, pre->stamina, duck_speed, *crouched != 0,
 						  { pre->networked_origin, pre->networked_velocity, *mins, *maxs, gravity * *scale, normal } };
 			}
 
@@ -473,12 +482,33 @@ namespace velocity::game {
 				}
 				const auto layout = native_layout(client);
 				applied = features::movement::jumpbug::on_create_move(command, layout, functions, standing,
-					impulse, physical_buttons, trace_player_bbox, pawn.object,
-					state.duck >= .99f || (state.held & 4) != 0);
+					impulse, physical_buttons, trace_player_bbox, pawn.object, state.crouched);
+				if (applied) {
+					std::optional<features::movement::jumpbug_resource_prediction> forecast;
+					const auto convars = latest_convars();
+					if (state.duck_speed && convars.stamina_recovery && convars.stamina_maximum &&
+						convars.stamina_jump_cost && convars.stamina_land_cost) {
+						const features::movement::jumpbug_resources resources{
+							{state.stamina, *state.duck_speed, (state.held & 4) != 0, state.crouched},
+							{*convars.stamina_recovery, *convars.stamina_maximum, *convars.stamina_jump_cost, *convars.stamina_land_cost}};
+						const auto* emitted_base = proto::impl_ptr<proto::base_usercmd_pb>(command.message.m_base);
+						for (int i = 0; i < emitted_base->m_subtick_moves.m_current_size; ++i) {
+							const auto* step = proto::impl_ptr<proto::subtick_move_step>(emitted_base->m_subtick_moves.m_rep->elements[i]);
+							if ((step->m_has_bits.bits[0] & 7u) == 7u && (step->m_button & 2) && step->m_pressed) {
+								forecast = features::movement::predict_jumpbug_resources(resources, step->m_when, impulse, (physical_buttons & 4) != 0);
+								break;
+							}
+						}
+					}
+					velocity::debug::log("[movement] jumpbug_plan command=%d stamina=%.3f duck=%.3f crouched=%d held_duck=%d vz=%.3f duck_speed=%.3f forecast=%d end_stamina=%.3f",
+						command.number, state.stamina, state.duck, int(state.crouched), int((state.held & 4) != 0), standing.velocity.z,
+						state.duck_speed.value_or(NAN), int(forecast.has_value()), forecast ? forecast->end.stamina : NAN);
+				}
 				if ( !applied )
 				{
 					applied = features::movement::jumpbug::prepare_crouch(command, layout, functions, standing,
 						impulse, physical_buttons, state.held, trace_player_bbox, pawn.object);
+					prepared_jumpbug = applied;
 				}
 			}
 			if ( !applied )
@@ -501,6 +531,7 @@ namespace velocity::game {
 				return false;
 			}
 			checkpoint.commit();
+			if (preparing_jumpbug) *preparing_jumpbug = prepared_jumpbug;
 			reinterpret_cast<std::size_t ( * )( std::uintptr_t )>( command_binding.command_size )(
 				reinterpret_cast<std::uintptr_t>( &command ) + proto::message_impl_offset );
 
@@ -1134,7 +1165,7 @@ namespace velocity::game {
 			result.backtrack = settings::g_combat.m_ragebot.backtrack.value;
 			const auto weapon_type = features::combat::g_shared.ctx( ).weapon_type;
 			const bool firearm = weapon_type >= cstypes::weapon_type::pistol && weapon_type <= cstypes::weapon_type::lmg;
-			result.preserve_player_clock = firearm || result.backtrack || settings::g_combat.m_ragebot.get_group( weapon_type ).no_spread.value;
+			result.preserve_player_clock = firearm || result.backtrack || settings::g_combat.m_ragebot.get_group( weapon_type ).effective_spread_mode( ) != 0;
 			result.angles = { angles->x( ), angles->y( ), angles->z( ) };
 			const auto* base = proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
 			const auto* base_view = base ? base->viewangles( ) : nullptr;
@@ -2062,23 +2093,28 @@ namespace velocity::game {
 					}
 					if (!firing && pre && (features::combat::g_rage.should_stop() || legit_plan.want_stop)) {
 						const auto speed = pre->networked_velocity.length_2d();
-						if (std::isfinite(speed) && speed > 1.f && weapon.weapon_max_speed > 1.f) {
+						if (std::isfinite(speed) && speed > 0.9f && weapon.weapon_max_speed > 1.f) {
 							const math::vector3 vel_2d{ pre->networked_velocity.x, pre->networked_velocity.y, 0.f };
+							const auto cv=velocity::game::latest_convars();
+							static thread_local std::optional<std::uint32_t> duck_off;
+							if ( !duck_off ) duck_off = systems::schemas::try_lookup("CCSPlayer_MovementServices", fnv1a::runtime_hash("m_flDuckAmount"));
+							const float duck_amt = (duck_off && movement) ? memory::safe_read<float>(movement + *duck_off).value_or(0.f) : 0.f;
+							const bool is_ducking = (pre->flags & 2u) != 0 || duck_amt > 0.f || (last_assists.duck.value_or(false));
+							const float sim_stamina = std::max(0.f, pre->stamina - cv.stamina_recovery.value_or(60.f) * cstypes::tick_interval);
+							const float eff_max = features::combat::effective_move_speed(weapon.weapon_max_speed, sim_stamina, duck_amt, is_ducking);
 							if (on_ground) {
 								const auto& wg = settings::g_combat.m_ragebot.get_group(weapon.weapon_type);
 								const bool slide_acc = wg.autostop_slide.value && !(weapon.weapon_type == cstypes::weapon_type::sniper && weapon.is_scoped);
-								const float target_speed = slide_acc ? (weapon.weapon_max_speed * 0.32f) : 0.f;
-								const auto cv=velocity::game::latest_convars();
-								if (cv.friction && cv.stop_speed && cv.acceleration) {
-									const auto brake=features::combat::predict_brake(speed,target_speed,weapon.weapon_max_speed,
+								const float target_speed = slide_acc ? (weapon.weapon_max_speed * (0.34f * 0.99f)) : 0.f;
+								if (cv.friction && cv.stop_speed && cv.acceleration && eff_max > 0.f) {
+									const auto brake=features::combat::predict_brake(speed,target_speed,eff_max,
 										*cv.friction,*cv.stop_speed,*cv.acceleration,pre->surface_friction,cstypes::tick_interval);
 									if (brake) last_assists.world_movement=vel_2d*(-brake->input/speed);
 								}
 							} else {
 								// Keep the emitted counter-input consistent with the rage stop estimator.
-								const auto& cv = velocity::game::latest_convars();
-								if ( cv.air_acceleration ) {
-									const auto brake=features::combat::predict_air_brake(speed,weapon.weapon_max_speed,
+								if ( cv.air_acceleration && eff_max > 0.f ) {
+									const auto brake=features::combat::predict_air_brake(speed,eff_max,
 										*cv.air_acceleration,pre->surface_friction,cstypes::tick_interval);
 									if ( brake && brake->input>0.f ) last_assists.world_movement=vel_2d*(-brake->input/speed);
 								}
@@ -2467,9 +2503,10 @@ namespace velocity::game {
 														   *frame, fall_buttons, edgebug );
 			const bool edge_active = ( edgejump || edgestop ) && !pixelsurf_active && !edgebug_active && expected &&
 				apply_edges( base, *pawn, *reinterpret_cast<native_command*>( expected ), *frame, edgejump, edgestop );
+			bool jumpbug_preparing = false;
 			const bool jumpbug_active = jumpbug && !pixelsurf_active && !edge_active && !edgebug_active && expected &&
 										apply_fall_assist( base, *pawn, *reinterpret_cast<native_command*>( expected ),
-														   *frame, fall_buttons, 0 );
+														   *frame, physical_buttons, 0, &jumpbug_preparing );
 
 			if ( bunnyhop && expected && !pixelsurf_active && !edge_active && !edgebug_active && !jumpbug_active )
 			{
@@ -2482,7 +2519,7 @@ namespace velocity::game {
 					memory::safe_read<std::uintptr_t>( pawn->object + movement_services ).value_or( 0 );
 				apply_fastladder( movement, expected );
 			}
-			if ( strafe && expected && !pixelsurf_active && !edge_active && !edgebug_active && !jumpbug_active )
+			if ( strafe && expected && !pixelsurf_active && !edge_active && !edgebug_active )
 			{
 				apply_strafe( base, *entities, *pawn, *reinterpret_cast<native_command*>( expected ), *frame,
 							  physical_buttons, strafe );

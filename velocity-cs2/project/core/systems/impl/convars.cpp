@@ -88,11 +88,7 @@ namespace velocity::game {
 			return data;
 		}
 		atomic_snapshot<convar_frame> published_convars;
-#if defined(VELOCITY_DEVELOPMENT)
-		std::array<convar_ref, 33> references;
-#else
-		std::array<convar_ref, 30> references;
-#endif
+		std::array<convar_ref, 34> references;
 		std::optional<bool> boolean_or_integer( const convar_ref& ref )
 		{
 			if ( const auto value = ref.boolean( ) ) return value;
@@ -474,11 +470,10 @@ namespace velocity::game {
 			frame.weapon_accuracy_nospread = boolean_or_integer( references[ 27 ] );
 			frame.accelerate_use_weapon_speed = boolean_or_integer( references[ 28 ] );
 			frame.max_unlag = references[ 29 ].real( );
-#if defined(VELOCITY_DEVELOPMENT)
 			frame.stamina_land_cost = references[ 30 ].real( );
 			frame.stamina_jump_cost = references[ 31 ].real( );
 			frame.bhop_time_window = references[ 32 ].real( );
-#endif
+			frame.stamina_maximum = references[ 33 ].real( );
 		}
 		const auto now = std::chrono::steady_clock::now( );
 		if ( ( !frame.game_type || !frame.game_mode || !frame.zoom_sensitivity || !frame.jump_impulse ||
@@ -486,7 +481,8 @@ namespace velocity::game {
 			   !frame.standable_normal || !frame.jump_spam_penalty || !frame.auto_bunnyhopping ||
 			   !frame.air_acceleration || !frame.air_max_wishspeed || !frame.max_speed || !frame.stamina_recovery ||
 			   !frame.subtick_movement_angles || !frame.unlimited_bunnyhopping || !frame.molotov_max_slope ||
-			   !frame.damage_scale_ct_head || !frame.damage_scale_t_head || !frame.damage_scale_ct_body || !frame.damage_scale_t_body || !frame.max_unlag ) &&
+			   !frame.damage_scale_ct_head || !frame.damage_scale_t_head || !frame.damage_scale_ct_body || !frame.damage_scale_t_body || !frame.max_unlag ||
+			   !frame.stamina_land_cost || !frame.stamina_jump_cost || !frame.stamina_maximum ) &&
 			 now >= next_scan )
 		{
 			next_scan = now + std::chrono::seconds( 1 );
@@ -533,11 +529,7 @@ namespace velocity::game {
 				hold = retained;
 				registry = object;
 			}
-#if defined(VELOCITY_DEVELOPMENT)
-			constexpr std::array<std::string_view, 33> names{ "game_type",
-#else
-			constexpr std::array<std::string_view, 30> names{ "game_type",
-#endif
+			constexpr std::array<std::string_view, 34> names{ "game_type",
 															  "game_mode",
 															  "zoom_sensitivity_ratio",
 															  "fps_max",
@@ -563,9 +555,7 @@ namespace velocity::game {
 															  "mp_damage_scale_ct_head", "mp_damage_scale_t_head",
 															  "mp_damage_scale_ct_body", "mp_damage_scale_t_body", "weapon_accuracy_nospread",
 															  "sv_accelerate_use_weapon_speed", "sv_maxunlag"
-#if defined(VELOCITY_DEVELOPMENT)
-															  , "sv_staminalandcost", "sv_staminajumpcost", "sv_bhop_time_window"
-#endif
+													  , "sv_staminalandcost", "sv_staminajumpcost", "sv_bhop_time_window", "sv_staminamax"
 			};
 			auto found = find_convars( registry, names );
 			std::copy( found.begin( ), found.end( ), references.begin( ) );
@@ -594,11 +584,10 @@ namespace velocity::game {
 			frame.weapon_accuracy_nospread = boolean_or_integer( references[ 27 ] );
 			frame.accelerate_use_weapon_speed = boolean_or_integer( references[ 28 ] );
 			frame.max_unlag = references[ 29 ].real( );
-#if defined(VELOCITY_DEVELOPMENT)
 			frame.stamina_land_cost = references[ 30 ].real( );
 			frame.stamina_jump_cost = references[ 31 ].real( );
 			frame.bhop_time_window = references[ 32 ].real( );
-#endif
+			frame.stamina_maximum = references[ 33 ].real( );
 		}
 	}
 	convar_ref find_convar( std::string_view name )

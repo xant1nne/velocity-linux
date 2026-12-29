@@ -274,7 +274,7 @@ namespace features::combat {
 		if ( !ctx.on_ground )
 		{
 			const auto& cfg_group = settings::g_combat.m_ragebot.get_group( shared_ctx.weapon_type );
-			if ( !cfg_group.autostop_air.value || speed <= 4.0f )
+			if ( !cfg_group.autostop_air.value || speed <= 0.9f )
 			{
 				return std::nullopt;
 			}
@@ -289,10 +289,18 @@ namespace features::combat {
 				*cv.standable_normal<=0.f || *cv.standable_normal>1.f ) return {};
 			auto velocity=pre->networked_velocity;
 			auto origin=pre->origin;
+			static thread_local std::optional<std::uint32_t> duck_off;
+			if ( !duck_off ) duck_off = systems::schemas::try_lookup("CCSPlayer_MovementServices", fnv1a::runtime_hash("m_flDuckAmount"));
+			const float duck_amt = (duck_off && movement) ? memory::safe_read<float>(*movement + *duck_off).value_or(0.f) : 0.f;
+			const bool is_ducking = (pre->flags & 2u) != 0 || duck_amt > 0.f;
+			float sim_stamina = pre->stamina;
+			const float recovery = cv.stamina_recovery.value_or(60.f);
 			const auto hull=(pre->flags & 2u) ? hulls->ducked : hulls->standing;
 			for ( int tick=0; tick<10; ++tick ) {
+				if ( sim_stamina > 0.f ) sim_stamina = std::max(0.f, sim_stamina - recovery * cstypes::tick_interval);
+				const float eff_max = effective_move_speed(shared_ctx.weapon_max_speed, sim_stamina, duck_amt, is_ducking);
 				const float horizontal=velocity.length_2d();
-				const auto brake=predict_air_brake(horizontal,shared_ctx.weapon_max_speed,*cv.air_acceleration,
+				const auto brake=predict_air_brake(horizontal,eff_max,*cv.air_acceleration,
 					pre->surface_friction,cstypes::tick_interval);
 				if ( !brake || brake->input<=0.f ) return {};
 				if ( horizontal>0.f ) { velocity.x*=brake->speed/horizontal; velocity.y*=brake->speed/horizontal; }
@@ -325,14 +333,22 @@ namespace features::combat {
 		if (!pawn || !pre || !hulls || !cv.friction || !cv.stop_speed || !cv.acceleration) return {};
 		const auto& config=settings::g_combat.m_ragebot.get_group(shared_ctx.weapon_type);
 		const bool slide=config.autostop_slide.value && !(shared_ctx.weapon_type == cstypes::weapon_type::sniper && ctx.is_scoped);
-		const float target=slide ? ctx.weapon_max_speed*.32f : 0.f;
+		const float target=slide ? ctx.weapon_max_speed*(0.34f*0.99f) : 0.f;
 		if (speed <= target+1.f) return {};
+		static thread_local std::optional<std::uint32_t> ground_duck_off;
+		if ( !ground_duck_off ) ground_duck_off = systems::schemas::try_lookup("CCSPlayer_MovementServices", fnv1a::runtime_hash("m_flDuckAmount"));
+		const float duck_amt = (ground_duck_off && movement) ? memory::safe_read<float>(*movement + *ground_duck_off).value_or(0.f) : 0.f;
+		const bool is_ducking = (pre->flags & 2u) != 0 || duck_amt > 0.f;
+		float sim_stamina = pre->stamina;
+		const float recovery = cv.stamina_recovery.value_or(60.f);
 		auto velocity=pre->networked_velocity; velocity.z=0.f;
 		auto origin=pre->origin;
 		const auto hull=(pre->flags & 2u) ? hulls->ducked : hulls->standing;
 		for (int tick=0; tick<15; ++tick) {
+			if ( sim_stamina > 0.f ) sim_stamina = std::max(0.f, sim_stamina - recovery * cstypes::tick_interval);
+			const float eff_max = effective_move_speed(ctx.weapon_max_speed, sim_stamina, duck_amt, is_ducking);
 			const float current_speed=velocity.length_2d();
-			const auto brake=predict_brake(current_speed,target,ctx.weapon_max_speed,*cv.friction,
+			const auto brake=predict_brake(current_speed,target,eff_max,*cv.friction,
 				*cv.stop_speed,*cv.acceleration,pre->surface_friction,cstypes::tick_interval);
 			if (!brake) return {};
 			velocity=current_speed > 0.f ? velocity*(brake->speed/current_speed) : math::vector3{};
@@ -481,10 +497,10 @@ namespace features::combat {
 		if ( !settings::g_combat.m_ragebot.enabled.value ) { m_fire_delay.reset(); return; }
 		using clock = std::chrono::steady_clock;
 		const auto started = clock::now();
-		// Keep native traces on the engine thread. Reserve time for the
-		// outgoing shot after point generation and geometric ranking.
-		m_scan_deadline = started + std::chrono::milliseconds(7);
-		m_geometry_deadline = started + std::chrono::milliseconds(4);
+		// Keep native traces on the engine thread. With 1 eye and <= 3 records per
+		// target plus cached spread patterns, normal scans finish well under 1 ms.
+		m_scan_deadline = started + std::chrono::microseconds(5000);
+		m_geometry_deadline = started + std::chrono::microseconds(3000);
 		m_scan_offset = m_scan_deferred ? m_scan_offset + 1 : 0;
 		m_scan_deferred = false;
 		struct scan_timer {
@@ -529,10 +545,11 @@ namespace features::combat {
 			m_scan_line_batch = &batch;
 		auto eyes = g_shared.sh().get_candidates();
 		if ( eyes.count == 0 ) { eyes.entries[0].position=g_shared.get_shoot_position(); eyes.count=1; }
+		else if ( eyes.count > 1 ) { eyes.count = 1; }
 		const auto scan = [&](const math::vector3& offset, float inaccuracy) {
 			std::vector<scan_hit> hits;
 			const auto rank_deadline = m_geometry_deadline;
-			m_geometry_deadline = std::min(rank_deadline, clock::now() + std::chrono::milliseconds(2));
+			m_geometry_deadline = std::min(rank_deadline, clock::now() + std::chrono::microseconds(1500));
 			for ( int i=0; i<eyes.count; ++i ) {
 				const auto eye = eyes.entries[i].position + offset;
 				if ( !finite_vector(eye) ) continue;
@@ -574,32 +591,25 @@ namespace features::combat {
 			for ( auto& hit : hits )
 			{
 				if ( !scan_time_remaining() ) break;
-				if ( trace_scan_point(hit) ) { request_scope(); return; }
+				if ( trace_scan_point(hit) ) {
+					request_scope();
+					if ( config.autostop.value && should_stop_movement(ctx) ) m_should_stop = true;
+					return;
+				}
 			}
 			m_decision = shot_decision::no_target;
 			return;
 		}
 		auto ranked = rank_targets(ctx,hits,ctx.predicted_inaccuracy);
-		if ( ranked.empty() ) {
-			if ( !m_scan_deferred ) m_fire_delay.reset();
-			m_decision=m_unavailable_samples ? shot_decision::unavailable : shot_decision::no_target;
-			return;
-		}
 		const bool duckpeek=settings::g_combat.m_duckpeek.enabled.value && ctx.on_ground;
-		if ( duckpeek && !m_duckpeek_reduck ) {
-			const float inaccuracy=get_standing_inaccuracy(local,ctx);
-			auto standing=rank_targets(ctx,scan({0.f,0.f,ctx.standing_eye_delta},inaccuracy),inaccuracy);
-			const auto planned=refine_best(standing,inaccuracy,ctx.spread,false);
-			m_release_duck_for_shot=planned.valid && planned.hitchance >= required;
-		}
 		bool point_refined=false;
 		while ( !ranked.empty() && scan_time_remaining() ) {
 			auto best=refine_best(ranked,ctx.predicted_inaccuracy,ctx.spread,force);
 			if ( duckpeek && m_duckpeek_reduck ) break;
-			if (!point_refined && !m_scan_deferred && !ranked.empty() && allow_fire && cmd && config.dynamic_pointscale.value &&
-				config.pointscale>0.f && !config.no_spread.value) {
+			if (!best.valid && !point_refined && !m_scan_deferred && !ranked.empty() && allow_fire && cmd && config.dynamic_pointscale.value &&
+				config.pointscale>0.f && !config.nospread_enabled()) {
 				point_refined=true;
-				const auto& original = best.valid ? best : ranked.front();
+				const auto& original = ranked.front();
 				const auto adjusted=refine_aim_point(original,ctx,ctx.predicted_inaccuracy,ctx.spread);
 				if (adjusted.valid && !(adjusted.hit.position == original.hit.position) &&
 					(adjusted.rank.passes || force) &&
@@ -617,15 +627,66 @@ namespace features::combat {
 			// Reject only this plan. Other records/points may still be shootable.
 			ranked.erase(ranked.begin());
 		}
-		m_decision=m_unavailable_samples ? shot_decision::unavailable : shot_decision::inaccurate;
-		if ( scan_time_remaining(true) && config.autostop.value && should_stop_movement(ctx) ) {
-			if ( const auto stop=predict_stop(ctx,eyes.entries[0].position,local) ) {
-				const auto offset=config.autostop_early.value ? stop->eye-eyes.entries[0].position : math::vector3{};
-				auto stopped=rank_targets(ctx,scan(offset,stop->inaccuracy),stop->inaccuracy);
-				const auto planned=refine_best(stopped,stop->inaccuracy,ctx.spread,false);
-				m_should_stop=planned.valid && planned.hitchance >= required;
-				if ( m_should_stop ) m_decision=shot_decision::stopping;
+		if ( duckpeek && !m_duckpeek_reduck && ctx.standing_eye_delta > 1.f && scan_time_remaining() ) {
+			// Plaguecheat 0x2a6ff9 + 0x335d30: gate new uncrouch on recovered duck_speed
+			// (avoids crouch-fatigue slowdown) and verify standing hull ceiling clearance.
+			bool can_peek = true;
+			const auto movement = memory::safe_read<std::uintptr_t>(m_scan_shooter + combat_offset({"C_BasePlayerPawn", "m_pMovementServices"}));
+			static thread_local std::optional<std::uint32_t> speed_off;
+			if ( !speed_off ) speed_off = systems::schemas::try_lookup("CCSPlayer_MovementServices", fnv1a::runtime_hash("m_flDuckSpeed"));
+			if ( movement && speed_off ) {
+				const auto duck_speed = memory::safe_read<float>(*movement + *speed_off);
+				if ( duck_speed && std::isfinite(*duck_speed) && *duck_speed < 7.5f ) can_peek = false;
 			}
+			if ( can_peek && movement ) {
+				const auto pre = systems::prediction::capture_prestate(m_scan_shooter, *movement);
+				const auto hulls = systems::prediction::movement_hulls();
+				if ( pre && hulls ) {
+					const auto ceil_trace = velocity::game::trace_player_bbox(
+						pre->origin, pre->origin, hulls->standing.mins, hulls->standing.maxs, m_scan_shooter);
+					if ( !ceil_trace || ceil_trace->all_solid || ceil_trace->fraction < 1.f ) can_peek = false;
+				}
+			}
+			if ( can_peek ) {
+				const float inaccuracy=get_standing_inaccuracy(local,ctx);
+				for ( const float frac : { 0.55f, 1.f } ) {
+					if ( !scan_time_remaining() ) break;
+					auto rising=rank_targets(ctx,scan({0.f,0.f,ctx.standing_eye_delta * frac},inaccuracy),inaccuracy);
+					const auto planned=refine_best(rising,inaccuracy,ctx.spread,false,true);
+					if ( planned.valid && planned.hitchance >= required ) {
+						m_release_duck_for_shot=true;
+						if ( config.autostop.value && should_stop_movement(ctx) ) m_should_stop=true;
+						break;
+					}
+				}
+			}
+		}
+		if ( ranked.empty() ) {
+			if ( !m_scan_deferred ) m_fire_delay.reset();
+			m_decision=m_unavailable_samples ? shot_decision::unavailable : shot_decision::no_target;
+			return;
+		}
+		m_decision=m_unavailable_samples ? shot_decision::unavailable : shot_decision::inaccurate;
+		if ( config.autostop.value && should_stop_movement(ctx) ) {
+			bool stop_viable = false;
+			const std::size_t probe_limit = std::min<std::size_t>(ranked.size(), 4);
+			for ( std::size_t i = 0; i < probe_limit; ++i ) {
+				auto probe_hit = ranked[i].hit;
+				if ( trace_scan_point(probe_hit) ) { stop_viable = true; break; }
+			}
+			if ( !stop_viable && config.autostop_early.value && scan_time_remaining() ) {
+				if ( const auto stop = predict_stop(ctx, eyes.entries[0].position, local) ) {
+					const auto offset = stop->eye - eyes.entries[0].position;
+					const std::size_t early_limit = std::min<std::size_t>(ranked.size(), 2);
+					for ( std::size_t i = 0; i < early_limit; ++i ) {
+						auto probe_hit = ranked[i].hit;
+						probe_hit.source_eye.position = probe_hit.source_eye.position + offset;
+						if ( trace_scan_point(probe_hit) ) { stop_viable = true; break; }
+					}
+				}
+			}
+			m_should_stop = stop_viable;
+			if ( m_should_stop ) m_decision = shot_decision::stopping;
 		}
 		if ( !m_scan_deferred ) m_fire_delay.reset();
 	}
@@ -890,7 +951,8 @@ namespace features::combat {
 			struct prior_scan { int index; std::size_t begin, count; };
 			std::array<prior_scan, k_max_scan_records> scanned{};
 			int scanned_count = 0;
-			for ( int i = 0; i < candidate.record_count && scan_time_remaining(true); ++i )
+			const int max_records = std::min(candidate.record_count, 4);
+			for ( int i = 0; i < max_records && scan_time_remaining(true); ++i )
 			{
 				auto* record = candidate.records[i];
 				if ( !record || !record->valid ) continue;
@@ -1156,7 +1218,7 @@ namespace features::combat {
 	}
 
 	std::optional<shot_probability> rage::assess_shot( const scan_hit& hit, const math::vector3& angles,
-		float inaccuracy, float spread, bool trace_world, std::optional<int> fixed_seed, bool confirm_live_hit, std::optional<int> successes_needed ) const
+		float inaccuracy, float spread, bool trace_world, std::optional<int> fixed_seed, bool confirm_live_hit, std::optional<int> successes_needed, bool stop_on_success ) const
 	{
 		if ( !hit.record || !hit.record->valid || !hit.penetration_context ||
 			!finite_vector(hit.source_eye.position) || !finite_vector(angles) ) return {};
@@ -1169,15 +1231,58 @@ namespace features::combat {
 		if ( !mode || *mode < 0 || *mode > 1 || !m_scan_shooter ) return {};
 		const auto& context = *hit.penetration_context;
 		const auto& config = settings::g_combat.m_ragebot.get_group(weapon.weapon_type);
-		const bool ideal = m_scan_engine_no_spread || (config.no_spread.value && !fixed_seed);
-		const int samples = ideal || fixed_seed ? 1 : 256;
+		const bool ideal = m_scan_engine_no_spread || (config.nospread_enabled() && !fixed_seed);
+		const bool fast_geometry = !trace_world && !fixed_seed && !ideal;
+		const bool fast_world = trace_world && !fixed_seed && !ideal && !confirm_live_hit;
+		const int samples = ideal || fixed_seed ? 1 : (fast_geometry ? 32 : (fast_world ? 64 : 256));
+		const int stride = fast_geometry ? 8 : (fast_world ? 4 : 1);
+		// Cache spread patterns per (inaccuracy, spread, recoil, weapon, mode, stride)
+		// so scanning hundreds of points does not call native calculate_pattern
+		// tens of thousands of times with identical inputs.
+		struct spread_cache_entry {
+			float inaccuracy{-1.f}, spread{-1.f}, recoil{-1.f};
+			std::uint16_t item_def{};
+			int num_bullets{}, mode{}, stride{}, count{};
+			std::array<velocity::game::spread_pattern, 256> patterns{};
+			bool valid{};
+		};
+		static thread_local std::unique_ptr<spread_cache_entry> cache_ptr;
+		const bool use_cache = !ideal && !fixed_seed;
+		if ( use_cache )
+		{
+			if ( !cache_ptr ) cache_ptr = std::make_unique<spread_cache_entry>();
+			auto& cache = *cache_ptr;
+			if ( !cache.valid || cache.inaccuracy != inaccuracy || cache.spread != spread ||
+				cache.recoil != weapon.recoil_index || cache.item_def != weapon.item_def_idx ||
+				cache.num_bullets != weapon.num_bullets || cache.mode != *mode ||
+				cache.stride != stride || cache.count < samples )
+			{
+				cache.valid = true;
+				cache.inaccuracy = inaccuracy;
+				cache.spread = spread;
+				cache.recoil = weapon.recoil_index;
+				cache.item_def = weapon.item_def_idx;
+				cache.num_bullets = weapon.num_bullets;
+				cache.mode = *mode;
+				cache.stride = stride;
+				cache.count = samples;
+				for ( int s = 0; s < samples; ++s )
+				{
+					const auto p = g_shared.calculate_pattern(s * stride, inaccuracy, spread,
+						weapon.recoil_index, weapon.item_def_idx, weapon.num_bullets, *mode);
+					if ( !p ) { cache.valid = false; break; }
+					cache.patterns[s] = *p;
+				}
+			}
+		}
 		math::vector3 forward{}, left{}, up{};
 		math::helpers::angle_vectors_left(angles, &forward, &left, &up);
 		return evaluate_shot(samples, hit.minimum_damage,
 			[&](int sample) -> std::optional<velocity::game::spread_pattern> {
 				if ( (trace_world || (sample & 7) == 0) && !scan_time_remaining(false) ) return {};
 				if ( ideal ) { velocity::game::spread_pattern zero; zero.count = weapon.num_bullets; return zero; }
-				return g_shared.calculate_pattern(fixed_seed.value_or(sample), inaccuracy, spread,
+				if ( use_cache && cache_ptr && cache_ptr->valid ) return cache_ptr->patterns[sample];
+				return g_shared.calculate_pattern(fixed_seed.value_or(sample * stride), inaccuracy, spread,
 					weapon.recoil_index, weapon.item_def_idx, weapon.num_bullets, *mode);
 			},
 			[&](int, int, const math::vector2& offset) -> std::optional<float> {
@@ -1189,7 +1294,7 @@ namespace features::combat {
 					0x1c3003, 4, successes_needed && weapon.num_bullets == 1 ? hit.minimum_damage : 0.f, -1,
 					trace_world ? m_scan_line_batch : nullptr, trace_world, confirm_live_hit);
 				return result ? std::optional{result->damage} : std::nullopt;
-			},float(hit.health),successes_needed);
+			},float(hit.health),successes_needed,stop_on_success);
 	}
 
 	std::vector<rage::target> rage::rank_targets( const aim_context& ctx, const std::vector<scan_hit>& hits, float inaccuracy ) const
@@ -1199,9 +1304,16 @@ namespace features::combat {
 		const auto& config = settings::g_combat.m_ragebot.get_group(g_shared.ctx().weapon_type);
 		const float required = std::clamp(config.hitchance_override.value ? config.hitchance_override_value.value : config.hitchance.value, 0, 100) / 100.f;
 		std::vector<std::optional<shot_probability>> geometry(hits.size());
+		const shared::lagcomp::record* checked_record = nullptr;
+		bool record_valid = false;
 		for ( std::size_t i = 0; i < hits.size() && scan_time_remaining(true); ++i ) {
 			const auto& hit = hits[(i + m_scan_offset) % hits.size()];
-			if ( !hit.record || !hit.record->valid || (!hit.record->extrapolated && !hit.record->is_valid()) ) continue;
+			if (hit.record != checked_record) {
+				checked_record = hit.record;
+				record_valid = checked_record && checked_record->valid &&
+					(checked_record->extrapolated || checked_record->is_valid());
+			}
+			if (!record_valid) continue;
 			auto& estimate = geometry[hit.geometry_index];
 			if ( !estimate ) estimate = assess_shot(hit, hit.aim_angle, inaccuracy, ctx.spread, false);
 			if ( !estimate ) { ++m_unavailable_samples; continue; }
@@ -1230,21 +1342,29 @@ namespace features::combat {
 		shared::penetration::result pilot{};
 		const auto bullets = std::clamp(g_shared.ctx().num_bullets,1,32);
 		if ( !g_shared.pen().run(hit.source_eye.position,hit.position,*hit.penetration_context,m_scan_shooter,m_scan_team,
-			pilot,0x1c3003,4,hit.minimum_damage/bullets,hit.hitgroup,m_scan_line_batch) ||
+			pilot,0x1c3003,4,hit.minimum_damage/bullets,-1,m_scan_line_batch) ||
 			pilot.damage*bullets < hit.minimum_damage ) return false;
 		hit.damage = pilot.damage;
 		hit.penetrated = pilot.penetrated;
+		if ( pilot.hitgroup > 0 ) hit.hitgroup = pilot.hitgroup;
 		return true;
 	}
 
-	rage::target rage::refine_best( std::vector<target>& ranked, float inaccuracy, float spread, bool force ) const
+	rage::target rage::refine_best( std::vector<target>& ranked, float inaccuracy, float spread, bool force, bool gate_only ) const
 	{
 		const auto& config=settings::g_combat.m_ragebot.get_group(g_shared.ctx().weapon_type);
 		const float required=std::clamp(config.hitchance_override.value ? config.hitchance_override_value.value : config.hitchance.value,0,100)/100.f;
-		const auto found=refine_sorted_shots(ranked,force,[&] { return scan_time_remaining(); },
+		int evaluated_world = 0;
+		const bool allow_seed_pass = force || config.seed_check_enabled();
+		const auto found=refine_sorted_shots(ranked,allow_seed_pass,[&] { return evaluated_world < 4 && scan_time_remaining(); },
 			[&](target& choice) -> std::optional<shot_probability> {
 				if ( !trace_scan_point(choice.hit) ) return {};
-				const auto result = assess_shot(choice.hit,choice.hit.aim_angle,inaccuracy,spread,true);
+				++evaluated_world;
+				const int samples = m_scan_engine_no_spread || config.nospread_enabled() ? 1 : 64;
+				const int percent = std::clamp(config.hitchance_override.value ? config.hitchance_override_value.value : config.hitchance.value, 0, 100);
+				const auto needed = (force || config.seed_check_enabled()) ? std::optional<int>{} : std::optional{(samples * percent + 99) / 100};
+				const auto result = assess_shot(choice.hit,choice.hit.aim_angle,inaccuracy,spread,true,{},false,needed,gate_only);
+				if (result && needed && result->successes < *needed) return {};
 				if ( !result && !m_scan_deferred ) ++m_unavailable_samples;
 				return result;
 			},
@@ -1665,8 +1785,9 @@ namespace features::combat {
 		return results;
 	}
 
-	bool rage::fire_gun( velocity::game::native_command* cmd, const target& tgt, bool force_available, const math::vector3& shoot_eye, const velocity::game::local_player& local, bool allow_fire )
+	bool rage::fire_gun( velocity::game::native_command* cmd, const target& planned, bool force_available, const math::vector3& shoot_eye, const velocity::game::local_player& local, bool allow_fire )
 	{
+		auto tgt = planned;
 		if ( !cmd || !tgt.hit.record || !tgt.hit.record->valid )
 		{
 			return false;
@@ -1686,9 +1807,9 @@ namespace features::combat {
 			 shoot_eye.length_sqr( ) < .01f || ( shoot_eye - current_eye ).length_sqr( ) > 128.f * 128.f ||
 			 ( !tgt.hit.record->extrapolated && !tgt.hit.record->is_valid( ) ) ) return false;
 		auto& weapon_state = g_shared.ctx( );
-		// Use the current weapon state for the concrete ray, as the client
-		// shot path does. Refreshing accuracy is a separate prediction.
-		weapon_state.inaccuracy = g_shared.get_inaccuracy( false );
+		// UpdateAccuracyPenalty() before querying inaccuracy so the predicted
+		// inaccuracy matches the engine's actual firing inaccuracy (fixes spread-input mismatch).
+		weapon_state.inaccuracy = g_shared.get_inaccuracy( true );
 		weapon_state.spread = g_shared.get_spread( );
 		const auto live_recoil=memory::safe_read<float>(weapon_state.weapon+combat_offset({"C_CSWeaponBase","m_flRecoilIndex"}));
 		if (!live_recoil || !std::isfinite(*live_recoil) || *live_recoil<0.f) return false;
@@ -1696,6 +1817,14 @@ namespace features::combat {
 		if ( !std::isfinite( weapon_state.inaccuracy ) || weapon_state.inaccuracy < 0.f ||
 			!std::isfinite( weapon_state.spread ) || weapon_state.spread < 0.f ) return false;
 		const auto& shot_group = settings::g_combat.m_ragebot.get_group( weapon_state.weapon_type );
+		const auto health = memory::safe_read<int>(target_pawn->object + combat_offset({"C_BaseEntity", "m_iHealth"}));
+		if (!health || *health <= 0 || !tgt.hit.penetration_context ||
+			tgt.hit.penetration_context->target_pawn != target_pawn->object) return false;
+		auto damage_context = std::make_shared<shared::penetration::run_context>(*tgt.hit.penetration_context);
+		if (!g_shared.pen().refresh_target_damage(*damage_context)) return false;
+		tgt.hit.health = *health;
+		tgt.hit.minimum_damage = get_min_damage(shot_group, *health, shot_group.min_damage_override.value);
+		tgt.hit.penetration_context = std::move(damage_context);
 		const int required_percent=std::clamp(shot_group.hitchance_override.value ? shot_group.hitchance_override_value.value : shot_group.hitchance.value,0,100);
 		bool was_forced=false;
 		const auto rewind = settings::g_combat.m_ragebot.backtrack.value && !tgt.hit.record->current_pose && !tgt.hit.record->extrapolated;
@@ -1733,14 +1862,16 @@ namespace features::combat {
 		const auto native_punch = velocity::game::native_shot_punch( local_pawn, stamp_tick, stamp_frac );
 		if (!native_punch) { ++m_unavailable_samples; m_decision=shot_decision::unavailable; return false; }
 		const auto shot_punch=*native_punch;
-		auto aim_angle = config.no_spread.value ? math::helpers::calculate_angle( shoot_eye, tgt.hit.position ) : tgt.hit.aim_angle;
+		const bool nospread_mode = config.nospread_enabled();
+		const bool seed_check_mode = config.seed_check_enabled();
+		auto aim_angle = nospread_mode ? math::helpers::calculate_angle( shoot_eye, tgt.hit.position ) : tgt.hit.aim_angle;
 		if ( !std::isfinite( shot_punch.x ) || !std::isfinite( shot_punch.y ) )
 		{
 			return false;
 		}
 
 		auto distribution_inaccuracy = weapon_state.inaccuracy;
-		if ( !config.no_spread.value )
+		if ( !nospread_mode )
 		{
 			const auto flags = memory::safe_read<std::uint32_t>(local_pawn + combat_offset({"C_BaseEntity","m_fFlags"}));
 			if ( !flags ) return false;
@@ -1767,15 +1898,30 @@ namespace features::combat {
 		if ( !emitted ) return false;
 		aim_angle=emitted->bullet;
 
+		// Do not let the cooperative scan deadline abort final confirmation of an
+		// already-selected shot.
+		struct deadline_guard {
+			std::chrono::steady_clock::time_point& slot;
+			std::chrono::steady_clock::time_point saved;
+			~deadline_guard() { slot = saved; }
+		} clear_deadline{ m_scan_deadline, m_scan_deadline };
+		m_scan_deadline = {};
+
 		const bool engine_no_spread = velocity::game::latest_convars().weapon_accuracy_nospread.value_or(false);
+		const bool use_seed_check = !engine_no_spread && (nospread_mode || seed_check_mode);
 		std::optional<int> fixed_seed;
 		if ( !engine_no_spread )
 		{
 			const auto seed = velocity::game::native_spread_seed(aim_angle,stamp_tick);
-			if ( !seed ) { ++m_unavailable_samples; m_decision=shot_decision::unavailable; return false; }
-			fixed_seed = static_cast<int>(*seed);
+			if ( use_seed_check && !seed ) { ++m_unavailable_samples; m_decision=shot_decision::unavailable; return false; }
+			if ( seed ) fixed_seed = static_cast<int>(*seed);
 		}
-		const auto emitted_shot = assess_shot(tgt.hit,aim_angle,weapon_state.inaccuracy,weapon_state.spread,true,fixed_seed,true);
+		// Mode 0 (none): confirm center aimed ray (zero spread) + hitchance gate.
+		// Mode 1 (seed check) & Mode 2 (nospread): validate exact outgoing fixed_seed.
+		const auto confirm_seed = use_seed_check ? fixed_seed : std::optional<int>{0};
+		const float confirm_inaccuracy = use_seed_check ? weapon_state.inaccuracy : 0.f;
+		const float confirm_spread = use_seed_check ? weapon_state.spread : 0.f;
+		const auto emitted_shot = assess_shot(tgt.hit,aim_angle,confirm_inaccuracy,confirm_spread,true,confirm_seed,true);
 		if ( !emitted_shot ) { m_decision=shot_decision::unavailable; return false; }
 		if ( emitted_shot->successes == 0 ) return false;
 
@@ -1785,20 +1931,27 @@ namespace features::combat {
 		{
 			auto live_origin_hit = tgt.hit;
 			live_origin_hit.source_eye.position = current_eye;
-			const auto live_shot = assess_shot(live_origin_hit,aim_angle,weapon_state.inaccuracy,weapon_state.spread,true,fixed_seed,true);
+			const auto live_shot = assess_shot(live_origin_hit,aim_angle,confirm_inaccuracy,confirm_spread,true,confirm_seed,true);
 			if ( !live_shot || live_shot->successes == 0 ) return false;
 		}
 
-		if ( !engine_no_spread && !config.no_spread.value )
+		if ( !engine_no_spread && !nospread_mode && !seed_check_mode )
 		{
-			const int successes_needed = (256 * required_percent + 99) / 100;
-			const auto distribution = assess_shot(tgt.hit,aim_angle,distribution_inaccuracy,weapon_state.spread,true,{},false,successes_needed);
+			const int dist_samples = (tgt.evaluation && tgt.evaluation->samples >= 64) ? tgt.evaluation->samples : 64;
+			const int successes_needed = (dist_samples * required_percent + 99) / 100;
+			const bool can_reuse = tgt.evaluation && tgt.evaluation->samples >= 64 &&
+				distribution_inaccuracy <= weapon_state.inaccuracy + 1e-5f &&
+				tgt.hit.minimum_damage <= planned.hit.minimum_damage + 1e-5f &&
+				(aim_angle - planned.hit.aim_angle).length_sqr() < 1e-6f;
+			const auto distribution = can_reuse
+				? tgt.evaluation
+				: assess_shot(tgt.hit,aim_angle,distribution_inaccuracy,weapon_state.spread,true,{},false,successes_needed);
 			if ( !distribution ) { m_decision=shot_decision::unavailable; return false; }
 			was_forced = distribution->successes < successes_needed;
 			if ( was_forced && !force_available ) return false;
 		}
 		m_revolver_target_viable=true;
-		const bool delay_ready=m_fire_delay.observe(tgt.hit.record->pawn_handle,weapon_state.weapon,
+		const bool delay_ready = m_fire_delay.observe(tgt.hit.record->pawn_handle,weapon_state.weapon,
 			settings::g_combat.m_ragebot.fire_delay_ms.value);
 		m_revolver_shot_viable=delay_ready;
 		if ( !allow_fire || !delay_ready ) { m_decision=shot_decision::delaying; return true; }
@@ -1811,8 +1964,7 @@ namespace features::combat {
 		if ( !shot_pose && !settings::g_combat.m_antiaim.enabled.value )
 			shot_pose=math::vector3{89.f,std::remainder(emitted->history.y+180.f,360.f),0.f};
 		if ( settings::g_combat.m_antiaim.hide_shots.value ) {
-			emitted->base=antiaim_logic::hide_shot_angles(emitted->history,shot_pose,
-				std::clamp(settings::g_combat.m_antiaim.hide_shots_mode.value,0,2));
+			emitted->base=antiaim_logic::hide_shot_angles(emitted->history,shot_pose,0);
 			emitted->hidden=distinct_shot_pose(emitted->base,emitted->history);
 		}
 		m_pending_angles=*emitted;
@@ -1828,6 +1980,23 @@ namespace features::combat {
 		m_pending_attack=attack;
 
 		{
+			// Hide Shots: keep all earlier subtick history entries on the AA pose so
+			// only the firing sample carries the real aim angles.
+			if ( emitted->hidden && history_index > 0 )
+			{
+				for ( int hi = 0; hi < history_index; ++hi )
+				{
+					if ( auto* prior = cmd->message.mutable_input_history( hi ) )
+					{
+						if ( auto* pva = prior->mutable_view_angles( ) )
+						{
+							pva->set_x( emitted->base.x );
+							pva->set_y( emitted->base.y );
+							pva->set_z( emitted->base.z );
+						}
+					}
+				}
+			}
 			// Only the attack sample was evaluated at this eye and player clock.
 			shot_angles->set_x(emitted->history.x);
 			shot_angles->set_y(emitted->history.y);
@@ -1852,7 +2021,7 @@ namespace features::combat {
 				cmd->number,shoot_eye.x,shoot_eye.y,shoot_eye.z,current_eye.x,current_eye.y,current_eye.z,
 				tgt.hit.position.x,tgt.hit.position.y,tgt.hit.position.z,aim_angle.x,aim_angle.y,aim_angle.z,
 				static_cast<unsigned>(fixed_seed.value_or(0)),weapon_state.inaccuracy,weapon_state.spread);
-			if ( !config.no_spread.value && shared_ctx.inaccuracy >= 0.f && shared_ctx.spread >= 0.f )
+			if ( !nospread_mode && shared_ctx.inaccuracy >= 0.f && shared_ctx.spread >= 0.f )
 				geometry.spread_tangent = shared_ctx.inaccuracy + shared_ctx.spread;
 			geometry.hitboxes=velocity::game::query_hitboxes( tgt.hit.record->game_scene_node );
 			geometry.count=std::clamp( tgt.hit.record->bone_count, 0, int( geometry.bones.size() ) );
@@ -1969,7 +2138,7 @@ namespace features::combat {
 	{
 		const auto& weapon = g_shared.ctx();
 		const auto& config = settings::g_combat.m_ragebot.get_group(weapon.weapon_type);
-		const bool dynamic_scale = config.dynamic_pointscale.value && !(config.no_spread.value && weapon.num_bullets == 1);
+		const bool dynamic_scale = config.dynamic_pointscale.value && !(config.nospread_enabled() && weapon.num_bullets == 1);
 		return hitbox_multipoints(hitbox, center, bone_rot, pointscale, shoot_pos, inaccuracy,
 			weapon.spread, dynamic_scale);
 	}
@@ -1977,89 +2146,23 @@ namespace features::combat {
 	bool rage::should_stop_movement( const aim_context& ctx ) const
 	{
 		const auto& shared_ctx = g_shared.ctx( );
-		const auto velocity = ctx.velocity;
-
-		if ( shared_ctx.weapon_type == cstypes::weapon_type::sniper && !ctx.is_scoped )
-		{
-			if ( ctx.on_ground || ( !settings::g_combat.m_autos.scope.value && shared_ctx.item_def_idx != 40 ) )
-			{
-				return false;
-			}
-		}
+		const auto& cfg_group = settings::g_combat.m_ragebot.get_group( shared_ctx.weapon_type );
+		const auto speed_2d = ctx.velocity.length_2d( );
+		if ( !std::isfinite( speed_2d ) ) return false;
 
 		if ( ctx.on_ground )
 		{
-			const auto speed_2d = velocity.length_2d( );
-			if ( speed_2d <= 0.1f )
-			{
-				return false;
-			}
-
-			const auto inaccuracy_move = memory::safe_read<float>(
-				shared_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flInaccuracyMove" } ) ).value_or( 0.0f );
-			const auto inaccuracy_stand = memory::safe_read<float>(
-				shared_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flInaccuracyStand" } ) ).value_or( 0.0f );
-
-			return speed_2d * inaccuracy_move > inaccuracy_stand;
+			const bool slide = cfg_group.autostop_slide.value &&
+				!( shared_ctx.weapon_type == cstypes::weapon_type::sniper && ctx.is_scoped );
+			const float target_speed = slide ? ( ctx.weapon_max_speed * ( 0.34f * 0.99f ) ) : 0.f;
+			return speed_2d > target_speed + 0.5f;
 		}
 
-		const auto& cfg_group = settings::g_combat.m_ragebot.get_group( shared_ctx.weapon_type );
-		if ( !cfg_group.autostop_air.value )
+		if ( !cfg_group.autostop_air.value || speed_2d <= 0.9f )
 		{
 			return false;
 		}
-
-		const auto speed_2d = velocity.length_2d( );
-		if ( speed_2d <= 4.0f )
-		{
-			return false;
-		}
-
-		const auto& cv = velocity::game::latest_convars( );
-		const auto sv_gravity = cv.gravity.value_or( 800.0f );
-		const auto air_accel = cv.air_acceleration.value_or( 12.0f );
-
-		const auto inac_jump_initial = memory::safe_read<float>( shared_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flInaccuracyJumpInitial" } ) ).value_or( 0.0f );
-		const auto inac_jump_apex = memory::safe_read<float>( shared_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flInaccuracyJumpApex" } ) ).value_or( 0.0f );
-		const auto shootable_threshold = inac_jump_apex + 0.002f;
-		const auto air_inaccuracy = g_shared.get_air_inaccuracy( velocity.z, inac_jump_initial, inac_jump_apex );
-
-		// Inside apex accuracy window or descending just past apex: brake cleanly to zero horizontal drift.
-		if ( air_inaccuracy <= shootable_threshold || ( velocity.z <= 90.0f && velocity.z >= -160.0f ) )
-		{
-			return true;
-		}
-
-		// Falling too fast off a high drop without apex accuracy.
-		if ( velocity.z < -160.0f )
-		{
-			return false;
-		}
-
-		// Rising toward apex: compute ticks until apex accuracy window and start braking on time.
-		auto sim_vz = velocity.z;
-		auto ticks_to_shootable{ 0 };
-		for ( auto i = 1; i <= 32; ++i )
-		{
-			sim_vz -= sv_gravity * cstypes::tick_interval;
-			if ( g_shared.get_air_inaccuracy( sim_vz, inac_jump_initial, inac_jump_apex ) <= shootable_threshold ||
-				 std::abs( sim_vz ) <= 85.0f )
-			{
-				ticks_to_shootable = i;
-				break;
-			}
-		}
-		if ( ticks_to_shootable == 0 )
-		{
-			return false;
-		}
-
-		// Source 2 AirAccelerate braking uses weapon wishspeed (not the 30u addspeed cap).
-		const float max_speed = memory::safe_read<float>( shared_ctx.weapon_vdata + combat_offset( { "CCSWeaponBaseVData", "m_flMaxSpeed" } ) ).value_or( 250.0f );
-		const float decel_per_tick = std::max( max_speed * air_accel * cstypes::tick_interval, 15.0f );
-		const int ticks_to_brake = static_cast<int>( std::ceil( speed_2d / decel_per_tick ) );
-
-		return ticks_to_shootable <= ticks_to_brake + 2;
+		return true;
 	}
 
 	float rage::get_min_damage( const settings::combat::ragebot::weapon_group& config, int target_health, bool override_active ) const

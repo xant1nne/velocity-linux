@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
+#include <limits>
 
 namespace features::combat {
 	// World units, finite segments (origin + delta * t, 0 <= t <= 1).
@@ -75,7 +76,22 @@ namespace features::combat {
 		math::quaternion inverse{};
 		float radius{};
 		int index{-1};
+		math::vector3 bounds_min{}, bounds_max{};
+		bool has_bounds{};
+		[[nodiscard]] bool set_bounds(const math::vector3& low, const math::vector3& high) {
+			has_bounds = false;
+			if (!finite_vector(low) || !finite_vector(high) || low.x > high.x || low.y > high.y || low.z > high.z) return false;
+			const auto rounding = 8.f * std::numeric_limits<float>::epsilon() *
+				std::max({1.f, std::abs(low.x), std::abs(low.y), std::abs(low.z), std::abs(high.x), std::abs(high.y), std::abs(high.z)});
+			const math::vector3 margin{rounding, rounding, rounding};
+			bounds_min = low - margin;
+			bounds_max = high + margin;
+			has_bounds = finite_vector(bounds_min) && finite_vector(bounds_max);
+			return has_bounds;
+		}
 		[[nodiscard]] bool intersect(const math::vector3& origin,const math::vector3& delta,float& fraction) const {
+			float entry = 1.f;
+			if (has_bounds && !segment_box(origin, delta, bounds_min, bounds_max, entry)) return false;
 			if (radius>.001f) return segment_capsule(origin,delta,start,end,radius,fraction);
 			return segment_box(inverse.rotate_vector(origin-position),inverse.rotate_vector(delta),mins,maxs,fraction);
 		}

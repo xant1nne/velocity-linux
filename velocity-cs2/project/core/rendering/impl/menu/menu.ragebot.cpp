@@ -48,7 +48,10 @@ namespace rendering {
 		{
 			xui::checkbox( "enabled", rb.enabled );
 			xui::checkbox( "silent", wg.silent );
-			xui::checkbox( "nospread", wg.no_spread );
+			static constexpr const char* spread_modes[]{ "none", "seed check", "nospread" };
+			if ( wg.spread_mode.value == 0 && wg.no_spread.value ) wg.spread_mode.value = 2;
+			xui::combo( "spread##rb", wg.spread_mode.value, spread_modes, 3 );
+			wg.no_spread.value = ( wg.spread_mode.value == 2 );
 
 			xui::checkbox( "autostop", wg.autostop );
 			if ( xui::begin_popup( "##autostop_popup", 220.0f ) )
@@ -144,12 +147,6 @@ namespace rendering {
 			xui::checkbox( "force left", aa.manual_left );
 			xui::checkbox( "force right", aa.manual_right );
 			xui::checkbox( "hide shots", aa.hide_shots );
-			if ( xui::begin_popup( "##hideshots_popup", 220.0f ) )
-			{
-				static constexpr const char* hs_modes[]{ "aa pose", "opposite yaw", "adaptive" };
-				xui::combo( "mode##hs", aa.hide_shots_mode.value, hs_modes, 3 );
-				xui::end_popup( );
-			}
 			xui::checkbox( "avoid backstab", aa.avoid_backstab );
 			xui::checkbox( "direction indicator", aa.direction_indicator );
 
