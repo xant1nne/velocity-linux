@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
+#include <memory>
 namespace velocity::game {
 	namespace {
 		template<class T> std::optional<T> field( std::uintptr_t object, unsigned offset ) { return object && object <= UINTPTR_MAX - offset ? memory::safe_read<T>( object + offset ) : std::nullopt; }
@@ -26,12 +28,48 @@ namespace velocity::game {
 
 		if ( detail == player_frame_detail::full )
 		{
-			const auto name = field<std::uintptr_t>( controller.object, layout.name ).value_or( 0 );
-			result.name = name ? memory::read_string( name, 127 ) : std::string{};
-			for ( auto& ch : result.name ) if ( static_cast<unsigned char>( ch ) < 128 ) ch = char( std::tolower( static_cast<unsigned char>( ch ) ) );
-			const auto money = field<std::uintptr_t>( controller.object, layout.money_services ).value_or( 0 ), items = field<std::uintptr_t>( pawn->object, layout.item_services ).value_or( 0 );
-			result.money = std::clamp( field<int>( money, layout.money ).value_or( 0 ), 0, 10000000 );
-			result.ping = std::clamp( field<int>( controller.object, layout.ping ).value_or( 0 ), 0, 10000 );
+			// Cache slow-changing player metadata (name, money, ping, weapon string) for
+			// 100ms per slot so 240Hz ESP does not repeat string/pointer syscalls every frame.
+			struct cached_player_meta {
+				std::uint32_t controller_handle{ 0xffffffffu };
+				std::uintptr_t controller_obj{ 0 };
+				std::uint32_t pawn_handle{ 0xffffffffu };
+				std::uint32_t weapon_handle{ 0xffffffffu };
+				std::uintptr_t weapon_vdata{ 0 };
+				std::chrono::steady_clock::time_point expires{ };
+				std::string name;
+				int money{ 0 }, ping{ 0 };
+				std::string weapon_name;
+				int max_ammo{ -1 };
+			};
+			static thread_local auto meta_cache_ptr = std::make_unique<std::array<cached_player_meta, 64>>( );
+			auto& meta = ( *meta_cache_ptr )[ controller.handle & 63u ];
+			const auto now = std::chrono::steady_clock::now( );
+			const bool meta_fresh = meta.controller_handle == controller.handle &&
+				meta.controller_obj == controller.object && meta.pawn_handle == *handle && now < meta.expires;
+			if ( meta_fresh )
+			{
+				result.name = meta.name;
+				result.money = meta.money;
+				result.ping = meta.ping;
+			}
+			else
+			{
+				const auto name = field<std::uintptr_t>( controller.object, layout.name ).value_or( 0 );
+				result.name = name ? memory::read_string( name, 127 ) : std::string{};
+				for ( auto& ch : result.name ) if ( static_cast<unsigned char>( ch ) < 128 ) ch = char( std::tolower( static_cast<unsigned char>( ch ) ) );
+				const auto money = field<std::uintptr_t>( controller.object, layout.money_services ).value_or( 0 );
+				result.money = std::clamp( field<int>( money, layout.money ).value_or( 0 ), 0, 10000000 );
+				result.ping = std::clamp( field<int>( controller.object, layout.ping ).value_or( 0 ), 0, 10000 );
+				meta.controller_handle = controller.handle;
+				meta.controller_obj = controller.object;
+				meta.pawn_handle = *handle;
+				meta.name = result.name;
+				meta.money = result.money;
+				meta.ping = result.ping;
+				meta.expires = now + std::chrono::milliseconds( 100 );
+			}
+			const auto items = field<std::uintptr_t>( pawn->object, layout.item_services ).value_or( 0 );
 			result.helmet = field<std::uint8_t>( items, layout.helmet ) == 1; result.defuser = field<std::uint8_t>( items, layout.defuser ) == 1;
 			result.scoped = field<std::uint8_t>( pawn->object, layout.scoped ) == 1; result.defusing = field<std::uint8_t>( pawn->object, layout.defusing ) == 1;
 			const auto flash = field<float>( pawn->object, layout.flash ); result.flashed = flash && std::isfinite( *flash ) && *flash > 0;
@@ -54,15 +92,32 @@ namespace velocity::game {
 			if ( weapon )
 			{
 				const auto data = field<std::uintptr_t>( weapon->object, layout.vdata ).value_or( 0 );
-				const auto label = field<std::uintptr_t>( data, layout.weapon_name ).value_or( 0 );
-				if ( label )
+				if ( meta_fresh && meta.weapon_handle == *active && meta.weapon_vdata == data && !meta.weapon_name.empty( ) )
 				{
-					result.weapon.name = memory::read_string( label, 64 );
-					if ( result.weapon.name.starts_with( "weapon_" ) ) result.weapon.name.erase( 0, 7 );
-					result.weapon.ammo = field<int>( weapon->object, layout.clip ).value_or( -1 ); result.weapon.max_ammo = field<int>( data, layout.max_clip ).value_or( -1 );
+					result.weapon.name = meta.weapon_name;
+					result.weapon.max_ammo = meta.max_ammo;
+					result.weapon.ammo = field<int>( weapon->object, layout.clip ).value_or( -1 );
 					result.weapon.handle = *active;
-					const auto current = entities.by_handle( *active );
-					if ( !current || current->object != weapon->object || field<std::uint32_t>( services, layout.active_weapon ) != active || field<std::uintptr_t>( weapon->object, layout.vdata ) != data ) result.weapon = {};
+				}
+				else
+				{
+					const auto label = field<std::uintptr_t>( data, layout.weapon_name ).value_or( 0 );
+					if ( label )
+					{
+						result.weapon.name = memory::read_string( label, 64 );
+						if ( result.weapon.name.starts_with( "weapon_" ) ) result.weapon.name.erase( 0, 7 );
+						result.weapon.ammo = field<int>( weapon->object, layout.clip ).value_or( -1 ); result.weapon.max_ammo = field<int>( data, layout.max_clip ).value_or( -1 );
+						result.weapon.handle = *active;
+						const auto current = entities.by_handle( *active );
+						if ( !current || current->object != weapon->object || field<std::uint32_t>( services, layout.active_weapon ) != active || field<std::uintptr_t>( weapon->object, layout.vdata ) != data ) result.weapon = {};
+						else
+						{
+							meta.weapon_handle = *active;
+							meta.weapon_vdata = data;
+							meta.weapon_name = result.weapon.name;
+							meta.max_ammo = result.weapon.max_ammo;
+						}
+					}
 				}
 			}
 		}

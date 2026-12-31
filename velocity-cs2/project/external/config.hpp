@@ -1127,8 +1127,37 @@ namespace config {
 			return it->get<int>( );
 		}
 
-		inline void load_fields( const nlohmann::json& fields, int version )
+		inline void load_fields( const nlohmann::json& input_fields, int version )
 		{
+			auto fields = input_fields;
+			const auto key_text = [](std::uint32_t key) {
+				char text[9]{};
+				std::snprintf(text,sizeof(text),"%08x",key);
+				return std::string{text};
+			};
+			// Preserve profiles written before the autostop options were renamed.
+			for (const char* weapon : {"pistol","smg","rifle","shotgun","sniper","lmg"}) {
+				const auto category = std::string{"ragebot - "} + weapon;
+				const auto migrate = [&](const char* old_name, const char* new_name, bool invert) {
+					const auto old_key = key_text(make_key(category,old_name));
+					const auto new_key = key_text(make_key(category,new_name));
+					if (fields.contains(new_key) || !fields.contains(old_key)) return;
+					auto value = fields[old_key];
+					if (invert) {
+						if (!value.is_object() || !value.contains("v") || !value["v"].is_boolean()) return;
+						value["v"] = !value["v"].get<bool>();
+						if (value.contains("b") && value["b"].is_object() && value["b"].contains("m") && value["b"]["m"].is_number_integer()) {
+							auto& mode = value["b"]["m"];
+							if (mode == int(xui::bind_mode::hold_on)) mode = int(xui::bind_mode::hold_off);
+							else if (mode == int(xui::bind_mode::hold_off)) mode = int(xui::bind_mode::hold_on);
+						}
+					}
+					fields[new_key] = std::move(value);
+				};
+				migrate("smart air stop","stop in air",false);
+				migrate("early stop","early",false);
+				migrate("slide accuracy","full stop",true);
+			}
 			// Older profiles retained only the last registered item for each shared key.
 			static const std::unordered_map<std::uint32_t, std::uint32_t> legacy_items{
 				{ make_key( "chams", "chams" ), make_key( "chams items - utility", "chams" ) },

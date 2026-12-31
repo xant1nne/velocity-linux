@@ -63,6 +63,8 @@ namespace features::movement {
 		[[nodiscard]] static math::vector2 movement_from_buttons( std::uintptr_t buttons );
 		std::uintptr_t m_last_buttons{ }, m_last_pressed{ };
 		unsigned m_substep_counter{ };
+		float m_smoothed_yaw{ };
+		bool m_has_smoothed_yaw{ };
 	};
 
 	class fastladder {

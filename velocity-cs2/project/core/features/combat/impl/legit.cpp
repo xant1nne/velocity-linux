@@ -1,3 +1,4 @@
+#include <core/features/combat/autostop.hpp>
 #include <core/features/combat/legit.hpp>
 #include <core/rendering/context.hpp>
 #include <core/features/combat/combat.hpp>
@@ -674,8 +675,13 @@ namespace features::combat {
 		}
 
 		const bool use_silent = config.silent_aim && desired_aim.has_value();
-		const bool want_trigger_stop = trigger && config.trigger_autostop && (target.has_value() || any_nominal_trigger_target) &&
-			local.velocity.length_2d() > weapon.weapon_max_speed * 0.34f;
+		const auto stop_options = autostop::for_weapon(weapon.weapon_type);
+		const bool want_trigger_stop = g_shared.can_shoot(&command,controller.object,false) && autostop::allows_stop(g_shared.can_shoot(&command,controller.object),stop_options) && trigger && config.trigger_autostop && (target.has_value() || any_nominal_trigger_target) &&
+			autostop::needs_stop({local.velocity,weapon.weapon_max_speed,(pawn_flags & 1u) != 0,weapon.is_scoped},
+				stop_options);
+
+		const bool wait_for_stop = config.trigger_autostop && autostop::wait_for_stop(
+			{local.velocity,weapon.weapon_max_speed,(pawn_flags & 1u) != 0,weapon.is_scoped},stop_options);
 
 		const auto apply_anti_preaim = [&]( legit_plan& plan ) {
 			if ( !anti_preaim_active || has_visible_threat || desired_aim || manual_fire || plan.attack || !occluded_angle )
@@ -736,6 +742,14 @@ namespace features::combat {
 			state.pending_target = pending;
 			state.pending_since = time;
 		}
+		if (wait_for_stop)
+		{
+			auto plan = finish(false,desired_aim,use_silent);
+			plan.want_stop = want_trigger_stop;
+			apply_anti_preaim(plan);
+			apply_nospread_if_needed(plan);
+			return report("waiting for full stop",plan);
+		}
 		if ( revolver && !secondary && time - state.pending_since >= config.delay &&
 			!(physical_buttons & (cstypes::command_buttons::in_attack | cstypes::command_buttons::in_second_attack)) &&
 			g_shared.can_shoot(&command, controller.object) )
@@ -748,7 +762,7 @@ namespace features::combat {
 			const std::optional<float> fraction = fraction_offset ? memory::safe_read<float>(weapon.weapon + fraction_offset) : std::nullopt;
 			if ( !tick || !ready || !fraction || !std::isfinite(*fraction) ) return finish(false, desired_aim, use_silent);
 			const bool release = *ready > 0 && ( *tick + 1 > *ready || ( *tick + 1 == *ready && *fraction <= 0.f ) );
-			legit_plan result = finish(release && target.has_value(), desired_aim, use_silent);
+			legit_plan result = finish(release && target.has_value() && !wait_for_stop, desired_aim, use_silent);
 			if ( result.attack && seed_shot_angles ) result.shot_angles = seed_shot_angles;
 			result.cock_revolver = !release;
 			result.want_stop = want_trigger_stop;
@@ -765,7 +779,7 @@ namespace features::combat {
 			return report("aim/no trigger",plan);
 		}
 		constexpr auto attacks = cstypes::command_buttons::in_attack | cstypes::command_buttons::in_second_attack;
-		const bool attack = time - state.pending_since >= config.delay && !(physical_buttons & attacks) &&
+		const bool attack = !wait_for_stop && time - state.pending_since >= config.delay && !(physical_buttons & attacks) &&
 			!(command.buttons.value & attacks) && g_shared.can_shoot(&command, controller.object);
 		legit_plan result = finish(attack, desired_aim, use_silent);
 		if ( result.attack && seed_shot_angles ) result.shot_angles = seed_shot_angles;

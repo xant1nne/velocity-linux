@@ -647,15 +647,12 @@ namespace velocity::game {
 			const auto entities = runtime_entities( );
 			if ( local && binding && entities )
 			{
-				const auto schema = []( const char* owner, const char* field ) {
-					return systems::schemas::try_lookup( owner, fnv1a::runtime_hash( field ) ).value_or( 0 );
-				};
-				const auto alive = schema( "CCSPlayerController", "m_bPawnIsAlive" );
-				const auto name = schema( "CCSPlayerController", "m_sSanitizedPlayerName" );
-				const auto steam = schema( "CBasePlayerController", "m_steamID" );
-				const auto observer_pawn = schema( "CCSPlayerController", "m_hObserverPawn" );
-				const auto observer_services = schema( "C_BasePlayerPawn", "m_pObserverServices" );
-				const auto observer_target = schema( "CPlayer_ObserverServices", "m_hObserverTarget" );
+				static const auto alive = systems::schemas::try_lookup( "CCSPlayerController", fnv1a::runtime_hash( "m_bPawnIsAlive" ) ).value_or( 0 );
+				static const auto name = systems::schemas::try_lookup( "CCSPlayerController", fnv1a::runtime_hash( "m_sSanitizedPlayerName" ) ).value_or( 0 );
+				static const auto steam = systems::schemas::try_lookup( "CBasePlayerController", fnv1a::runtime_hash( "m_steamID" ) ).value_or( 0 );
+				static const auto observer_pawn = systems::schemas::try_lookup( "CCSPlayerController", fnv1a::runtime_hash( "m_hObserverPawn" ) ).value_or( 0 );
+				static const auto observer_services = systems::schemas::try_lookup( "C_BasePlayerPawn", fnv1a::runtime_hash( "m_pObserverServices" ) ).value_or( 0 );
+				static const auto observer_target = systems::schemas::try_lookup( "CPlayer_ObserverServices", fnv1a::runtime_hash( "m_hObserverTarget" ) ).value_or( 0 );
 				const spectator_layout layout{ binding->controller_vtable,
 											   binding->pawn_vtable,
 											   binding->pawn_handle,
@@ -728,15 +725,20 @@ namespace velocity::game {
 		if ( !visual_client ) visual_client = memory::find_module( "libclient.so" );
 		if ( visual_client ) if ( const auto live = runtime_entities( ) ) update_world_items( *live, visual_client->base );
 		if ( const auto live = runtime_entities( ) ) update_runtime_projectiles( *live );
+		if ( !settings::g_esp.m_player.m_overlay[ 0 ].enabled.value &&
+			 !settings::g_esp.m_player.m_overlay[ 1 ].enabled.value )
+		{
+			return;
+		}
 		const auto entities = runtime_entities( );
 		const auto layout = current_player_bindings( );
 		if ( !entities || !layout ) return;
 		frames.reserve( 64 );
-		for ( int i = 1; i <= 64; ++i )
+		const auto slots = entities->player_slots( );
+		for ( const auto& controller : slots )
 		{
-			const auto controller = entities->by_index( i );
-			if ( !controller ) continue;
-			auto frame = read_player_frame( *entities, *controller, *layout );
+			if ( !controller.object ) continue;
+			auto frame = read_player_frame( *entities, controller, *layout );
 			if ( !frame || frame->pawn == local->view_pawn( ) || frame->pawn == local->pawn_handle ) continue;
 			frame->visible = player_visible( frame->controller, frame->pawn, local->view_pawn( ) );
 			frames.push_back( std::move( *frame ) );

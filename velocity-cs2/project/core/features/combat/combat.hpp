@@ -1,4 +1,6 @@
 #pragma once
+#include <core/features/combat/hitchance.hpp>
+#include <core/features/combat/autostop.hpp>
 #include <core/features/combat/shot_angles.hpp>
 
 #include <core/systems/entities.hpp>
@@ -58,12 +60,27 @@ namespace features::combat {
 				bool was_valid{ false };
 				bool is_applied{ false };
 				bool extrapolated{ false };
-				// Set when the entity teleports >64u on the same scene node (LC break),
+				// Set when the entity moves >64u..512u on the same scene node (LC break),
 				// preserving previous kinematics across the stale-record flush.
 				bool broke_lc{ false };
+				// Set on true spawn/map teleport (>512u jump) where extrapolation must not run.
+				bool teleported{ false };
 				bool has_prev_kinematics{ false };
 				math::vector3 prev_velocity{ };
 				float prev_sim_time{ 0.0f };
+				// Exact CS2 render/interpolation clock captured alongside bone_cache so
+				// backtrack restores the identical pose the client aimed at.
+				struct captured_render_clock {
+					bool valid{ false };
+					int render_tick{ 0 };
+					float render_frac{ 0.f };
+					bool has_render_tick{ false };
+					bool has_render_frac{ false };
+					std::optional<proto::interpolation_info_cl> cl_interp;
+					std::optional<proto::interpolation_info> sv_interp0;
+					std::optional<proto::interpolation_info> sv_interp1;
+				};
+				captured_render_clock render_clock{ };
 				// Refreshed from a non-dormant pawn in this command callback.
 				// Its network simulation time can stop advancing while it stands still.
 				bool current_pose{ false };
@@ -92,7 +109,7 @@ namespace features::combat {
 			};
 
 			// Call run and record accessors only from the command callback.
-			void run( );
+			void run( const velocity::game::native_command* cmd = nullptr );
 
 			[[nodiscard]] record* get_oldest_valid( std::uintptr_t pawn );
 			[[nodiscard]] record* get_oldest_was_valid( std::uintptr_t pawn );
@@ -250,7 +267,7 @@ namespace features::combat {
 		[[nodiscard]] math::vector2 calculate_spread( int seed, float accuracy, float spread, float recoil_index, int item_def_idx, int num_bullets ) const;
 		[[nodiscard]] math::vector3 get_aim_punch( std::uintptr_t local_pawn ) const;
 		// nullopt means the estimate is unavailable, not a measured 0% chance.
-		[[nodiscard]] std::optional<float> calculate_hitchance( const math::vector3& shoot_position, const math::vector3& aim_angle, const velocity::game::hitbox_entry& hitbox, const velocity::game::bone_data& bone, float inaccuracy, float spread, int samples = 256 ) const;
+		[[nodiscard]] std::optional<float> calculate_hitchance( const math::vector3& shoot_position, const math::vector3& aim_angle, const velocity::game::hitbox_entry& hitbox, const velocity::game::bone_data& bone, float inaccuracy, float spread, int samples = hitchance::samples ) const;
 		[[nodiscard]] std::optional<math::vector3> find_spread_correction( const math::vector3& aim_angle, int tick, const math::vector3& punch ) const;
 		[[nodiscard]] std::optional<math::vector3> find_spread_correction( const math::vector3& aim_angle, int tick, float inaccuracy, float spread, float recoil, const std::optional<math::vector3>& punch = {} ) const;
 		[[nodiscard]] math::vector3 get_eye_position( std::uintptr_t local_pawn ) const;
@@ -315,6 +332,7 @@ namespace features::combat {
 			math::vector3 velocity{ };
 
 			float predicted_inaccuracy{ 0.0f };
+			float mp_inaccuracy{ 0.0f };
 			float standing_eye_delta{ 0.0f };
 			float spread{ 0.0f };
 
@@ -324,10 +342,6 @@ namespace features::combat {
 			bool is_scoped{ false };
 		};
 
-		struct stop_prediction {
-			math::vector3 eye{ };
-			float inaccuracy{ 0.0f };
-		};
 
 		struct candidate {
 			std::uintptr_t pawn{ 0 };
@@ -355,6 +369,7 @@ namespace features::combat {
 			velocity::game::hitbox_entry hitbox{ };
 			bool is_center{ false };
 			bool penetrated{ false };
+			bool pre_traced_direct{ false };
 			bool is_backstab{ false };
 			std::size_t geometry_index{};
 			int attack_type{ 0 };
@@ -369,6 +384,7 @@ namespace features::combat {
 			scan_hit hit{ };
 			std::uintptr_t weapon{};
 			float hitchance{ 0.0f };
+			float eval_inaccuracy{ -1.0f };
 			float score{ 0.0f };
 			shot_rank rank{};
 			std::optional<shot_probability> evaluation;
@@ -388,8 +404,8 @@ namespace features::combat {
 		};
 
 		[[nodiscard]] aim_context build_context( velocity::game::native_command* cmd, const velocity::game::local_player& local ) const;
-		[[nodiscard]] std::optional<stop_prediction> predict_stop( const aim_context& ctx, const math::vector3& current_eye, const velocity::game::local_player& local ) const;
-		[[nodiscard]] std::vector<candidate> gather_candidates( const velocity::game::local_player& local, float max_distance_sq = 0.0f ) const;
+		[[nodiscard]] std::optional<autostop::stop_prediction> predict_stop( const aim_context& ctx, const math::vector3& current_eye, const velocity::game::local_player& local ) const;
+		[[nodiscard]] std::vector<candidate> gather_candidates( const velocity::game::local_player& local, float max_distance_sq = 0.0f, const aim_context* ctx = nullptr ) const;
 
 		void run_gun( velocity::game::native_command* cmd, const aim_context& ctx, const velocity::game::local_player& local, bool allow_fire = true );
 		void run_taser( velocity::game::native_command* cmd, const aim_context& ctx, const velocity::game::local_player& local );
@@ -415,7 +431,7 @@ namespace features::combat {
 		bool fire_gun( velocity::game::native_command* cmd, const target& tgt, bool force_available, const math::vector3& shoot_eye, const velocity::game::local_player& local, bool allow_fire = true );
 		void fire_melee( velocity::game::native_command* cmd, const target& tgt, const velocity::game::local_player& local );
 
-		[[nodiscard]] std::vector<math::vector3> generate_multipoints( const velocity::game::hitbox_entry& hitbox, const math::vector3& center, const math::quaternion& bone_rot, float pointscale, const math::vector3& shoot_pos, float inaccuracy ) const;
+		[[nodiscard]] std::vector<math::vector3> generate_multipoints( const velocity::game::hitbox_entry& hitbox, const math::vector3& center, const math::quaternion& bone_rot, float pointscale, const math::vector3& shoot_pos, float inaccuracy, bool compact = false ) const;
 		[[nodiscard]] bool should_stop_movement( const aim_context& ctx ) const;
 		[[nodiscard]] float get_min_damage( const settings::combat::ragebot::weapon_group& config, int target_health, bool override_active ) const;
 		[[nodiscard]] float get_knife_damage( float raw, int armor, float armor_ratio ) const;
@@ -433,6 +449,15 @@ namespace features::combat {
 
 		shot_decision m_decision{shot_decision::idle};
 		mutable int m_unavailable_samples{};
+		mutable float m_diag_best_hc{};
+		mutable float m_diag_required_hc{};
+		mutable float m_diag_inacc{};
+		mutable float m_diag_speed{};
+		mutable int m_diag_ranked{};
+		mutable int m_diag_world_evals{};
+		mutable int m_diag_seed_rejects{};
+		mutable int m_diag_geometry_evals{};
+		mutable int m_diag_pilot_rejects{};
 		velocity::game::trace_line_batch* m_scan_line_batch{};
 		std::optional<velocity::game::native_bullet_context> m_scan_native_trace;
 		std::uintptr_t m_scan_shooter{};

@@ -104,6 +104,16 @@ namespace features::combat {
 			if ( obstruction && !penetrated && context && context->record && context->record->current_pose &&
 				context->record->pawn_handle && target )
 			{
+				// Fast reject before expensive native bullet penetration: CS2 cannot
+				// penetrate past 3000u, with zero penetration power, or through impenetrable materials.
+				if ( m_weapon_data.penetration <= 0.f || ( trace->end - start ).length_sqr( ) > 3000.f * 3000.f )
+					return 0.f;
+				if ( !trace->all_solid )
+				{
+					if ( const auto entry = velocity::game::read_ballistic_surface( trace->surface );
+						 entry && entry->penetration < .1f )
+						return 0.f;
+				}
 				// Extend the native bullet ray to full weapon range along the aimed
 				// direction instead of stopping at the approximated capsule surface,
 				// which otherwise causes short-stop misses through walls.
@@ -227,6 +237,7 @@ namespace features::combat {
 			shape.position=bone.position; shape.mins=box.mins; shape.maxs=box.maxs;
 			shape.radius=box.radius; shape.index=box.index;
 			shape.inverse=rotation; shape.inverse.x=-rotation.x; shape.inverse.y=-rotation.y; shape.inverse.z=-rotation.z;
+			shape.finalize();
 
 			math::vector3 low{
 				std::min(shape.start.x,shape.end.x)-shape.radius,
@@ -334,11 +345,12 @@ namespace features::combat {
 		float closest_hitbox_fraction = 1.0f;
 
 		if (ctx.geometry_count<=0 || ctx.geometry_count>20) return {};
+		const ray_segment ray( start, delta );
 		float bounds_fraction = 1.f;
-		if ( ctx.has_bounds && !segment_box(start,delta,ctx.bounds_min,ctx.bounds_max,bounds_fraction) ) return out;
+		if ( ctx.has_bounds && !segment_box_fast( ray, ctx.bounds_min, ctx.bounds_max, 1.0, bounds_fraction ) ) return out;
 		for (int i=0;i<ctx.geometry_count;++i) {
 			float fraction=1.f;
-			if (ctx.geometry[i].intersect(start,delta,fraction) && fraction<=closest_hitbox_fraction) {
+			if (ctx.geometry[i].intersect_fast(ray, closest_hitbox_fraction, fraction) && fraction<=closest_hitbox_fraction) {
 				closest_hitbox_fraction=fraction; actual_hitbox=ctx.geometry[i].index;
 			}
 		}
@@ -579,9 +591,30 @@ namespace features::combat {
 		is_applied = false;
 	}
 
-	void shared::lagcomp::run( )
+	void shared::lagcomp::run( const velocity::game::native_command* cmd )
 	{
 		if ( !velocity::game::combat_bindings_ready( ) ) return;
+
+		record::captured_render_clock frame_clock{ };
+		if ( cmd )
+		{
+			const int hcount = cmd->message.input_history_size( );
+			if ( hcount > 0 && hcount <= 4096 && velocity::game::repeated_valid( cmd->message.m_input_history ) )
+			{
+				const auto* entry = const_cast<velocity::game::native_command*>( cmd )->message.mutable_input_history( hcount - 1 );
+				if ( entry && entry->has_render_tick_count( ) && entry->m_render_tick_count > 0 )
+				{
+					frame_clock.valid = true;
+					frame_clock.render_tick = entry->m_render_tick_count;
+					frame_clock.render_frac = entry->m_render_tick_fraction;
+					frame_clock.has_render_tick = entry->has_render_tick_count( );
+					frame_clock.has_render_frac = entry->has_render_tick_fraction( );
+					if ( entry->has_cl_interp( ) && entry->cl_interp( ) ) frame_clock.cl_interp = *entry->cl_interp( );
+					if ( entry->has_sv_interp0( ) && entry->sv_interp0( ) ) frame_clock.sv_interp0 = *entry->sv_interp0( );
+					if ( entry->has_sv_interp1( ) && entry->sv_interp1( ) ) frame_clock.sv_interp1 = *entry->sv_interp1( );
+				}
+			}
+		}
 
 		const auto local = velocity::game::latest_local_player( );
 		if ( !local || !local->alive( ) )
@@ -603,11 +636,10 @@ namespace features::combat {
 		}
 
 		std::vector<velocity::game::entity_record> active;
-		for ( int index = 1; index <= 64; ++index )
+		active.reserve( 16 );
+		const auto slots = entities->player_slots( );
+		for ( const auto& r : slots )
 		{
-			const auto controller = entities->by_index( index );
-			if ( !controller ) continue;
-			const auto& r = *controller;
 			if ( !r.object || r.handle == local->controller_handle )
 			{
 				continue;
@@ -653,17 +685,26 @@ namespace features::combat {
 				records.front( ).origin, rec.origin, records.front( ).simulation_time, rec.simulation_time ) )
 			{
 				const auto& prev = records.front( );
-				if ( prev.game_scene_node == rec.game_scene_node && rec.simulation_time >= prev.simulation_time &&
-					 ( rec.origin - prev.origin ).length_sqr( ) > 4096.f )
+				if ( prev.game_scene_node == rec.game_scene_node && rec.simulation_time >= prev.simulation_time )
 				{
-					rec.broke_lc = true;
-					rec.has_prev_kinematics = true;
-					rec.prev_velocity = prev.velocity;
-					rec.prev_sim_time = prev.simulation_time;
+					const float delta_sq = ( rec.origin - prev.origin ).length_sqr( );
+					if ( delta_sq > 512.f * 512.f )
+					{
+						// True spawn/map teleport — never extrapolate across it.
+						rec.teleported = true;
+					}
+					else if ( delta_sq > 4096.f )
+					{
+						rec.broke_lc = true;
+						rec.has_prev_kinematics = true;
+						rec.prev_velocity = prev.velocity;
+						rec.prev_sim_time = prev.simulation_time;
+					}
 				}
 				records.clear( );
 			}
 			rec.pawn_handle = pawn.handle;
+			rec.render_clock = frame_clock;
 			if ( records.empty() || rec.simulation_time != records.front().simulation_time )
 			{
 				rec.received_time = local->current_time;
@@ -998,7 +1039,7 @@ namespace features::combat {
 		if ( !std::isfinite( m_ctx.range ) || m_ctx.range <= 0.f || m_ctx.range > 32768.f ) return {};
 		const bool no_spread = velocity::game::latest_convars( ).weapon_accuracy_nospread.value_or( false ) ||
 			( inaccuracy == 0.f && spread == 0.f );
-		samples = no_spread ? 1 : std::min( samples, 256 );
+		samples = no_spread ? 1 : std::min( samples, hitchance::samples );
 		const auto capsule_start = bone.rotation.rotate_vector( hitbox.mins ) + bone.position;
 		const auto capsule_end = bone.rotation.rotate_vector( hitbox.maxs ) + bone.position;
 
@@ -1010,7 +1051,7 @@ namespace features::combat {
 				if ( no_spread ) {
 					velocity::game::spread_pattern zero; zero.count=m_ctx.num_bullets; return zero;
 				}
-				return calculate_pattern(sample,inaccuracy,spread,m_ctx.recoil_index,m_ctx.item_def_idx,m_ctx.num_bullets);
+				return calculate_pattern(sample*hitchance::seed_stride,inaccuracy,spread,m_ctx.recoil_index,m_ctx.item_def_idx,m_ctx.num_bullets);
 			},
 			[&](int, int, const math::vector2& offset) -> std::optional<float> {
 				const auto direction=(forward+left*offset.x+up*offset.y).normalized();
@@ -1187,7 +1228,7 @@ namespace features::combat {
 		if ( rec.current_pose || rec.extrapolated ) return;
 		constexpr float tick_interval = 0.015625f;
 		const auto time = split_record_time(rec.simulation_time, tick_interval);
-		if ( !time ) return;
+		if ( !time && !rec.render_clock.valid ) return;
 
 		math::vector3 head_pos{};
 		const auto hitboxes = velocity::game::query_hitboxes( rec.game_scene_node );
@@ -1195,7 +1236,36 @@ namespace features::combat {
 		const bool have_head = head != hitboxes.end() && head->bone >= 0 && head->bone < rec.bone_count;
 		if ( have_head ) head_pos = rec.bones[head->bone].position;
 
-		write_record_time( entry, *time );
+		if ( rec.render_clock.valid )
+		{
+			// Restore the exact render/interp clock that produced rec.bones instead of
+			// stamping m_flSimulationTime + 1 with wiped sv_interp (which drifts 1-2 ticks
+			// ahead of the interpolated bone_cache captured on packet arrival).
+			if ( rec.render_clock.has_render_tick ) entry.set_render_tick_count( rec.render_clock.render_tick );
+			if ( rec.render_clock.has_render_frac ) entry.set_render_tick_fraction( rec.render_clock.render_frac );
+			if ( rec.render_clock.cl_interp && entry.mutable_cl_interp( ) )
+				*entry.mutable_cl_interp( ) = *rec.render_clock.cl_interp;
+			else if ( entry.has_cl_interp( ) && entry.mutable_cl_interp( ) )
+				entry.mutable_cl_interp( )->set_frac( 0.f );
+			if ( rec.render_clock.sv_interp0 && entry.mutable_sv_interp0( ) )
+				*entry.mutable_sv_interp0( ) = *rec.render_clock.sv_interp0;
+			else if ( entry.has_sv_interp0( ) && entry.mutable_sv_interp0( ) ) {
+				entry.mutable_sv_interp0( )->set_src_tick( -1 );
+				entry.mutable_sv_interp0( )->set_dst_tick( -1 );
+				entry.mutable_sv_interp0( )->set_frac( 0.f );
+			}
+			if ( rec.render_clock.sv_interp1 && entry.has_sv_interp1( ) && entry.mutable_sv_interp1( ) )
+				*entry.mutable_sv_interp1( ) = *rec.render_clock.sv_interp1;
+			else if ( entry.has_sv_interp1( ) && entry.mutable_sv_interp1( ) ) {
+				entry.mutable_sv_interp1( )->set_src_tick( -1 );
+				entry.mutable_sv_interp1( )->set_dst_tick( -1 );
+				entry.mutable_sv_interp1( )->set_frac( 0.f );
+			}
+		}
+		else if ( time )
+		{
+			write_record_time( entry, *time );
+		}
 
 		if ( target_ent_index > 0 ) entry.set_target_ent_index( target_ent_index );
 

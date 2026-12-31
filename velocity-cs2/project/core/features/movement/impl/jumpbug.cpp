@@ -49,6 +49,8 @@ namespace features::movement {
 			const auto contact=query(start,end,path.mins,path.maxs,context);
 			if (!contact || contact->all_solid || !std::isfinite(contact->fraction)) return false;
 			if (contact->hit || contact->fraction<1.f) {
+				// Never steal a current-tick landing from bhop if on_create_move declined it.
+				if (i==1) return false;
 				found_contact=flat_contact(contact,path.standable_normal);
 				break;
 			}
@@ -118,10 +120,15 @@ namespace features::movement {
 		const float drop=path.origin.z-result->end.z;
 		const auto impact=falling_time(drop,path.velocity.z,path.gravity);
 		const auto earliest=falling_time(std::max(0.f,drop-2.f),path.velocity.z,path.gravity);
-		if (!impact || !earliest || *impact>tick) return false;
+		// Allow triggering on the tick where we enter the 2-unit ground snap band
+		// (*earliest < tick) even if exact impact is slightly past tick end; this
+		// eliminates the < 1/64 tick dead zone on the following tick.
+		if (!impact || !earliest || *earliest >= tick) return false;
 		const auto release=jumpbug_release_fraction(*earliest/tick,*impact/tick);
 		if (!release) return false;
 		const float release_at=*release;
+		// Cannot crouch and uncrouch at the exact same timestamp 0.f; let bhop handle it.
+		if (!native_crouched && release_at <= 0.f) return false;
 		const bool restore_duck = (physical_buttons & 4) != 0 && release_at + tick < 1.f;
 
 		auto& base = *proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
@@ -135,8 +142,10 @@ namespace features::movement {
 		const auto add=[&](std::uint64_t button,bool pressed,float when) {
 			auto& step=steps[count++]; step.set_button(button); step.set_pressed(pressed); step.set_when(when);
 		};
-		add(2,false,0.f);
-		if (!native_crouched) add(4,true,0.f);
+		if (release_at > 0.f) {
+			add(2,false,0.f);
+			if (!native_crouched) add(4,true,0.f);
+		}
 		add(2,true,release_at);
 		add(4,false,release_at);
 		// Plaguecheat 0x53c219: never leave IN_JUMP held in base buttons after the

@@ -10,14 +10,15 @@
 
 namespace features::combat::antiaim_logic {
 	enum class pitch_mode { none, down, up };
+	enum class jitter_mode { off, center, offset, random, three_way };
 	struct opponent {
 		math::vector3 eye{}, forward{};
 		bool valid{}, knife{}, visible{};
 	};
 	struct options {
 		pitch_mode pitch{pitch_mode::none};
-		bool at_target{}, avoid_backstab{}, compensate_roll{};
-		float custom_yaw{};
+		bool at_target{}, avoid_backstab{}, compensate_roll{}, manual_back{};
+		float custom_yaw{}, jitter_delta{};
 		std::optional<float> spin_yaw;
 		int manual_side{};
 		std::optional<float> cover_yaw;
@@ -25,6 +26,34 @@ namespace features::combat::antiaim_logic {
 	struct result { math::vector3 angles{}; float indicator_yaw{}; };
 	struct surface_sample { float penetration{}, damage{ .16f }; std::uint16_t material{}; };
 	inline float normalize_yaw(float yaw) { return std::remainder(yaw, 360.f); }
+	// Deterministic per-tick jitter offset so prediction replays stay stable.
+	inline float jitter_offset( jitter_mode mode, float range, std::uint64_t step )
+	{
+		if ( mode == jitter_mode::off || !std::isfinite( range ) ) return 0.f;
+		const float clamped = std::clamp( range, -180.f, 180.f );
+		if ( std::abs( clamped ) <= 1e-4f ) return 0.f;
+		switch ( mode )
+		{
+		case jitter_mode::center:
+			return ( step & 1ull ) ? ( clamped * 0.5f ) : ( -clamped * 0.5f );
+		case jitter_mode::offset:
+			return ( step & 1ull ) ? clamped : 0.f;
+		case jitter_mode::three_way: {
+			const auto phase = step % 3ull;
+			return phase == 0ull ? ( -clamped * 0.5f ) : phase == 1ull ? 0.f : ( clamped * 0.5f );
+		}
+		case jitter_mode::random: {
+			std::uint64_t x = step ^ 0x9e3779b97f4a7c15ull;
+			x = ( x ^ ( x >> 30 ) ) * 0xbf58476d1ce4e5b9ull;
+			x = ( x ^ ( x >> 27 ) ) * 0x94d049bb133111ebull;
+			x ^= ( x >> 31 );
+			const float unit = float( x & 0xffffffu ) / float( 0xffffffu ); // [0, 1]
+			return ( unit - 0.5f ) * clamped;
+		}
+		default:
+			return 0.f;
+		}
+	}
 	// Use simulation time, so prediction replay does not advance the phase.
 	inline std::optional<float> spin_angle( double time, float degrees_per_second )
 	{
@@ -226,7 +255,9 @@ namespace features::combat::antiaim_logic {
 		if (knife_yaw) { out.indicator_yaw=normalize_yaw(*knife_yaw); out.angles.y=out.indicator_yaw; return out; }
 		float yaw = cfg.spin_yaw.value_or( cfg.at_target ? threat_yaw.value_or(view.y-180.f) : view.y+cfg.custom_yaw );
 		if ( cfg.manual_side ) yaw += std::clamp( cfg.manual_side, -1, 1 ) * 90.f;
+		else if ( cfg.manual_back ) yaw = view.y + 180.f;
 		else if ( cfg.cover_yaw ) yaw = *cfg.cover_yaw;
+		if ( !cfg.spin_yaw && std::isfinite( cfg.jitter_delta ) ) yaw += cfg.jitter_delta;
 		out.indicator_yaw=normalize_yaw(yaw);
 		out.angles.y = applied_yaw( yaw, cfg.compensate_roll );
 		return out;

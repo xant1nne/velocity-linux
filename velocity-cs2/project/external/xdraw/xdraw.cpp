@@ -1984,19 +1984,36 @@ namespace xdraw {
 		data.Valid = true;
 		data.DisplaySize = { float( detail::g.width ), float( detail::g.height ) };
 		data.FramebufferScale = { 1, 1 };
-		std::vector<std::unique_ptr<ImDrawList>> storage;
+		// Reuse persistent ImDrawList buffers across frames to eliminate per-frame heap churn.
+		static thread_local auto pool_ptr = std::make_unique<std::vector<std::unique_ptr<ImDrawList>>>( );
+		auto& pool = *pool_ptr;
+		std::size_t pool_used = 0;
+		auto acquire_list = [ & ]( ) -> ImDrawList* {
+			ImDrawListSharedData* shared = ImGui::GetDrawListSharedData( );
+			if ( pool_used >= pool.size( ) )
+			{
+				pool.push_back( std::make_unique<ImDrawList>( shared ) );
+			}
+			auto* list = pool[ pool_used++ ].get( );
+			list->_Data = shared;
+			list->VtxBuffer.Size = 0;
+			list->IdxBuffer.Size = 0;
+			list->CmdBuffer.Size = 0;
+			list->Flags = shared ? shared->InitialFlags : ImDrawListFlags_None;
+			return list;
+		};
 		auto append = [ & ]( const draw_list* source, bool panels = true ) {
 			if ( source->indices.empty( ) )
 			{
 				return;
 			}
-			auto dest = std::make_unique<ImDrawList>( ImGui::GetDrawListSharedData( ) );
-			dest->VtxBuffer.resize( source->vertices.size( ) );
-			dest->IdxBuffer.resize( source->indices.size( ) );
+			auto* dest = acquire_list( );
+			dest->VtxBuffer.resize( static_cast<int>( source->vertices.size( ) ) );
+			dest->IdxBuffer.resize( static_cast<int>( source->indices.size( ) ) );
 			for ( size_t i = 0; i < source->vertices.size( ); i++ )
 			{
 				const auto& v = source->vertices[ i ];
-				dest->VtxBuffer[ i ] = { { v.pos[ 0 ], v.pos[ 1 ] }, { v.uv[ 0 ], v.uv[ 1 ] }, v.col.val };
+				dest->VtxBuffer[ static_cast<int>( i ) ] = { { v.pos[ 0 ], v.pos[ 1 ] }, { v.uv[ 0 ], v.uv[ 1 ] }, v.col.val };
 			}
 
 			std::memcpy( dest->IdxBuffer.Data, source->indices.data( ), source->indices.size( ) * sizeof( uint32_t ) );
@@ -2028,21 +2045,19 @@ namespace xdraw {
 								 : ImVec4( 0, 0, data.DisplaySize.x, data.DisplaySize.y );
 				dest->CmdBuffer.push_back( c );
 			}
-			data.CmdLists.push_back( dest.get( ) );
+			data.CmdLists.push_back( dest );
 			data.CmdListsCount = data.CmdLists.Size;
 			data.TotalVtxCount += dest->VtxBuffer.Size;
 			data.TotalIdxCount += dest->IdxBuffer.Size;
-			storage.push_back( std::move( dest ) );
 		};
 		auto callback = [ & ]( ImDrawCallback function, void* user ) {
-			auto dest = std::make_unique<ImDrawList>( ImGui::GetDrawListSharedData( ) );
+			auto* dest = acquire_list( );
 			ImDrawCmd marker{ };
 			marker.UserCallback = function;
 			marker.UserCallbackData = user;
 			dest->CmdBuffer.push_back( marker );
-			data.CmdLists.push_back( dest.get( ) );
+			data.CmdLists.push_back( dest );
 			data.CmdListsCount = data.CmdLists.Size;
-			storage.push_back( std::move( dest ) );
 		};
 		const bool has_glow =
 			std::ranges::any_of( detail::g.glow_lists, []( const auto& list ) { return !list.indices.empty( ); } );

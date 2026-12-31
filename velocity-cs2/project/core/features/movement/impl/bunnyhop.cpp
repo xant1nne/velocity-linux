@@ -22,11 +22,80 @@ namespace features::movement {
 		}
 		constexpr auto probes = 4;
 		constexpr auto interval = 1.f / 64.f;
+		constexpr auto upward_ground_limit = 140.f;
+		constexpr auto min_surf_normal_z = 0.05f;
 		const auto position_at = [ & ]( float time ) {
 			auto position = path.origin + path.velocity * time;
 			position.z -= .5f * path.gravity * time * time;
 			return position;
 		};
+		const auto valid_standable = [ & ]( const velocity::game::trace_result& r, float frac, bool is_probe,
+											math::vector3& out_clipped ) -> bool {
+			if ( r.all_solid || r.fraction < 0.f || r.fraction >= 1.f || !std::isfinite( r.fraction ) ||
+				 !finite( r.normal ) || r.normal.length_sqr( ) > 1.01f )
+			{
+				return false;
+			}
+			auto vel = path.velocity;
+			vel.z -= path.gravity * interval * frac;
+			if ( r.normal.z < path.standable_normal || vel.dot( r.normal ) >= 0.f )
+			{
+				return false;
+			}
+			if ( is_probe && vel.z > upward_ground_limit )
+			{
+				return false;
+			}
+			out_clipped = vel - r.normal * vel.dot( r.normal );
+			return true;
+		};
+		const auto make_surf_contact = [ & ]( const velocity::game::trace_result& r, float frac, bool is_probe,
+											  float max_dot ) -> std::optional<movement_contact> {
+			if ( r.all_solid || r.fraction < 0.f || r.fraction >= 1.f || !std::isfinite( r.fraction ) ||
+				 !finite( r.normal ) || r.normal.length_sqr( ) > 1.01f )
+			{
+				return { };
+			}
+			if ( r.normal.z < min_surf_normal_z || r.normal.z >= path.standable_normal )
+			{
+				return { };
+			}
+			auto vel = path.velocity;
+			vel.z -= path.gravity * interval * frac;
+			const float into = vel.dot( r.normal );
+			if ( into > max_dot )
+			{
+				return { };
+			}
+			const auto clipped = into < 0.f ? ( vel - r.normal * into ) : vel;
+			// For probe-detected surf ramps (already skimming near the ramp face), report
+			// fraction=0.f so airstrafe steers into the ramp from the first subtick instead
+			// of waiting until tick end.
+			const float contact_frac = is_probe ? 0.f : std::clamp( std::ceil( frac * 64.f ) / 64.f, 0.f, 63.f / 64.f );
+			return movement_contact{ contact_frac, r.normal, clipped, true, is_probe };
+		};
+		// Check if already within the 2.0u ground-snap band at tick start (t = 0).
+		std::optional<movement_contact> surf_candidate;
+		if ( path.velocity.z <= upward_ground_limit )
+		{
+			if ( const auto start_probe =
+					 query( path.origin, path.origin - math::vector3{ 0, 0, 2 }, path.mins, path.maxs, context ) )
+			{
+				math::vector3 clipped{ };
+				if ( valid_standable( *start_probe, 0.f, true, clipped ) )
+				{
+					// Only fire at 0.f if comfortably inside the 2.0u band (<= 1.5u),
+					// otherwise step 1/64 in so tiny origin jitter never misses FL_ONGROUND.
+					const float start_frac = start_probe->fraction <= 0.75f ? 0.f : ( 1.f / 64.f );
+					return movement_contact{ start_frac, start_probe->normal, clipped,
+											 start_probe->normal.z < .999f && clipped.z > upward_ground_limit, true };
+				}
+				if ( auto surf = make_surf_contact( *start_probe, 0.f, true, 35.f ) )
+				{
+					surf_candidate = surf;
+				}
+			}
+		}
 		std::optional<movement_contact> ground_candidate;
 		for ( int i = 0; i < probes; ++i )
 		{
@@ -61,23 +130,77 @@ namespace features::movement {
 			{
 				return { };
 			}
-			const auto fraction = ( float( i ) + ( ground_probe ? 1.f : result->fraction ) ) / probes;
+			float fraction = ( float( i ) + ( ground_probe ? 1.f : result->fraction ) ) / probes;
+			auto best_normal = result->normal;
 			auto velocity = path.velocity;
 			velocity.z -= path.gravity * interval * fraction;
-			if ( result->normal.z < path.standable_normal || velocity.dot( result->normal ) >= 0 )
+			if ( best_normal.z < path.standable_normal )
 			{
-				return { };
+				// Non-standable surf ramp (0.05 <= normal.z < sv_standable_normal):
+				// expose with sliding_uphill=true so airstrafe steers into the ramp
+				// while bhop ignores it.
+				if ( auto surf = make_surf_contact( *result, fraction, ground_probe, ground_probe ? 35.f : 0.f ) )
+				{
+					if ( !ground_probe )
+					{
+						return surf;
+					}
+					if ( !surf_candidate )
+					{
+						surf_candidate = surf;
+					}
+					continue;
+				}
+				if ( !ground_probe )
+				{
+					return surf_candidate;
+				}
+				continue;
 			}
-			constexpr auto upward_ground_limit = 140.f;
+			if ( velocity.dot( best_normal ) >= 0 )
+			{
+				return surf_candidate;
+			}
 			if ( ground_probe && velocity.z > upward_ground_limit )
 			{
 				continue;
 			}
-			const auto clipped = velocity - result->normal * velocity.dot( result->normal );
-			const movement_contact contact{ std::clamp( std::ceil( fraction * 64.f ) / 64.f, 1.f / 64.f, 1.f ),
-											result->normal, clipped,
-											result->normal.z < .999f && clipped.z > upward_ground_limit, ground_probe };
-			if ( !ground_probe || result->normal.z >= .999f )
+			// Refine the exact entry into the 2.0u ground-snap band down to 1/64 tick
+			// (4 bisection steps on a 1/4-tick quarter) so jump triggers on the first
+			// valid subtick before WalkMove friction can apply.
+			float lo = float( i ) / probes;
+			float hi = fraction;
+			auto best_clipped = velocity - best_normal * velocity.dot( best_normal );
+			bool refined_probe = ground_probe;
+			for ( int b = 0; b < 4; ++b )
+			{
+				const float mid = .5f * ( lo + hi );
+				const auto p = position_at( mid * interval );
+				const auto probe = query( p, p - math::vector3{ 0, 0, 2 }, path.mins, path.maxs, context );
+				math::vector3 clipped{ };
+				if ( probe && valid_standable( *probe, mid, true, clipped ) )
+				{
+					hi = mid;
+					best_normal = probe->normal;
+					best_clipped = clipped;
+					refined_probe = true;
+				}
+				else
+				{
+					lo = mid;
+				}
+			}
+			// Step 1/64 deeper inside the 2.0u band so minor prediction/slope jitter
+			// never fires IN_JUMP in midair right above 2.0u, while still firing well
+			// before ground friction. Never emit >= 1.f from a ground_probe.
+			const float base_q = std::ceil( hi * 64.f ) / 64.f;
+			const float quantized = refined_probe && base_q < ( 63.f / 64.f )
+				? std::clamp( base_q + ( 1.f / 64.f ), 1.f / 64.f, 63.f / 64.f )
+				: std::clamp( base_q, 0.f, 1.f );
+			const movement_contact contact{ quantized, best_normal, best_clipped,
+											best_normal.z < .999f && best_clipped.z > upward_ground_limit,
+											refined_probe };
+			if ( !ground_probe || best_normal.z >= .999f )
 			{
 				return contact;
 			}
@@ -86,7 +209,23 @@ namespace features::movement {
 				ground_candidate = contact;
 			}
 		}
-		return ground_candidate;
+		if ( ground_candidate )
+		{
+			return ground_candidate;
+		}
+		if ( !surf_candidate )
+		{
+			// Catch steep surf ramps when skimming 2-6u above/beside the ramp face.
+			if ( const auto ramp_probe =
+					 query( path.origin, path.origin - math::vector3{ 0, 0, 6 }, path.mins, path.maxs, context ) )
+			{
+				if ( auto surf = make_surf_contact( *ramp_probe, 0.f, true, 35.f ) )
+				{
+					surf_candidate = surf;
+				}
+			}
+		}
+		return surf_candidate;
 	}
 	std::optional<movement_contact> bhop::contact( std::uintptr_t pawn, std::uintptr_t movement_services,
 												   const systems::prediction::state& prestate, bool holding_duck,
@@ -119,7 +258,7 @@ namespace features::movement {
 			prestate.networked_origin, prestate.networked_velocity, hull.mins, hull.maxs, gravity * *gravity_scale,
 			standable_normal
 		};
-		if ( holding_duck && *duck > 0 )
+		if ( !holding_duck && *crouched && path.maxs.z < hulls->standing.maxs.z )
 		{
 			path.origin.z -= ( hulls->standing.maxs.z - path.maxs.z ) * .5f;
 			path.maxs = hulls->standing.maxs;
@@ -166,8 +305,9 @@ namespace features::movement {
 			const auto previous_size = moves.m_current_size;
 			const bool reserved_first = acquire_command_step( moves, layout, functions ) != nullptr;
 			const bool reserved_second = reserved_first && acquire_command_step( moves, layout, functions ) != nullptr;
+			const bool reserved_third = reserved_second && acquire_command_step( moves, layout, functions ) != nullptr;
 			moves.m_current_size = previous_size;
-			if ( !reserved_second )
+			if ( !reserved_third )
 			{
 				return false;
 			}
@@ -192,6 +332,8 @@ namespace features::movement {
 					step->set_when( when );
 				}
 			};
+			constexpr float step_tick = 1.f / 64.f;
+			constexpr float max_when = 63.f / 64.f;
 			std::optional<float> when;
 			if ( prestate.flags & 1 )
 			{
@@ -201,9 +343,10 @@ namespace features::movement {
 				}
 				else
 				{
-					const auto penalty = std::clamp( std::ceil( physics.spam_penalty * 64.f * 64.f ) / 64.f,
-													 1.f / 64.f, 1.f );
-					if ( penalty / 64.f >= physics.spam_penalty )
+					const auto penalty = std::max( step_tick, std::ceil( physics.spam_penalty * 64.f * 64.f ) / 64.f );
+					// Never press at when >= 1.f (which fails to jump and deadlocks held=true);
+					// if penalty spans past 63/64, only release at 0.f so next tick jumps at 0.f.
+					if ( penalty <= max_when && penalty / 64.f >= physics.spam_penalty )
 					{
 						when = penalty;
 					}
@@ -213,19 +356,19 @@ namespace features::movement {
 			{
 				const auto landing = contact( pawn, movement_services, prestate, ( physical_buttons & 4 ) != 0,
 											  physics.gravity, physics.standable_normal, schema );
-				if ( landing && !landing->sliding_uphill &&
-					 ( landing->fraction < 1.f || !landing->ground_probe ) )
+				if ( landing && !landing->sliding_uphill && landing->fraction <= max_when )
 				{
-					when = std::clamp( landing->fraction, 1.f / 64.f, 1.f );
+					when = std::clamp( landing->fraction, held ? step_tick : 0.f, max_when );
 				}
 			}
 			if ( held || !when )
 			{
 				add( false, 0.f );
 			}
-			if ( when && ( !held || *when / 64.f >= physics.spam_penalty ) )
+			if ( when && *when <= max_when && ( !held || *when / 64.f >= physics.spam_penalty ) )
 			{
 				add( true, *when );
+				add( false, std::min( 1.f, *when + step_tick ) );
 			}
 			sort_command_steps( moves );
 		}

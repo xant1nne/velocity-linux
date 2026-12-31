@@ -93,8 +93,8 @@ namespace features::esp::player {
 				if ( it != history_sources.end( ) && it->second.pawn == pawn && it->second.object != object &&
 					 clock::now( ) - it->second.seen < std::chrono::milliseconds( 250 ) ) return;
 			}
-			const auto model_state = systems::schemas::try_lookup( "CSkeletonInstance", fnv1a::runtime_hash( "m_modelState" ) );
-			const auto model_field = systems::schemas::try_lookup( "CModelState", fnv1a::runtime_hash( "m_hModel" ) );
+			static const auto model_state = systems::schemas::try_lookup( "CSkeletonInstance", fnv1a::runtime_hash( "m_modelState" ) );
+			static const auto model_field = systems::schemas::try_lookup( "CModelState", fnv1a::runtime_hash( "m_hModel" ) );
 			const auto node = memory::safe_read<std::uintptr_t>( pawn + player->scene ).value_or( 0 );
 			const auto model = node && model_state && model_field ? memory::safe_read<std::uintptr_t>( node + *model_state + *model_field ).value_or( 0 ) : 0;
 			const auto group = memory::safe_read<std::uintptr_t>( object + 0xa8 ).value_or( 0 );

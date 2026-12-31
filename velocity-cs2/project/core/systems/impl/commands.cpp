@@ -1,4 +1,4 @@
-#include <core/features/combat/movement_prediction.hpp>
+#include <core/features/combat/autostop.hpp>
 #include <core/rendering/context.hpp>
 #include <core/systems/schemas.hpp>
 #include <core/systems/commands.hpp>
@@ -275,12 +275,15 @@ namespace velocity::game {
 				std::uint32_t handle{ };
 				int sequence{ -1 };
 				bool held{ };
+				float spam_penalty{ };
 				systems::prediction::state pre{ };
 			};
 			static std::array<cached_bhop_state, max_command_ring_size> states{ };
 			static std::uintptr_t last_jump_pawn{ };
 			static std::uint32_t last_jump_handle{ };
 			static int last_jump_press_seq{ -1 };
+			static float last_jump_press_when{ 0.f };
+			static bool last_jump_unreleased{ false };
 			if ( command.number < 0 )
 			{
 				return false;
@@ -298,43 +301,65 @@ namespace velocity::game {
 				{
 					return false;
 				}
-				const bool prev_unreleased = !physics.auto_bunnyhopping &&
+				const bool prev_tick_press = !physics.auto_bunnyhopping &&
 					last_jump_pawn == pawn.object && last_jump_handle == pawn.handle &&
-					command.number == last_jump_press_seq + 1 && ( snapshot->flags & 1u ) != 0;
+					command.number == last_jump_press_seq + 1;
+				const bool prev_unreleased = prev_tick_press && last_jump_unreleased && ( snapshot->flags & 1u ) != 0;
+				float remaining_penalty = 0.f;
+				if ( prev_tick_press )
+				{
+					remaining_penalty = std::max( 0.f, physics.spam_penalty - ( 1.f - last_jump_press_when ) * ( 1.f / 64.f ) );
+				}
+				else if ( *old_jump != 0 )
+				{
+					remaining_penalty = physics.spam_penalty;
+				}
 				state = { pawn.object, pawn.handle, command.number,
-						  ( held->value & 2 ) != 0 || *old_jump != 0 || prev_unreleased, *snapshot };
+						  ( held->value & 2 ) != 0 || *old_jump != 0 || prev_unreleased, remaining_penalty, *snapshot };
 			}
 			const auto* pre = &state.pre;
+			auto effective_physics = physics;
+			effective_physics.spam_penalty = state.spam_penalty;
 			const features::movement::bhop_schema bhop_fields{movement_services,collision,collision_mins,collision_maxs,duck_amount,gravity_scale};
 			if ( !features::movement::bhop::on_create_move( command, native_layout( client ),
 															native_functions( client ), *pre, pawn.object, movement,
-															physical_buttons, physics, state.held, &bhop_fields ) )
+															physical_buttons, effective_physics, state.held, &bhop_fields ) )
 			{
 				return false;
 			}
 			auto& base = *proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
 			if ( !physics.auto_bunnyhopping && repeated_valid( base.m_subtick_moves ) )
 			{
-				bool has_down = false, has_up = false;
+				bool has_down = false;
+				float down_when = 0.f;
+				bool final_pressed = false;
 				for ( int i = 0; i < base.m_subtick_moves.m_current_size; ++i )
 				{
 					const auto* step =
 						proto::impl_ptr<proto::subtick_move_step>( base.m_subtick_moves.m_rep->elements[ i ] );
 					if ( ( step->m_has_bits.bits[ 0 ] & 1 ) && ( step->m_button & 2 ) )
 					{
-						if ( step->m_pressed ) has_down = true;
-						else has_up = true;
+						if ( step->m_pressed )
+						{
+							has_down = true;
+							down_when = step->m_when;
+						}
+						final_pressed = step->m_pressed;
 					}
 				}
-				if ( has_down && !has_up )
+				if ( has_down )
 				{
 					last_jump_pawn = pawn.object;
 					last_jump_handle = pawn.handle;
 					last_jump_press_seq = command.number;
+					last_jump_press_when = down_when;
+					last_jump_unreleased = final_pressed;
+					strafe_chain_invalidate.store( true, std::memory_order_release );
 				}
-				else if ( has_up && command.number >= last_jump_press_seq )
+				else if ( command.number >= last_jump_press_seq )
 				{
 					last_jump_press_seq = -1;
+					last_jump_unreleased = false;
 				}
 			}
 			auto outgoing = frame;
@@ -350,10 +375,12 @@ namespace velocity::game {
 						return true;
 		}
 
-		bool apply_fall_assist( std::uintptr_t client, const entity_record& pawn, native_command& command, const command_frame& frame, std::uint64_t physical_buttons, unsigned edge, bool* preparing_jumpbug = nullptr )
+		bool apply_fall_assist( std::uintptr_t client, const entity_record& pawn, native_command& command, const command_frame& frame, std::uint64_t physical_buttons, unsigned edge, bool* preparing_jumpbug = nullptr, std::optional<float>* jumpbug_release_when = nullptr )
 		{
 			if (preparing_jumpbug) *preparing_jumpbug = false;
+			if (jumpbug_release_when) jumpbug_release_when->reset();
 			bool prepared_jumpbug = false;
+			std::optional<float> release_when;
 
 			if ( command.number < 0 ||
 				 memory::safe_read<int>( pawn.object + runtime_health ).value_or( 0 ) <= 0 ||
@@ -475,36 +502,44 @@ namespace velocity::game {
 						}
 					}
 				}
-				if ( state.duck > 0.f && standing.maxs.z < hulls->standing.maxs.z )
+				if ( ( state.crouched || state.duck > 0.f ) && standing.maxs.z < hulls->standing.maxs.z )
 				{
 					standing.origin.z -= (hulls->standing.maxs.z - standing.maxs.z) * .5f;
 					standing.maxs = hulls->standing.maxs;
 				}
+				// If not crouched yet and engine duck_speed cannot pay the -2.0 crouch-edge
+				// penalty (requires >= 1.5 after edge), air crouch is rejected by the engine;
+				// skip jumpbug so bhop handles the landing without a ground stop.
+				const bool duck_fatigued = !state.crouched && !(physical_buttons & 4) &&
+					state.duck_speed && *state.duck_speed < 3.5f;
 				const auto layout = native_layout(client);
-				applied = features::movement::jumpbug::on_create_move(command, layout, functions, standing,
-					impulse, physical_buttons, trace_player_bbox, pawn.object, state.crouched);
+				if (!duck_fatigued) {
+					applied = features::movement::jumpbug::on_create_move(command, layout, functions, standing,
+						impulse, physical_buttons, trace_player_bbox, pawn.object, state.crouched);
+				}
 				if (applied) {
 					std::optional<features::movement::jumpbug_resource_prediction> forecast;
 					const auto convars = latest_convars();
-					if (state.duck_speed && convars.stamina_recovery && convars.stamina_maximum &&
-						convars.stamina_jump_cost && convars.stamina_land_cost) {
-						const features::movement::jumpbug_resources resources{
-							{state.stamina, *state.duck_speed, (state.held & 4) != 0, state.crouched},
-							{*convars.stamina_recovery, *convars.stamina_maximum, *convars.stamina_jump_cost, *convars.stamina_land_cost}};
-						const auto* emitted_base = proto::impl_ptr<proto::base_usercmd_pb>(command.message.m_base);
-						for (int i = 0; i < emitted_base->m_subtick_moves.m_current_size; ++i) {
-							const auto* step = proto::impl_ptr<proto::subtick_move_step>(emitted_base->m_subtick_moves.m_rep->elements[i]);
-							if ((step->m_has_bits.bits[0] & 7u) == 7u && (step->m_button & 2) && step->m_pressed) {
+					const auto* emitted_base = proto::impl_ptr<proto::base_usercmd_pb>(command.message.m_base);
+					for (int i = 0; i < emitted_base->m_subtick_moves.m_current_size; ++i) {
+						const auto* step = proto::impl_ptr<proto::subtick_move_step>(emitted_base->m_subtick_moves.m_rep->elements[i]);
+						if ((step->m_has_bits.bits[0] & 7u) == 7u && (step->m_button & 2) && step->m_pressed) {
+							release_when = step->m_when;
+							if (state.duck_speed && convars.stamina_recovery && convars.stamina_maximum &&
+								convars.stamina_jump_cost && convars.stamina_land_cost) {
+								const features::movement::jumpbug_resources resources{
+									{state.stamina, *state.duck_speed, (state.held & 4) != 0, state.crouched},
+									{*convars.stamina_recovery, *convars.stamina_maximum, *convars.stamina_jump_cost, *convars.stamina_land_cost}};
 								forecast = features::movement::predict_jumpbug_resources(resources, step->m_when, impulse, (physical_buttons & 4) != 0);
-								break;
 							}
+							break;
 						}
 					}
 					velocity::debug::log("[movement] jumpbug_plan command=%d stamina=%.3f duck=%.3f crouched=%d held_duck=%d vz=%.3f duck_speed=%.3f forecast=%d end_stamina=%.3f",
 						command.number, state.stamina, state.duck, int(state.crouched), int((state.held & 4) != 0), standing.velocity.z,
 						state.duck_speed.value_or(NAN), int(forecast.has_value()), forecast ? forecast->end.stamina : NAN);
 				}
-				if ( !applied )
+				if ( !applied && !duck_fatigued )
 				{
 					applied = features::movement::jumpbug::prepare_crouch(command, layout, functions, standing,
 						impulse, physical_buttons, state.held, trace_player_bbox, pawn.object);
@@ -532,6 +567,8 @@ namespace velocity::game {
 			}
 			checkpoint.commit();
 			if (preparing_jumpbug) *preparing_jumpbug = prepared_jumpbug;
+			if (jumpbug_release_when) *jumpbug_release_when = release_when;
+			if (release_when) strafe_chain_invalidate.store(true, std::memory_order_release);
 			reinterpret_cast<std::size_t ( * )( std::uintptr_t )>( command_binding.command_size )(
 				reinterpret_cast<std::uintptr_t>( &command ) + proto::message_impl_offset );
 
@@ -555,7 +592,7 @@ namespace velocity::game {
 		std::optional<features::combat::antiaim_logic::result> antiaim_direction( const math::vector3&, const local_player&, const entity_record&, const entity_view&, const player_esp_layout& );
 		void apply_strafe( std::uintptr_t client, const entity_view& entities, const entity_record& pawn,
 						   native_command& command, const command_frame& frame, std::uint64_t physical_buttons,
-						   unsigned options )
+						   unsigned options, std::optional<float> jumpbug_release = std::nullopt )
 		{
 			strafe_aa_state = { };
 			last_air_strafe_seq = -1;
@@ -720,6 +757,23 @@ namespace velocity::game {
 				const features::movement::bhop_schema bhop_fields{movement_services,collision,collision_mins,collision_maxs,duck_amount,gravity_scale};
 				ctx.contact = features::movement::bhop::contact(
 					pawn.object, movement, effective_pre, ( physical_buttons & 4 ) != 0, physics[ 4 ], physics[ 5 ], &bhop_fields );
+				if ( jumpbug_release )
+				{
+					const float jb_frac = std::clamp( *jumpbug_release, 0.f, 1.f );
+					if ( !ctx.contact )
+					{
+						ctx.contact = features::movement::movement_contact{
+							jb_frac,
+							{ 0.f, 0.f, 1.f },
+							{ effective_pre.networked_velocity.x, effective_pre.networked_velocity.y, 0.f },
+							false,
+							true };
+					}
+					else if ( !ctx.contact->sliding_uphill )
+					{
+						ctx.contact->fraction = std::min( ctx.contact->fraction, jb_frac );
+					}
+				}
 				const auto weapons = memory::safe_read<std::uintptr_t>( pawn.object + weapon_services ).value_or( 0 );
 				const auto weapon =
 					weapons ? entities.by_handle(
@@ -1255,6 +1309,7 @@ namespace velocity::game {
 			buttons->set_buttonstate1( command.buttons.value ); buttons->set_buttonstate2( command.buttons.changed ); buttons->set_buttonstate3( command.buttons.scroll );
 			base->m_has_bits.bits[ 0 ] |= 2;
 			auto outgoing = frame;
+			outgoing.forward = base->forwardmove( ); outgoing.left = base->leftmove( );
 			outgoing.protobuf_buttons = command.buttons.value; outgoing.protobuf_changed = command.buttons.changed;
 			outgoing.protobuf_scroll = command.buttons.scroll; outgoing.angles = shot.base_angles;
 			const bool crc = assign_command_crc( *base, outgoing, command_binding.protobuf.functions );
@@ -1313,6 +1368,7 @@ namespace velocity::game {
 			base->m_has_bits.bits[ 0 ] |= 2;
 			auto outgoing = frame; const auto* v = base->viewangles( );
 			outgoing.angles = { v->x( ), v->y( ), v->z( ) };
+			outgoing.forward = base->forwardmove( ); outgoing.left = base->leftmove( );
 			outgoing.protobuf_buttons = command.buttons.value; outgoing.protobuf_changed = command.buttons.changed; outgoing.protobuf_scroll = command.buttons.scroll;
 			if ( !assign_command_crc( *base, outgoing, command_binding.protobuf.functions ) ) return false;
 			if ( saved.legit_trigger && frame.history > 0 )
@@ -1364,6 +1420,7 @@ namespace velocity::game {
 			using yaw_mode = settings::combat::antiaim::yaw_mode;
 			const bool freestanding = config.yaw == yaw_mode::freestanding;
 			const int manual_side = config.manual_left.value ? -1 : config.manual_right.value ? 1 : 0;
+			const bool manual_override = manual_side != 0 || config.manual_back.value;
 			const bool targets = freestanding || config.yaw == yaw_mode::at_target || config.avoid_backstab.value;
 			struct freestanding_candidate {
 				entity_record pawn{};
@@ -1396,7 +1453,7 @@ namespace velocity::game {
 				}
 
 				float w_damage = 110.f, w_pen = 2.f, w_range_mod = .98f, w_range = 8192.f;
-				const bool need_weapon = ( freestanding && !manual_side ) || ( config.avoid_backstab.value && ( *enemy_eye - *eye ).length_2d( ) < 350.f );
+				const bool need_weapon = ( freestanding && !manual_override ) || ( config.avoid_backstab.value && ( *enemy_eye - *eye ).length_2d( ) < 350.f );
 				if ( need_weapon ) {
 					const auto services=memory::safe_read<std::uintptr_t>(enemy->object+layout.weapon_services).value_or(0);
 					const auto active=services ? memory::safe_read<std::uint32_t>(services+layout.active_weapon) : std::nullopt;
@@ -1405,7 +1462,7 @@ namespace velocity::game {
 					const auto kind=vdata ? memory::safe_read<std::uint32_t>(vdata+combat_offset({"CCSWeaponBaseVData","m_WeaponType"})) : std::nullopt;
 					if ( config.avoid_backstab.value && ( *enemy_eye - *eye ).length_2d( ) < 350.f )
 						candidate.knife=kind && *kind==cstypes::weapon_type::knife;
-					if ( freestanding && !manual_side && vdata && kind &&
+					if ( freestanding && !manual_override && vdata && kind &&
 						 *kind != cstypes::weapon_type::knife && *kind != cstypes::weapon_type::c4 && *kind != cstypes::weapon_type::grenade )
 					{
 						const auto dmg = memory::safe_read<int>( vdata + combat_offset( { "CCSWeaponBaseVData", "m_nDamage" } ) ).value_or( 0 );
@@ -1420,7 +1477,7 @@ namespace velocity::game {
 						}
 					}
 				}
-				if ( freestanding && !manual_side )
+				if ( freestanding && !manual_override )
 				{
 					const auto delta = *enemy_eye - *eye;
 					const float dist_sqr = delta.length_sqr( );
@@ -1449,13 +1506,21 @@ namespace velocity::game {
 			params.avoid_backstab = config.avoid_backstab.value;
 			params.compensate_roll = config.auto_yaw_adjust.value;
 			params.manual_side = manual_side;
+			params.manual_back = config.manual_back.value;
+			if ( config.jitter.value != settings::combat::antiaim::jitter_mode::off ) {
+				const std::uint64_t tick_step = local.current_time
+					? static_cast<std::uint64_t>( std::max<std::int64_t>( 0, std::llround( *local.current_time * 64.0 ) ) )
+					: 0ull;
+				params.jitter_delta = jitter_offset( static_cast<jitter_mode>( config.jitter.value ),
+					config.jitter_range.value, tick_step );
+			}
 
 			static thread_local cover_latch cover;
 			std::optional<float> proposed_offset;
 			float threat_yaw = 0.f;
 			std::uint32_t threat_handle = 0;
 			float base_dmg = 0.f, proposed_dmg = 0.f, active_dmg = 0.f;
-			if ( freestanding && !manual_side && candidate_count > 0 )
+			if ( freestanding && !manual_override && candidate_count > 0 )
 			{
 				const std::size_t eval_n = std::min<std::size_t>( candidate_count, 3 );
 				std::partial_sort( candidates.begin( ), candidates.begin( ) + eval_n, candidates.begin( ) + candidate_count,
@@ -1601,7 +1666,7 @@ namespace velocity::game {
 				}
 			}
 
-			if ( !freestanding || manual_side || candidate_count == 0 ) cover = {};
+			if ( !freestanding || manual_override || candidate_count == 0 ) cover = {};
 			else
 			{
 				const auto latched_offset = cover.update( local.identity( ), threat_handle, proposed_offset,
@@ -1664,7 +1729,12 @@ namespace velocity::game {
 						const float minor = std::min(std::abs(fw), std::abs(lm));
 						constexpr float q = .70710678118f;
 						const float diagonal_time = major > .0001f ? minor / (q * major + (1.f - q) * minor) : 0.f;
-						const float duty = std::clamp(std::hypot(fw, lm), 0.f, 1.f);
+						const float raw_duty = std::clamp(std::hypot(fw, lm), 0.f, 1.f);
+						// Second-dump-audit 0x2d0840 / 0x2d1490: quantize partial braking
+						// cutover onto the 1/64 subtick grid for cleaner CS2 movement stops.
+						const float duty = (raw_duty > (1.f / 128.f) && raw_duty < (127.f / 128.f))
+							? std::clamp(std::round(raw_duty * 64.f) * (1.f / 64.f), 1.f / 64.f, 63.f / 64.f)
+							: raw_duty;
 						const math::vector2 diagonal{ fw >= 0.f ? 1.f : -1.f, lm >= 0.f ? 1.f : -1.f };
 						const math::vector2 axis = std::abs(fw) >= std::abs(lm) ? math::vector2{ diagonal.x, 0.f } : math::vector2{ 0.f, diagonal.y };
 						const auto initial = major <= .0001f ? math::vector2{} : diagonal_time >= .99999f ? diagonal : axis;
@@ -1924,6 +1994,7 @@ namespace velocity::game {
 							pb->set_buttonstate1(replay.buttons.value); pb->set_buttonstate2(replay.buttons.changed); pb->set_buttonstate3(replay.buttons.scroll);
 							replay_base->m_has_bits.bits[0] |= 2;
 							const auto* v=replay_base->viewangles(); auto outgoing=*frame; outgoing.angles={v->x(),v->y(),v->z()};
+							outgoing.forward=replay_base->forwardmove(); outgoing.left=replay_base->leftmove();
 							outgoing.protobuf_buttons=replay.buttons.value; outgoing.protobuf_changed=replay.buttons.changed; outgoing.protobuf_scroll=replay.buttons.scroll;
 							assign_command_crc(*replay_base,outgoing,command_binding.protobuf.functions);
 						}
@@ -1972,6 +2043,7 @@ namespace velocity::game {
 						if (apply_antiaim_pose(transaction,command,source,replay_angles,replay_on_ground,last_antiaim->actions,*pawn,input,last_assists.world_movement)) {
 							auto* buttons=command_button_message(*base,command_binding.layout,command_binding.protobuf.functions);
 							auto outgoing=*frame; outgoing.angles=replay_angles;
+							outgoing.forward=base->forwardmove(); outgoing.left=base->leftmove();
 							outgoing.protobuf_buttons=command.buttons.value; outgoing.protobuf_changed=command.buttons.changed; outgoing.protobuf_scroll=command.buttons.scroll;
 							if (buttons) { buttons->set_buttonstate1(command.buttons.value); buttons->set_buttonstate2(command.buttons.changed); buttons->set_buttonstate3(command.buttons.scroll); base->m_has_bits.bits[0] |= 2; }
 							if (buttons && assign_command_crc(*base,outgoing,command_binding.protobuf.functions)) {
@@ -2014,7 +2086,8 @@ namespace velocity::game {
 			if ( ( combat || history_chams || synthetic_attacks ) && combat_bindings_ready( ) )
 			{
 				ensure_shared_combat_updated( local->identity( ), frame->sequence );
-				if ( (!legit && settings::g_combat.m_ragebot.enabled.value) || settings::g_combat.m_knifebot.enabled.value || settings::g_combat.m_zeusbot.enabled.value || history_chams ) features::combat::g_shared.lc( ).run( );
+				if ( (!legit && settings::g_combat.m_ragebot.enabled.value) || settings::g_combat.m_knifebot.enabled.value || settings::g_combat.m_zeusbot.enabled.value || history_chams )
+					features::combat::g_shared.lc( ).run( reinterpret_cast<const native_command*>( expected ) );
 				if ( combat || synthetic_attacks )
 				{
 					auto& command = *reinterpret_cast<native_command*>( expected );
@@ -2092,32 +2165,26 @@ namespace velocity::game {
 						last_assists.world_movement=forward*peek.movement->x+left*peek.movement->y;
 					}
 					if (!firing && pre && (features::combat::g_rage.should_stop() || legit_plan.want_stop)) {
-						const auto speed = pre->networked_velocity.length_2d();
-						if (std::isfinite(speed) && speed > 0.9f && weapon.weapon_max_speed > 1.f) {
-							const math::vector3 vel_2d{ pre->networked_velocity.x, pre->networked_velocity.y, 0.f };
-							const auto cv=velocity::game::latest_convars();
+						const auto stop_options = features::combat::autostop::for_weapon(weapon.weapon_type);
+						const bool ready = features::combat::g_shared.can_shoot(&command,owner->object);
+						if (features::combat::g_shared.can_shoot(&command,owner->object,false) &&
+							features::combat::autostop::allows_stop(ready,stop_options)) {
 							static thread_local std::optional<std::uint32_t> duck_off;
-							if ( !duck_off ) duck_off = systems::schemas::try_lookup("CCSPlayer_MovementServices", fnv1a::runtime_hash("m_flDuckAmount"));
-							const float duck_amt = (duck_off && movement) ? memory::safe_read<float>(movement + *duck_off).value_or(0.f) : 0.f;
-							const bool is_ducking = (pre->flags & 2u) != 0 || duck_amt > 0.f || (last_assists.duck.value_or(false));
-							const float sim_stamina = std::max(0.f, pre->stamina - cv.stamina_recovery.value_or(60.f) * cstypes::tick_interval);
-							const float eff_max = features::combat::effective_move_speed(weapon.weapon_max_speed, sim_stamina, duck_amt, is_ducking);
-							if (on_ground) {
-								const auto& wg = settings::g_combat.m_ragebot.get_group(weapon.weapon_type);
-								const bool slide_acc = wg.autostop_slide.value && !(weapon.weapon_type == cstypes::weapon_type::sniper && weapon.is_scoped);
-								const float target_speed = slide_acc ? (weapon.weapon_max_speed * (0.34f * 0.99f)) : 0.f;
-								if (cv.friction && cv.stop_speed && cv.acceleration && eff_max > 0.f) {
-									const auto brake=features::combat::predict_brake(speed,target_speed,eff_max,
-										*cv.friction,*cv.stop_speed,*cv.acceleration,pre->surface_friction,cstypes::tick_interval);
-									if (brake) last_assists.world_movement=vel_2d*(-brake->input/speed);
-								}
-							} else {
-								// Keep the emitted counter-input consistent with the rage stop estimator.
-								if ( cv.air_acceleration && eff_max > 0.f ) {
-									const auto brake=features::combat::predict_air_brake(speed,eff_max,
-										*cv.air_acceleration,pre->surface_friction,cstypes::tick_interval);
-									if ( brake && brake->input>0.f ) last_assists.world_movement=vel_2d*(-brake->input/speed);
-								}
+							if (!duck_off) duck_off = systems::schemas::try_lookup("CCSPlayer_MovementServices",fnv1a::runtime_hash("m_flDuckAmount"));
+							const float duck = duck_off && movement ? memory::safe_read<float>(movement + *duck_off).value_or(0.f) : 0.f;
+							const auto stop = features::combat::autostop::movement(*pre,
+								{pre->networked_velocity,weapon.weapon_max_speed,on_ground,weapon.is_scoped},
+								features::combat::autostop::for_weapon(weapon.weapon_type),
+								latest_convars(),duck,last_assists.duck.value_or(false));
+							if (stop) last_assists.world_movement = *stop;
+							static auto next_stop_log = std::chrono::steady_clock::time_point{};
+							const auto now = std::chrono::steady_clock::now();
+							if (now >= next_stop_log) {
+								next_stop_log = now + std::chrono::seconds(1);
+								velocity::debug::log("[autostop] command=%d weapon=%u rage=%d trigger=%d ready=%d ground=%d full=%d between=%d speed=%.2f target=%.2f planned=%d",
+									command.number,unsigned(weapon.item_def_idx),int(features::combat::g_rage.should_stop()),int(legit_plan.want_stop),
+									int(ready),int(on_ground),int(stop_options.full_stop),int(stop_options.between_shots),pre->networked_velocity.length_2d(),
+									features::combat::autostop::target_speed({pre->networked_velocity,weapon.weapon_max_speed,on_ground,weapon.is_scoped},stop_options),int(stop.has_value()));
 							}
 						}
 					}
@@ -2248,8 +2315,28 @@ namespace velocity::game {
 							for ( const auto button : { cstypes::command_buttons::in_attack, cstypes::command_buttons::in_second_attack } )
 							{
 								if ( !( edges & button ) ) continue;
-								const auto* last = base->m_subtick_moves.m_current_size ? base->mutable_subtick_moves( base->m_subtick_moves.m_current_size - 1 ) : nullptr;
-								const auto time = last ? std::clamp( last->when( ), 0.f, 1.f ) : 0.f;
+								float time = 0.f;
+								bool synced_history_time = false;
+								if ( firing && ( owned & button ) && command.message.input_history_size( ) > 0 )
+								{
+									const int idx = ( button == cstypes::command_buttons::in_second_attack && command.message.has_attack2_start_history_index( ) )
+										? command.message.attack2_start_history_index( )
+										: ( command.message.has_attack1_start_history_index( ) ? command.message.attack1_start_history_index( ) : command.message.input_history_size( ) - 1 );
+									if ( idx >= 0 && idx < command.message.input_history_size( ) )
+									{
+										if ( const auto* h = command.message.mutable_input_history( idx );
+											 h && h->has_player_tick_fraction( ) && std::isfinite( h->player_tick_fraction( ) ) )
+										{
+											time = std::clamp( h->player_tick_fraction( ), 0.f, 1.f );
+											synced_history_time = true;
+										}
+									}
+								}
+								if ( !synced_history_time && base->m_subtick_moves.m_current_size )
+								{
+									const auto* last = base->mutable_subtick_moves( base->m_subtick_moves.m_current_size - 1 );
+									if ( last ) time = std::clamp( last->when( ), 0.f, 1.f );
+								}
 								auto* edge = acquire_command_step( base->m_subtick_moves, command_binding.layout, functions );
 								if ( !edge )
 								{
@@ -2258,6 +2345,19 @@ namespace velocity::game {
 									return;
 								}
 								edge->set_button( button ); edge->set_pressed( ( owned & button ) != 0 ); edge->set_when( time );
+								// Keep m_subtick_moves monotonically ordered by `when` so CS2 processes
+								// movement and attack subticks in chronological order.
+								if ( base->m_subtick_moves.m_rep && base->m_subtick_moves.m_current_size > 1 )
+								{
+									auto** elems = base->m_subtick_moves.m_rep->elements;
+									for ( int pos = base->m_subtick_moves.m_current_size - 1; pos > 0; --pos )
+									{
+										const auto* prev = proto::impl_ptr<proto::subtick_move_step>( elems[ pos - 1 ] );
+										const auto* curr = proto::impl_ptr<proto::subtick_move_step>( elems[ pos ] );
+										if ( !prev || !curr || prev->when( ) <= curr->when( ) ) break;
+										std::swap( elems[ pos - 1 ], elems[ pos ] );
+									}
+								}
 							}
 							auto outgoing = *frame;
 							// Rage modifies the native button state after the command was
@@ -2271,6 +2371,8 @@ namespace velocity::game {
 							outgoing.protobuf_buttons = command.buttons.value;
 							outgoing.protobuf_changed = command.buttons.changed;
 							outgoing.protobuf_scroll = command.buttons.scroll;
+							outgoing.forward = base->forwardmove( );
+							outgoing.left = base->leftmove( );
 							outgoing.angles = { angles->x( ), angles->y( ), angles->z( ) };
 							bool committed = assign_command_crc( *base, outgoing, functions );
 							if ( !committed && (legit_history_applied || legit_camera_applied || legit_trigger) )
@@ -2504,14 +2606,16 @@ namespace velocity::game {
 			const bool edge_active = ( edgejump || edgestop ) && !pixelsurf_active && !edgebug_active && expected &&
 				apply_edges( base, *pawn, *reinterpret_cast<native_command*>( expected ), *frame, edgejump, edgestop );
 			bool jumpbug_preparing = false;
+			std::optional<float> jumpbug_release;
 			const bool jumpbug_active = jumpbug && !pixelsurf_active && !edge_active && !edgebug_active && expected &&
 										apply_fall_assist( base, *pawn, *reinterpret_cast<native_command*>( expected ),
-														   *frame, physical_buttons, 0, &jumpbug_preparing );
+														   *frame, physical_buttons, 0, &jumpbug_preparing, &jumpbug_release );
 
+			bool bhop_active = false;
 			if ( bunnyhop && expected && !pixelsurf_active && !edge_active && !edgebug_active && !jumpbug_active )
 			{
-				( void )apply_bhop( base, *pawn, *reinterpret_cast<native_command*>( expected ), *frame,
-									physical_buttons );
+				bhop_active = apply_bhop( base, *pawn, *reinterpret_cast<native_command*>( expected ), *frame,
+										  physical_buttons );
 			}
 			if ( fastladder && expected )
 			{
@@ -2522,9 +2626,9 @@ namespace velocity::game {
 			if ( strafe && expected && !pixelsurf_active && !edge_active && !edgebug_active )
 			{
 				apply_strafe( base, *entities, *pawn, *reinterpret_cast<native_command*>( expected ), *frame,
-							  physical_buttons, strafe );
+							  physical_buttons, strafe, jumpbug_release );
 			}
-			if ( settings::g_movement.fast_stop.value && expected && *type == 2 &&
+			if ( settings::g_movement.fast_stop.value && expected && *type == 2 && !jumpbug_active && !bhop_active &&
 				 ( memory::safe_read<std::uint32_t>( pawn->object + flags ).value_or( 0 ) & 1u ) &&
 				 !( physical_buttons & ( 2ull | 8ull | 16ull | 512ull | 1024ull ) ) )
 			{
@@ -2544,8 +2648,17 @@ namespace velocity::game {
 							const float rel = vel_yaw - view_yaw;
 							// Opposite direction in CS2 (+leftmove = left = +90 deg, so braking is -sin(rel))
 							const float brake = std::clamp( hspeed / 70.0f, 0.25f, 1.0f );
-							cmd_base.m_forwardmove = -std::cos( rel ) * brake;
-							cmd_base.m_leftmove = -std::sin( rel ) * brake;
+							cmd_base.set_forwardmove( -std::cos( rel ) * brake );
+							cmd_base.set_leftmove( -std::sin( rel ) * brake );
+							auto outgoing = *frame;
+							outgoing.forward = cmd_base.forwardmove( );
+							outgoing.left = cmd_base.leftmove( );
+							outgoing.protobuf_buttons = cmd.buttons.value;
+							outgoing.protobuf_changed = cmd.buttons.changed;
+							outgoing.protobuf_scroll = cmd.buttons.scroll;
+							( void )assign_command_crc( cmd_base, outgoing, native_functions( base ) );
+							reinterpret_cast<std::size_t ( * )( std::uintptr_t )>( command_binding.command_size )(
+								expected + proto::message_impl_offset );
 						}
 					}
 				}
@@ -2575,6 +2688,15 @@ namespace velocity::game {
 							btn->set_buttonstate1( cmd.buttons.value );
 							btn->set_buttonstate2( cmd.buttons.changed );
 							cmd_base.m_has_bits.bits[ 0 ] |= 2;
+							auto outgoing = *frame;
+							outgoing.forward = cmd_base.forwardmove( );
+							outgoing.left = cmd_base.leftmove( );
+							outgoing.protobuf_buttons = cmd.buttons.value;
+							outgoing.protobuf_changed = cmd.buttons.changed;
+							outgoing.protobuf_scroll = cmd.buttons.scroll;
+							( void )assign_command_crc( cmd_base, outgoing, native_functions( base ) );
+							reinterpret_cast<std::size_t ( * )( std::uintptr_t )>( command_binding.command_size )(
+								expected + proto::message_impl_offset );
 						}
 					}
 				}
@@ -2597,6 +2719,15 @@ namespace velocity::game {
 						cmd.buttons.value = v;
 						btn->set_buttonstate1( v );
 						cmd_base.m_has_bits.bits[ 0 ] |= 2;
+						auto outgoing = *frame;
+						outgoing.forward = cmd_base.forwardmove( );
+						outgoing.left = cmd_base.leftmove( );
+						outgoing.protobuf_buttons = cmd.buttons.value;
+						outgoing.protobuf_changed = cmd.buttons.changed;
+						outgoing.protobuf_scroll = cmd.buttons.scroll;
+						( void )assign_command_crc( cmd_base, outgoing, native_functions( base ) );
+						reinterpret_cast<std::size_t ( * )( std::uintptr_t )>( command_binding.command_size )(
+							expected + proto::message_impl_offset );
 					}
 				}
 			}
@@ -2708,6 +2839,8 @@ namespace velocity::game {
 			if ( !edit.apply( command, frame->angles, *corrected, false, throw_interrupt ) ) return {};
 			auto outgoing = *frame;
 			outgoing.angles = *corrected;
+			outgoing.forward = base->forwardmove( );
+			outgoing.left = base->leftmove( );
 			if ( !assign_command_crc( *base, outgoing, command_binding.protobuf.functions ) ) return {};
 			edit.commit( );
 			preserve_input_angles = true;

@@ -50,12 +50,17 @@ namespace settings {
 				[[nodiscard]] bool seed_check_enabled( ) const noexcept { return effective_spread_mode( ) == 1; }
 				[[nodiscard]] bool nospread_enabled( ) const noexcept { return effective_spread_mode( ) == 2; }
 				xui::setting body_aim{ false, { }, "force b-aim", "ragebot" };
+				xui::setting prefer_baim_lethal{ true, { }, "prefer b-aim lethal", "ragebot" };
+				xui::setting prefer_baim_air{ false, { }, "prefer b-aim in air", "ragebot" };
+				config::val<int> prefer_baim_hp{ 0 };
+				config::val<int> target_selection{ 0 }; // 0 = damage, 1 = crosshair fov, 2 = distance, 3 = lowest hp
 				xui::setting force_shot_air{ false, { }, "force shot in air", "ragebot" };
 				xui::setting force_shot{ false, { .mode = xui::bind_mode::hold_on }, "force shot on ground", "ragebot" };
 				xui::setting autostop{ true, { }, "autostop", "ragebot" };
-				xui::setting autostop_air{ true, { }, "smart air stop", "ragebot" };
-				xui::setting autostop_early{ true, { }, "early stop", "ragebot" };
-				xui::setting autostop_slide{ true, { }, "slide accuracy", "ragebot" };
+				xui::setting autostop_in_air{ true, { }, "stop in air", "ragebot" };
+				xui::setting autostop_early{ true, { }, "early", "ragebot" };
+				xui::setting autostop_between_shots{ false, { }, "between shots", "ragebot" };
+				xui::setting autostop_full_stop{ false, { }, "full stop", "ragebot" };
 
 				config::val<float> max_fov{ 180.0f };
 
@@ -69,6 +74,8 @@ namespace settings {
 				xui::setting hitchance_override{ false, { }, "hit chance override", "ragebot" };
 
 				config::val<float> pointscale{ 85.0f };
+				config::val<float> head_pointscale{ 85.0f };
+				config::val<float> body_pointscale{ 85.0f };
 				xui::setting dynamic_pointscale{ true, { }, "dynamic point scale", "ragebot" };
 				xui::setting debug_multipoints{ false, { }, "debug multipoints", "ragebot" };
 
@@ -81,12 +88,15 @@ namespace settings {
 					this->silent.category = s;
 					this->no_spread.category = s;
 					this->body_aim.category = s;
+					this->prefer_baim_lethal.category = s;
+					this->prefer_baim_air.category = s;
 					this->force_shot_air.category = s;
 					this->force_shot.category = s;
 					this->autostop.category = s;
-					this->autostop_air.category = s;
+					this->autostop_in_air.category = s;
 					this->autostop_early.category = s;
-					this->autostop_slide.category = s;
+					this->autostop_between_shots.category = s;
+					this->autostop_full_stop.category = s;
 					this->min_damage_override.category = s;
 					this->hitchance_override.category = s;
 					this->dynamic_pointscale.category = s;
@@ -94,11 +104,15 @@ namespace settings {
 
 					this->max_fov.reg( s, "max fov" );
 					this->spread_mode.reg( s, "spread mode" );
+					this->target_selection.reg( s, "target selection" );
+					this->prefer_baim_hp.reg( s, "prefer b-aim hp" );
 					this->hitchance.reg( s, "hit chance" );
 					this->min_damage.reg( s, "min damage" );
 					this->min_damage_override_value.reg( s, "min damage override value" );
 					this->hitchance_override_value.reg( s, "hit chance override value" );
 					this->pointscale.reg( s, "point scale" );
+					this->head_pointscale.reg( s, "head point scale" );
+					this->body_pointscale.reg( s, "body point scale" );
 					this->hitboxes.reg( s, "hitboxes" );
 				}
 
@@ -264,15 +278,25 @@ namespace settings {
 				freestanding,
 				spin
 			};
+			enum class jitter_mode : std::uint8_t {
+				off,
+				center,
+				offset,
+				random,
+				three_way
+			};
 			config::enm<yaw_mode> yaw{ yaw_mode::at_target, "anti aim", "yaw mode" };
 			config::val<float> yaw_degrees{ 180.0f, "anti aim", "custom yaw" };
 			config::val<float> spin_speed{ 360.0f, "anti aim", "spin degrees per second" };
+			config::enm<jitter_mode> jitter{ jitter_mode::off, "anti aim", "jitter mode" };
+			config::val<float> jitter_range{ 35.0f, "anti aim", "jitter range" };
 			config::enm<pitch_mode> pitch{ pitch_mode::down, "anti aim", "pitch" };
 			xui::setting auto_yaw_adjust{
 				true, { }, "correct yaw to compensate for the models inherit sideways roll", "anti aim"
 			};
 			xui::setting manual_left{ false, { SDL_SCANCODE_Z, xui::bind_mode::toggle }, "force left", "anti aim" };
 			xui::setting manual_right{ false, { SDL_SCANCODE_C, xui::bind_mode::toggle }, "force right", "anti aim" };
+			xui::setting manual_back{ false, { SDL_SCANCODE_X, xui::bind_mode::toggle }, "force back", "anti aim" };
 			xui::setting hide_shots{ true, { }, "hide shots", "anti aim" };
 			config::val<int> hide_shots_mode{ 0, "anti aim", "hide shots mode" };
 			xui::setting avoid_backstab{ true, { }, "avoid backstab", "anti aim" };

@@ -386,11 +386,19 @@ namespace velocity::game {
 		const auto entries = memory::safe_read<std::uintptr_t>( table + binding.entries ).value_or( 0 );
 		if ( !count || *count <= 0 || *count > 65536 || *index >= *count || !entries || entries > UINTPTR_MAX - std::size_t( *count ) * binding.stride ) return {};
 		const auto data = entries + std::size_t( *index ) * binding.stride;
-		const auto penetration = memory::safe_read<float>( data + binding.penetration ), damage = memory::safe_read<float>( data + binding.damage );
-		const auto material = memory::safe_read<std::uint16_t>( data + binding.material );
-		if ( !penetration || !damage || !material || !std::isfinite( *penetration ) || !std::isfinite( *damage ) || *penetration < 0 || *penetration > 100 || *damage < 0 || *damage > 1 ) return {};
-		if ( memory::safe_read<std::uintptr_t>( binding.storage ) != table || memory::safe_read<std::uintptr_t>( table + binding.entries ) != entries || memory::safe_read<int>( table + binding.count ) != count ) return {};
-		return ballistic_surface{ *penetration, *damage, *material };
+		// Batch-read the surface entry in one copy_read instead of 3 separate syscalls.
+		std::array<std::byte, 256> raw_entry{};
+		if ( !memory::copy_read( data, raw_entry.data( ), binding.stride ) ) return {};
+		float penetration{}, damage{};
+		std::uint16_t material{};
+		if ( binding.penetration + sizeof( float ) > binding.stride ||
+			 binding.damage + sizeof( float ) > binding.stride ||
+			 binding.material + sizeof( std::uint16_t ) > binding.stride ) return {};
+		std::memcpy( &penetration, raw_entry.data( ) + binding.penetration, sizeof( float ) );
+		std::memcpy( &damage, raw_entry.data( ) + binding.damage, sizeof( float ) );
+		std::memcpy( &material, raw_entry.data( ) + binding.material, sizeof( std::uint16_t ) );
+		if ( !std::isfinite( penetration ) || !std::isfinite( damage ) || penetration < 0 || penetration > 100 || damage < 0 || damage > 1 ) return {};
+		return ballistic_surface{ penetration, damage, material };
 	}
 
 	std::optional<spread_pattern> native_spread_pattern( int seed, float inaccuracy, float spread, float recoil, int item, int bullets, int mode )

@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <limits>
+#include <memory>
 
 namespace velocity::game {
 	namespace {
@@ -54,6 +56,19 @@ namespace velocity::game {
 		if ( !cmodel )
 		{
 			return result;
+		}
+
+		// Cache decoded hitbox_set per CModel pointer (a model's hitboxes are immutable
+		// for its lifetime) so repeated rage/autowall queries cost 2 reads instead of ~30.
+		struct hitbox_cache_entry {
+			std::uintptr_t cmodel{ };
+			hitbox_set set{ };
+		};
+		static thread_local auto cache_ptr = std::make_unique<std::array<hitbox_cache_entry, 32>>( );
+		auto& cache_slot = ( *cache_ptr )[ ( cmodel >> 6 ) & 31u ];
+		if ( cache_slot.cmodel == cmodel && cache_slot.set.count > 0 )
+		{
+			return cache_slot.set;
 		}
 
 		const auto render_mesh_array = memory::safe_read<std::uintptr_t>( cmodel + 0x78 ).value_or( 0 );
@@ -118,6 +133,33 @@ namespace velocity::game {
 		const auto bytes = std::size_t(count-1)*layout->stride + required;
 		std::array<std::byte,4096> packed;
 		const bool packed_ok = bytes <= packed.size() && memory::copy_read(array_ptr,packed.data(),bytes);
+		// Pre-fetch remap_table slice in one copy_read when all slots fit in a contiguous window.
+		std::array<std::int16_t, 512> remap_buf{};
+		std::size_t remap_base = 0, remap_len = 0;
+		if ( packed_ok && remap_table && mesh_a && mesh_b )
+		{
+			std::size_t min_slot = std::numeric_limits<std::size_t>::max( ), max_slot = 0;
+			for ( auto i = 0; i < count; ++i )
+			{
+				std::uint16_t hb_idx{};
+				std::memcpy( &hb_idx, packed.data( ) + std::size_t( i ) * layout->stride + layout->index, sizeof( hb_idx ) );
+				const auto slot = static_cast<std::size_t>( hb_idx + ofs_a + ofs_b );
+				if ( slot < static_cast<std::size_t>( remap_count ) )
+				{
+					min_slot = std::min( min_slot, slot );
+					max_slot = std::max( max_slot, slot );
+				}
+			}
+			if ( min_slot <= max_slot && ( max_slot - min_slot + 1 ) <= remap_buf.size( ) )
+			{
+				const auto span_count = max_slot - min_slot + 1;
+				if ( memory::copy_read( remap_table + 2 * min_slot, remap_buf.data( ), span_count * sizeof( std::int16_t ) ) )
+				{
+					remap_base = min_slot;
+					remap_len = span_count;
+				}
+			}
+		}
 		std::array<std::byte,4096> single;
 		for ( auto i = 0; i < count; ++i )
 		{
@@ -138,7 +180,10 @@ namespace velocity::game {
 
 				if ( slot < static_cast<std::size_t>( remap_count ) )
 				{
-					bone = memory::safe_read<std::int16_t>( remap_table + 2 * slot ).value_or( -1 );
+					if ( remap_len > 0 && slot >= remap_base && slot < remap_base + remap_len )
+						bone = remap_buf[ slot - remap_base ];
+					else
+						bone = memory::safe_read<std::int16_t>( remap_table + 2 * slot ).value_or( -1 );
 				}
 			}
 
@@ -170,6 +215,10 @@ namespace velocity::game {
 			hb.shape_type = read.template operator()<std::uint8_t>( layout->shape ).value_or( 0 );
 			hb.translation_only = read.template operator()<std::uint8_t>( layout->translation ).value_or( 0 ) != 0;
 			++result.count;
+		}
+		if ( result.count > 0 )
+		{
+			cache_slot = { cmodel, result };
 		}
 
 		return result;

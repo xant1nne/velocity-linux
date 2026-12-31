@@ -81,6 +81,11 @@ namespace velocity::game {
 	} // namespace
 	void update_player_visibility( const math::vector3& camera, std::uint32_t viewer_handle )
 	{
+		static std::uint64_t next_scan_ms = 0;
+		const auto now = now_ms( );
+		if ( now < next_scan_ms ) return;
+		next_scan_ms = now + 16;
+
 		const auto entities = runtime_entities( );
 		const auto layout = current_player_bindings( );
 		const auto viewer = entities ? entities->by_handle( viewer_handle ) : std::nullopt;
@@ -89,21 +94,21 @@ namespace velocity::game {
 		{
 			return;
 		}
+		const auto slots = entities->player_slots( );
 		static unsigned cursor = 1;
-		const auto now = now_ms( );
 		unsigned queried = 0;
 		for ( unsigned scanned = 0; scanned < 64 && queried < 4; ++scanned )
 		{
 			const auto index = cursor;
 			cursor = cursor == 64 ? 1 : cursor + 1;
-			const auto controller = entities->by_index( index );
-			if ( !controller || memory::safe_read<std::uintptr_t>( controller->object ) !=
+			const auto& slot_rec = slots[ index - 1 ];
+			if ( !slot_rec.object || memory::safe_read<std::uintptr_t>( slot_rec.object ) !=
 									layout->controller_vtable )
 			{
 				continue;
 			}
 			const auto handle =
-				memory::safe_read<std::uint32_t>( controller->object + layout->pawn_handle ).value_or( 0xffffffff );
+				memory::safe_read<std::uint32_t>( slot_rec.object + layout->pawn_handle ).value_or( 0xffffffff );
 			if ( handle == viewer_handle )
 			{
 				continue;

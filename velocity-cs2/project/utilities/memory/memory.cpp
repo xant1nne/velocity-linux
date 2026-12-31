@@ -2,7 +2,9 @@
 #include <utilities/debug_log.hpp>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
+#include <chrono>
 #include <cctype>
 #include <cstdlib>
 #include <dlfcn.h>
@@ -316,6 +318,108 @@ namespace memory {
 			return result;
 		}
 	} // namespace
+	namespace {
+		struct pinned_range {
+			std::uintptr_t begin{ }, end{ };
+		};
+		struct pinned_table {
+			std::vector<pinned_range> ranges;
+		};
+		std::atomic<const pinned_table*> pinned_readable{ nullptr };
+		std::mutex pinned_mutex;
+		std::chrono::steady_clock::time_point next_pinned_refresh{ };
+
+		bool is_pinned_engine_module( std::string_view name ) noexcept
+		{
+			return name == "libclient.so" || name == "libengine2.so" || name == "libscenesystem.so" ||
+				   name == "libtier0.so" || name == "libanimationsystem.so" || name == "libschemasystem.so" ||
+				   name == "libmaterialsystem2.so" || name == "libmeshsystem.so" || name == "libparticles.so" ||
+				   name == "libpanorama.so" || name == "libvphysics2.so" || name == "libnetworksystem.so" ||
+				   name == "librendersystemvulkan.so" || name == "libworldrenderer.so" ||
+				   name == "libresourcesystem.so" || name == "libinputsystem.so";
+		}
+
+		void refresh_pinned_readable( ) noexcept
+		{
+			const auto now = std::chrono::steady_clock::now( );
+			std::unique_lock lock( pinned_mutex, std::try_to_lock );
+			if ( !lock.owns_lock( ) || now < next_pinned_refresh ) return;
+			next_pinned_refresh = now + std::chrono::seconds( 2 );
+			try {
+				auto* table = new pinned_table( );
+				dl_iterate_phdr(
+					[]( dl_phdr_info* info, std::size_t, void* user ) {
+						if ( !info->dlpi_name || !*info->dlpi_name ) return 0;
+						const auto mod_name = filename( info->dlpi_name );
+						if ( !is_pinned_engine_module( mod_name ) ) return 0;
+						auto& out = *static_cast<pinned_table*>( user );
+						for ( std::uint16_t i = 0; i < info->dlpi_phnum; ++i )
+						{
+							const auto& p = info->dlpi_phdr[ i ];
+							if ( p.p_type != PT_LOAD || !p.p_memsz || !( p.p_flags & PF_R ) ) continue;
+							const auto begin = static_cast<std::uintptr_t>( info->dlpi_addr + p.p_vaddr );
+							const auto end = begin + static_cast<std::uintptr_t>( p.p_memsz );
+							if ( end > begin ) out.ranges.push_back( { begin, end } );
+						}
+						return 0;
+					},
+					table );
+				std::sort( table->ranges.begin( ), table->ranges.end( ),
+						   []( const pinned_range& a, const pinned_range& b ) { return a.begin < b.begin; } );
+				// Merge adjacent/overlapping readable segments for faster binary search.
+				std::size_t write = 0;
+				for ( std::size_t i = 0; i < table->ranges.size( ); ++i )
+				{
+					if ( write > 0 && table->ranges[ i ].begin <= table->ranges[ write - 1 ].end )
+					{
+						table->ranges[ write - 1 ].end = std::max( table->ranges[ write - 1 ].end, table->ranges[ i ].end );
+					}
+					else
+					{
+						table->ranges[ write++ ] = table->ranges[ i ];
+					}
+				}
+				table->ranges.resize( write );
+				// Keep previous snapshot leaked-safe for lock-free concurrent readers
+				// (refreshed at most a few times during initial module load).
+				if ( const auto* prev = pinned_readable.load( std::memory_order_acquire );
+					 !prev || prev->ranges.size( ) != table->ranges.size( ) ||
+					 !std::equal( prev->ranges.begin( ), prev->ranges.end( ), table->ranges.begin( ),
+								  []( const pinned_range& a, const pinned_range& b ) {
+									  return a.begin == b.begin && a.end == b.end;
+								  } ) )
+				{
+					pinned_readable.store( table, std::memory_order_release );
+				}
+				else
+				{
+					delete table;
+				}
+			} catch ( ... ) {
+			}
+		}
+
+		bool in_pinned_readable( std::uintptr_t address, std::size_t size ) noexcept
+		{
+			const auto* table = pinned_readable.load( std::memory_order_acquire );
+			if ( !table )
+			{
+				refresh_pinned_readable( );
+				table = pinned_readable.load( std::memory_order_acquire );
+				if ( !table ) return false;
+			}
+			const auto& ranges = table->ranges;
+			if ( ranges.empty( ) ) return false;
+			const auto end = address + size;
+			// Upper-bound on begin to find the last segment with seg.begin <= address.
+			auto it = std::upper_bound( ranges.begin( ), ranges.end( ), address,
+										[]( std::uintptr_t addr, const pinned_range& r ) { return addr < r.begin; } );
+			if ( it == ranges.begin( ) ) return false;
+			--it;
+			return address >= it->begin && end <= it->end;
+		}
+	} // namespace
+
 	bool copy_read( std::uintptr_t address, void* destination, std::size_t size ) noexcept
 	{
 		if ( !size )
@@ -326,8 +430,14 @@ namespace memory {
 		{
 			return false;
 		}
+		if ( in_pinned_readable( address, size ) )
+		{
+			std::memcpy( destination, reinterpret_cast<const void*>( address ), size );
+			return true;
+		}
+		static const pid_t self_pid = getpid( );
 		iovec local{ destination, size }, remote{ reinterpret_cast<void*>( address ), size };
-		return process_vm_readv( getpid( ), &local, 1, &remote, 1, 0 ) == static_cast<ssize_t>( size );
+		return process_vm_readv( self_pid, &local, 1, &remote, 1, 0 ) == static_cast<ssize_t>( size );
 	}
 	bool copy_write( std::uintptr_t address, const void* source, std::size_t size ) noexcept
 	{
@@ -339,11 +449,13 @@ namespace memory {
 		{
 			return false;
 		}
+		static const pid_t self_pid = getpid( );
 		iovec local{ const_cast<void*>( source ), size }, remote{ reinterpret_cast<void*>( address ), size };
-		return process_vm_writev( getpid( ), &local, 1, &remote, 1, 0 ) == static_cast<ssize_t>( size );
+		return process_vm_writev( self_pid, &local, 1, &remote, 1, 0 ) == static_cast<ssize_t>( size );
 	}
 	std::vector<module> loaded_modules( )
 	{
+		refresh_pinned_readable( );
 		std::vector<module> result;
 		dl_iterate_phdr(
 			[]( dl_phdr_info* info, std::size_t, void* user ) {

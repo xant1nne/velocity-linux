@@ -144,21 +144,19 @@ namespace velocity::debug {
 			 !message.contains( "_schema_missing" ) && !message.contains( "error=" ) ) return;
 #endif
 		std::lock_guard lock{ log_mutex };
-		static bool primary_started{}, fallback_started{};
-		FILE* file = std::fopen( log_path( ).c_str( ), primary_started ? "a" : "w" );
-		if ( file ) primary_started=true;
-		else {
-			file = std::fopen( fallback_log_path( ), fallback_started ? "a" : "w" );
-			if ( file ) fallback_started=true;
+		static FILE* persistent_file = nullptr;
+		if ( !persistent_file )
+		{
+			persistent_file = std::fopen( log_path( ).c_str( ), "w" );
+			if ( !persistent_file ) persistent_file = std::fopen( fallback_log_path( ), "w" );
 		}
-		if ( !file ) return;
+		if ( !persistent_file ) return;
 		struct timespec now{};
 		clock_gettime( CLOCK_REALTIME, &now );
-		std::fprintf( file, "[%lld.%03ld tid=%ld] ", static_cast<long long>( now.tv_sec ), now.tv_nsec / 1000000L, thread_id( ) );
-		std::vfprintf( file, format, arguments );
-		std::fputc( '\n', file );
-		std::fflush( file );
-		std::fclose( file );
+		std::fprintf( persistent_file, "[%lld.%03ld tid=%ld] ", static_cast<long long>( now.tv_sec ), now.tv_nsec / 1000000L, thread_id( ) );
+		std::vfprintf( persistent_file, format, arguments );
+		std::fputc( '\n', persistent_file );
+		std::fflush( persistent_file );
 	}
 	void log( const char* format, ... )
 	{

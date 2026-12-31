@@ -35,6 +35,7 @@ set(VELOCITY_GAME_SOURCES
     "${PROJECT_ROOT}/core/systems/impl/native_bullet_discovery.cpp"
     "${PROJECT_ROOT}/core/systems/impl/combat_bindings.cpp"
     "${PROJECT_ROOT}/core/systems/impl/command_protobuf.cpp"
+    "${PROJECT_ROOT}/core/features/combat/impl/autostop.cpp"
     "${PROJECT_ROOT}/core/features/combat/impl/rage.cpp"
     "${PROJECT_ROOT}/core/features/combat/impl/legit.cpp"
     "${PROJECT_ROOT}/core/features/combat/impl/extrapolation.cpp"

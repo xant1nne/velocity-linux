@@ -1435,20 +1435,22 @@ namespace features::changer {
 					if ( local_pawn && local && !local->alive() ) restore_dead_agent( *local_pawn );
 					const auto pawn = local && local->alive() ? local_pawn : std::nullopt;
 					if ( pawn && local ) update_agent( *pawn, local->team );
-					const auto services = pawn ? memory::safe_read<std::uintptr_t>( pawn->object + combat_offset( { "C_BasePlayerPawn", "m_pWeaponServices" } ) ).value_or( 0 ) : 0;
-					const auto active = services ? memory::safe_read<std::uint32_t>( services + combat_offset( { "CPlayer_WeaponServices", "m_hActiveWeapon" } ) ) : std::nullopt;
-					const auto weapon = active && entities ? entities->by_handle( *active ) : std::nullopt;
-					if ( weapon && pawn && memory::safe_read<std::uint32_t>( weapon->object + combat_offset( { "C_BaseEntity", "m_hOwnerEntity" } ) ) == pawn->handle ) {
-						const auto view = item_view( weapon->object );
-						const auto definition = view ? memory::safe_read<std::int16_t>( *view + combat_offset( { "C_EconItemView", "m_iItemDefinitionIndex" } ) ) : std::nullopt;
-						const auto* current = definition ? g_econ_item_system.find_def( *definition ) : nullptr;
-						if ( current && current->category == econ_item_system::item_category::knife ) {
-							if ( knife_snapshot ) {
-								const skin_selection selected{ knife_snapshot->definition, knife_snapshot->skin };
-								if ( apply( *weapon, &selected ) ) update_hud_mesh( *entities, *pawn, *weapon );
-							} else if ( const auto state = states.find( weapon->object ); state != states.end() && state->second.original_subclass && restore( state->second ) ) {
-								states.erase( state );
-								update_hud_mesh( *entities, *pawn, *weapon );
+					if ( pawn && ( knife_snapshot || !states.empty( ) ) ) {
+						const auto services = memory::safe_read<std::uintptr_t>( pawn->object + combat_offset( { "C_BasePlayerPawn", "m_pWeaponServices" } ) ).value_or( 0 );
+						const auto active = services ? memory::safe_read<std::uint32_t>( services + combat_offset( { "CPlayer_WeaponServices", "m_hActiveWeapon" } ) ) : std::nullopt;
+						const auto weapon = active && entities ? entities->by_handle( *active ) : std::nullopt;
+						if ( weapon && memory::safe_read<std::uint32_t>( weapon->object + combat_offset( { "C_BaseEntity", "m_hOwnerEntity" } ) ) == pawn->handle ) {
+							const auto view = item_view( weapon->object );
+							const auto definition = view ? memory::safe_read<std::int16_t>( *view + combat_offset( { "C_EconItemView", "m_iItemDefinitionIndex" } ) ) : std::nullopt;
+							const auto* current = definition ? g_econ_item_system.find_def( *definition ) : nullptr;
+							if ( current && current->category == econ_item_system::item_category::knife ) {
+								if ( knife_snapshot ) {
+									const skin_selection selected{ knife_snapshot->definition, knife_snapshot->skin };
+									if ( apply( *weapon, &selected ) ) update_hud_mesh( *entities, *pawn, *weapon );
+								} else if ( const auto state = states.find( weapon->object ); state != states.end() && state->second.original_subclass && restore( state->second ) ) {
+									states.erase( state );
+									update_hud_mesh( *entities, *pawn, *weapon );
+								}
 							}
 						}
 					}

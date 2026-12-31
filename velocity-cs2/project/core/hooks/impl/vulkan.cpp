@@ -296,6 +296,8 @@ namespace {
 		VkCommandPool pool{ };
 		VkCommandBuffer command{ };
 		VkSemaphore complete{ };
+		VkFence fence{ };
+		std::shared_ptr<xdraw::texture> composite;
 	};
 	struct Overlay {
 		VkDevice device{ };
@@ -304,10 +306,10 @@ namespace {
 		VkExtent2D size{ };
 		bool scaled{ };
 		VkRenderPass pass{ };
-		VkFence fence{ };
-		std::shared_ptr<xdraw::texture> composite;
 		ImGuiContext* context{ };
 		std::vector<Frame> frames;
+		std::vector<VkFence> ring_fences;
+		std::uint64_t frame_seq{ 0 };
 		bool attached = false, submitted = false;
 	} overlay;
 	void check( VkResult r )
@@ -334,8 +336,8 @@ namespace {
 				vkDestroyFramebuffer( o.device, f.framebuffer, nullptr );
 			}
 			f.framebuffer = { };
+			f.composite.reset( );
 		}
-		o.composite.reset( );
 		velocity::shutdown_menu( );
 		velocity::game::reset_game_hud( );
 		velocity::game::clear_other_visuals( );
@@ -360,6 +362,10 @@ namespace {
 		ImGui::SetCurrentContext( previous == o.context ? nullptr : previous );
 		for ( auto& f : o.frames )
 		{
+			if ( f.fence )
+			{
+				vkDestroyFence( o.device, f.fence, nullptr );
+			}
 			if ( f.complete )
 			{
 				vkDestroySemaphore( o.device, f.complete, nullptr );
@@ -376,10 +382,6 @@ namespace {
 			{
 				vkDestroyImageView( o.device, f.view, nullptr );
 			}
-		}
-		if ( o.fence )
-		{
-			vkDestroyFence( o.device, o.fence, nullptr );
 		}
 		if ( o.pass )
 		{
@@ -464,10 +466,12 @@ namespace {
 			check( vkAllocateCommandBuffers( s.device, &ca, &f.command ) );
 			VkSemaphoreCreateInfo si{ VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
 			check( vkCreateSemaphore( s.device, &si, nullptr, &f.complete ) );
+			VkFenceCreateInfo fc{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+			fc.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+			check( vkCreateFence( s.device, &fc, nullptr, &f.fence ) );
 		}
-		VkFenceCreateInfo fc{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
-		fc.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-		check( vkCreateFence( s.device, &fc, nullptr, &o.fence ) );
+		o.ring_fences.assign( count, VK_NULL_HANDLE );
+		o.frame_seq = 0;
 		o.context = ImGui::CreateContext( );
 		ImGui::GetIO( ).IniFilename = nullptr;
 		ImGui::GetIO( ).LogFilename = nullptr;
@@ -511,18 +515,22 @@ namespace {
 									next_i( d.instance, "vkGetPhysicalDeviceMemoryProperties" ) ),
 								info.VelocitySRGBTarget );
 		o.attached = true;
-		if ( gamma_composite || scaled )
+		const bool use_composite = gamma_composite || scaled;
+		if ( use_composite )
 		{
-			o.composite =
-				xdraw::create_render_texture( size.width, size.height,
-											  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-												  VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-											  render_format );
-			std::fprintf( stderr, "[velocity] offscreen GUI composition enabled\n" );
+			std::fprintf( stderr, "[velocity] offscreen GUI composition enabled (per-frame pipelined)\n" );
 		}
 		for ( auto& f : o.frames )
 		{
-			const VkImageView view = o.composite ? o.composite->view : f.view;
+			if ( use_composite )
+			{
+				f.composite =
+					xdraw::create_render_texture( size.width, size.height,
+												  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+													  VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+												  render_format );
+			}
+			const VkImageView view = f.composite ? f.composite->view : f.view;
 			VkFramebufferCreateInfo fi{ VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
 			fi.renderPass = o.pass;
 			fi.attachmentCount = 1;
@@ -559,7 +567,7 @@ namespace {
 				{
 					std::fprintf( stderr, "[velocity] background blur unavailable: %s\n", error.what( ) );
 				}
-				if ( o.composite || s.transfer_dst )
+				if ( use_composite || s.transfer_dst )
 				{
 					try
 					{
@@ -770,10 +778,20 @@ namespace {
 			ImGui::SetCurrentContext( o.context );
 			ImGui::GetIO( ).DisplaySize = ImVec2( frame.size.width, frame.size.height );
 			ImGui::GetIO( ).DisplayFramebufferScale = ImVec2( 1.f, 1.f );
-			check( vkWaitForFences( o.device, 1, &o.fence, VK_TRUE, UINT64_MAX ) );
-			// Pick up events received while waiting for the previous GPU frame.
-			drain_game_input( );
 			auto& f = o.frames.at( ci->pImageIndices[ 0 ] );
+			const std::size_t ring_slot = o.ring_fences.empty( ) ? 0 : ( o.frame_seq % o.ring_fences.size( ) );
+			const VkFence ring_fence = !o.ring_fences.empty( ) ? o.ring_fences[ ring_slot ] : VK_NULL_HANDLE;
+			if ( ring_fence && ring_fence != f.fence )
+			{
+				const std::array<VkFence, 2> fences{ f.fence, ring_fence };
+				check( vkWaitForFences( o.device, 2, fences.data( ), VK_TRUE, UINT64_MAX ) );
+			}
+			else
+			{
+				check( vkWaitForFences( o.device, 1, &f.fence, VK_TRUE, UINT64_MAX ) );
+			}
+			// Pick up events received while waiting for this swapchain image's prior GPU work.
+			drain_game_input( );
 			check( vkResetCommandPool( o.device, f.pool, 0 ) );
 			menu_toggle_key.store( settings::g_misc.menu_key.value, std::memory_order_release );
 			features::misc::fps_boost::record_render_thread( );
@@ -804,24 +822,24 @@ namespace {
 			begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 			check( vkBeginCommandBuffer( f.command, &begin ) );
 			native_preview::g_preview.record( f.command );
-			if ( o.composite )
+			if ( f.composite )
 			{
 				if ( scaled )
 				{
-					blit_composite( f.command, f.image, o.composite->image, frame.content, { { 0, 0 }, frame.size },
+					blit_composite( f.command, f.image, f.composite->image, frame.content, { { 0, 0 }, frame.size },
 						VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_GENERAL );
 				}
 				else
 				{
-				copy_composite( f.command, f.image, o.composite->image, it->second.size,
+				copy_composite( f.command, f.image, f.composite->image, it->second.size,
 								VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_UNDEFINED,
 								VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_GENERAL );
 				}
 			}
 			if ( xdraw::post_process_ready( ) )
 			{
-				xdraw::record_post_process( f.command, o.composite ? o.composite->image : f.image, frame.size,
-											o.composite ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR );
+				xdraw::record_post_process( f.command, f.composite ? f.composite->image : f.image, frame.size,
+											f.composite ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR );
 			}
 			if ( const auto preview_img = features::changer::g_panorama_preview.active_image( ); preview_img != VK_NULL_HANDLE )
 			{
@@ -841,39 +859,55 @@ namespace {
 			pass.framebuffer = f.framebuffer;
 			pass.renderArea.extent = frame.size;
 			vkCmdBeginRenderPass( f.command, &pass, VK_SUBPASS_CONTENTS_INLINE );
-			xdraw::render( f.command, &pass, o.composite ? o.composite->image : f.image,
-						   o.composite ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR );
+			xdraw::render( f.command, &pass, f.composite ? f.composite->image : f.image,
+						   f.composite ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR );
 			vkCmdEndRenderPass( f.command );
-			if ( o.composite )
+			if ( f.composite )
 			{
 				if ( scaled )
 				{
-					blit_composite( f.command, o.composite->image, f.image, { { 0, 0 }, frame.size }, frame.content,
+					blit_composite( f.command, f.composite->image, f.image, { { 0, 0 }, frame.size }, frame.content,
 						VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR );
 				}
 				else
 				{
-				copy_composite( f.command, o.composite->image, f.image, it->second.size, VK_IMAGE_LAYOUT_GENERAL,
+				copy_composite( f.command, f.composite->image, f.image, it->second.size, VK_IMAGE_LAYOUT_GENERAL,
 								VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_GENERAL,
 								VK_IMAGE_LAYOUT_PRESENT_SRC_KHR );
 				}
 			}
 			check( vkEndCommandBuffer( f.command ) );
-			std::vector<VkPipelineStageFlags> stages( ci->waitSemaphoreCount, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT );
+			const VkPipelineStageFlags wait_stage =
+				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
+				( xdraw::post_process_ready( ) ? ( VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT ) : 0 );
+			std::array<VkPipelineStageFlags, 8> stages_inline{};
+			std::vector<VkPipelineStageFlags> stages_heap;
+			const VkPipelineStageFlags* stage_ptr = stages_inline.data( );
+			if ( ci->waitSemaphoreCount <= stages_inline.size( ) )
+			{
+				for ( uint32_t i = 0; i < ci->waitSemaphoreCount; ++i ) stages_inline[ i ] = wait_stage;
+			}
+			else
+			{
+				stages_heap.assign( ci->waitSemaphoreCount, wait_stage );
+				stage_ptr = stages_heap.data( );
+			}
 			VkSubmitInfo si{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
 			si.waitSemaphoreCount = ci->waitSemaphoreCount;
 			si.pWaitSemaphores = ci->pWaitSemaphores;
-			si.pWaitDstStageMask = stages.data( );
+			si.pWaitDstStageMask = stage_ptr;
 			si.commandBufferCount = 1;
 			si.pCommandBuffers = &f.command;
 			si.signalSemaphoreCount = 1;
 			si.pSignalSemaphores = &f.complete;
-			check( vkResetFences( o.device, 1, &o.fence ) );
-			auto result = vkQueueSubmit( queue, 1, &si, o.fence );
+			check( vkResetFences( o.device, 1, &f.fence ) );
+			auto result = vkQueueSubmit( queue, 1, &si, f.fence );
 			if ( result != VK_SUCCESS )
 			{
 				throw std::runtime_error( "overlay submit failed" );
 			}
+			if ( !o.ring_fences.empty( ) ) o.ring_fences[ ring_slot ] = f.fence;
+			++o.frame_seq;
 			submitted = true;
 			forwarded.waitSemaphoreCount = 1;
 			forwarded.pWaitSemaphores = &f.complete;
@@ -1091,11 +1125,16 @@ namespace {
 	};
 	void poll_main_thread_features( )
 	{
-		if ( syscall( SYS_gettid ) != getpid( ) ) return;
+		static const pid_t main_pid = getpid( );
+		thread_local const pid_t self_tid = static_cast<pid_t>( syscall( SYS_gettid ) );
+		if ( self_tid != main_pid ) return;
+		static auto next_fast = std::chrono::steady_clock::time_point{};
+		const auto now = std::chrono::steady_clock::now( );
+		if ( now < next_fast ) return;
+		next_fast = now + std::chrono::milliseconds( 16 );
 		velocity::game::update_scoreboard_weapons();
 		features::changer::g_lobby.update( );
 		static auto next = std::chrono::steady_clock::time_point{};
-		const auto now = std::chrono::steady_clock::now( );
 		if ( now < next ) return;
 		next = now + std::chrono::milliseconds( 100 );
 		features::misc::other::poll_native_clantag( );

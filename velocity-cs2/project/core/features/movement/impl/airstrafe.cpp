@@ -99,34 +99,57 @@ namespace features::movement {
 		}
 
 		[[nodiscard]] float ramp_wish_yaw( const math::vector3& velocity, const math::vector3& normal, float preferred,
-										   float target, float dt, float friction, float wishspeed, float accel,
-										   float cap )
+										   float target, float dt, float gravity, float friction, float wishspeed,
+										   float accel, float cap )
 		{
 			constexpr auto radians = std::numbers::pi_v<float> / 180.0f;
-			const auto heading = std::atan2( velocity.y, velocity.x ) / radians;
-			const float candidates[]{ preferred, 2.0f * heading - preferred, heading + 90.0f, heading - 90.0f, heading,
-									  target };
-			auto best_yaw = preferred;
+			const float n_xy = std::hypot( normal.x, normal.y );
+			const float into_ramp = n_xy > 1e-4f ? std::atan2( -normal.y, -normal.x ) / radians : preferred;
+			const float speed_2d = velocity.length_2d( );
+			const float heading = speed_2d > 1.0f ? std::atan2( velocity.y, velocity.x ) / radians : target;
+			const float theta = ideal_strafe_angle( speed_2d, dt, wishspeed, accel, cap, friction );
+			const float yaw_plus = heading + theta;
+			const float yaw_minus = heading - theta;
+			const float into_plus = -( std::cos( yaw_plus * radians ) * normal.x + std::sin( yaw_plus * radians ) * normal.y );
+			const float into_minus = -( std::cos( yaw_minus * radians ) * normal.x + std::sin( yaw_minus * radians ) * normal.y );
+			const float optimal_into = into_plus >= into_minus ? yaw_plus : yaw_minus;
+
+			const float candidates[]{
+				optimal_into, into_ramp, into_ramp + 8.0f, into_ramp - 8.0f, into_ramp + 20.0f, into_ramp - 20.0f,
+				heading + 90.0f, heading - 90.0f, preferred, target
+			};
+			auto best_yaw = into_ramp;
 			auto best_score = -std::numeric_limits<float>::infinity( );
 			for ( const auto yaw : candidates )
 			{
+				const float wx = std::cos( yaw * radians );
+				const float wy = std::sin( yaw * radians );
+				const float wish_into = n_xy > 1e-4f ? -( wx * normal.x + wy * normal.y ) / n_xy : 0.0f;
 				auto predicted = velocity;
 				simulate_air_accelerate( predicted.x, predicted.y, yaw, dt, friction, wishspeed, accel, cap );
+				predicted.z -= gravity * dt;
 
 				const auto into_plane = predicted.dot( normal );
-				if ( into_plane < 0.0f )
+				const bool on_plane = into_plane < 0.0f;
+				if ( on_plane )
 				{
 					predicted -= normal * into_plane;
 				}
 				const auto directional =
 					predicted.x * std::cos( target * radians ) + predicted.y * std::sin( target * radians );
-				const auto score = predicted.length_2d( ) + directional * 0.001f;
+				const float speed_3d = std::sqrt( predicted.x * predicted.x + predicted.y * predicted.y +
+												  predicted.z * predicted.z );
+				// Prioritize staying pressed onto the ramp plane (on_plane + wish_into > 0)
+				// and maximizing 3D speed along the ramp rather than flying off in 2D.
+				const float score = speed_3d + ( on_plane ? 1.5f : -6.0f ) + std::clamp( wish_into, -1.0f, 1.0f ) * 0.75f +
+									directional * 0.001f;
 				if ( score > best_score )
 				{
 					best_score = score;
 					best_yaw = yaw;
 				}
 			}
+			math::helpers::normalize_angle( best_yaw );
 			return best_yaw;
 		}
 	} // namespace
@@ -288,10 +311,12 @@ namespace features::movement {
 			return;
 		}
 
+		const bool ramp_slide_on_contact =
+			ctx.contact && ctx.contact->sliding_uphill && settings::g_movement.airstrafe_ramp_slide.value;
 		auto intent = movement_from_buttons( this->m_last_pressed );
 		if ( intent.x == 0.0f && intent.y == 0.0f && !ctx.wants_stop )
 		{
-			if ( ctx.fully_directional )
+			if ( ctx.fully_directional && !ramp_slide_on_contact )
 			{
 				return;
 			}
@@ -303,7 +328,31 @@ namespace features::movement {
 		const auto air_cap = ctx.air_max_wishspeed;
 		constexpr auto radians = std::numbers::pi_v<float> / 180.0f;
 		constexpr auto dt = ( 1.f / 64.f ) / static_cast<float>( k_max_subticks );
-		const auto desired_yaw = ctx.physical_angles.y + std::atan2( intent.y, intent.x ) / radians;
+		auto desired_yaw = ctx.physical_angles.y + std::atan2( intent.y, intent.x ) / radians;
+		math::helpers::normalize_angle( desired_yaw );
+		const float smooth_pct = std::clamp( settings::g_movement.airstrafe_smoothness.value, 1.0f, 100.0f );
+		if ( !ramp_slide_on_contact && !ctx.wants_stop && smooth_pct < 99.5f && pre.networked_velocity.length_2d( ) > 20.0f )
+		{
+			if ( !m_has_smoothed_yaw )
+			{
+				m_smoothed_yaw = desired_yaw;
+				m_has_smoothed_yaw = true;
+			}
+			else
+			{
+				float diff = desired_yaw - m_smoothed_yaw;
+				math::helpers::normalize_angle( diff );
+				const float alpha = std::clamp( smooth_pct * 0.01f, 0.05f, 1.0f );
+				m_smoothed_yaw += diff * alpha;
+				math::helpers::normalize_angle( m_smoothed_yaw );
+				desired_yaw = m_smoothed_yaw;
+			}
+		}
+		else
+		{
+			m_smoothed_yaw = desired_yaw;
+			m_has_smoothed_yaw = true;
+		}
 
 		math::vector3 forward{ }, left{ };
 		math::helpers::angle_vectors_2d( plan.angles.y, forward, left );
@@ -380,8 +429,13 @@ namespace features::movement {
 			}
 			if ( !ctx.wants_stop && ramp_active && settings::g_movement.airstrafe_ramp_slide.value )
 			{
-				wish_yaw = ramp_wish_yaw( velocity, contact->normal, wish_yaw, desired_yaw, dt, pre.surface_friction,
-										  max_speed, air_accel, air_cap );
+				const float ramp_yaw = ramp_wish_yaw( velocity, contact->normal, wish_yaw, desired_yaw, dt, ctx.gravity,
+													  pre.surface_friction, max_speed, air_accel, air_cap );
+				const float r_str = std::clamp( settings::g_movement.airstrafe_ramp_strength.value, 10.0f, 100.0f ) * 0.01f;
+				float r_delta = ramp_yaw - wish_yaw;
+				math::helpers::normalize_angle( r_delta );
+				wish_yaw = wish_yaw + r_delta * r_str;
+				math::helpers::normalize_angle( wish_yaw );
 			}
 
 			const math::vector3 wish{ std::cos( wish_yaw * radians ), std::sin( wish_yaw * radians ), 0.0f };
@@ -440,10 +494,12 @@ namespace features::movement {
 		const auto velocity = prestate.networked_velocity;
 		const auto command_yaw = plan.angles.y;
 
+		const bool ramp_slide_on_contact =
+			ctx.contact && ctx.contact->sliding_uphill && settings::g_movement.airstrafe_ramp_slide.value;
 		auto player_move = movement_from_buttons( this->m_last_pressed );
 		if ( player_move.x == 0.0f && player_move.y == 0.0f )
 		{
-			if ( ctx.fully_directional )
+			if ( ctx.fully_directional && !ramp_slide_on_contact )
 			{
 				return;
 			}
@@ -466,6 +522,29 @@ namespace features::movement {
 			std::atan2( player_move.y, player_move.x ) * ( 180.0f / std::numbers::pi_v<float> );
 		auto target_yaw = ctx.physical_angles.y + intent_yaw_offset;
 		math::helpers::normalize_angle( target_yaw );
+		const float smooth_pct = std::clamp( settings::g_movement.airstrafe_smoothness.value, 1.0f, 100.0f );
+		if ( !ramp_slide_on_contact && smooth_pct < 99.5f && velocity.length_2d( ) > 20.0f )
+		{
+			if ( !m_has_smoothed_yaw )
+			{
+				m_smoothed_yaw = target_yaw;
+				m_has_smoothed_yaw = true;
+			}
+			else
+			{
+				float diff = target_yaw - m_smoothed_yaw;
+				math::helpers::normalize_angle( diff );
+				const float alpha = std::clamp( smooth_pct * 0.01f, 0.05f, 1.0f );
+				m_smoothed_yaw += diff * alpha;
+				math::helpers::normalize_angle( m_smoothed_yaw );
+				target_yaw = m_smoothed_yaw;
+			}
+		}
+		else
+		{
+			m_smoothed_yaw = target_yaw;
+			m_has_smoothed_yaw = true;
+		}
 
 		if ( !ctx.subtick_angles )
 		{
@@ -498,6 +577,11 @@ namespace features::movement {
 													   4.0f * std::fmax( std::abs( progress ),
 																		 predicted.length_2d( ) * 0.5f ) ) );
 			};
+			const auto ramp_slide_enabled = settings::g_movement.airstrafe_ramp_slide.value;
+			const auto ramp_strength =
+				std::clamp( settings::g_movement.airstrafe_ramp_strength.value, 10.0f, 100.0f ) * 0.01f;
+			const auto ramp_n_xy = contact && contact->sliding_uphill
+				? std::hypot( contact->normal.x, contact->normal.y ) : 0.0f;
 			const auto solve = [ & ]( float yaw ) {
 				if ( adaptive_yaw )
 				{
@@ -554,11 +638,18 @@ namespace features::movement {
 													 slice_wishspeed * std::fmin( magnitude, 1.0f ), sv_airaccelerate,
 													 sv_air_max_wishspeed );
 						}
-						if ( on_ramp && predicted.dot( contact->normal ) < 0.0f )
+						bool stayed_on_ramp = false;
+						if ( on_ramp )
 						{
-							predicted -= contact->normal * predicted.dot( contact->normal );
+							if ( ramp_slide_enabled ) predicted.z -= ctx.gravity * dt;
+							const auto into_plane = predicted.dot( contact->normal );
+							if ( into_plane < 0.0f )
+							{
+								predicted -= contact->normal * into_plane;
+								stayed_on_ramp = true;
+							}
 						}
-						if ( !adaptive_yaw && !ctx.fixed_antiaim && !on_landing &&
+						if ( !adaptive_yaw && !ctx.fixed_antiaim && !on_landing && !( on_ramp && ramp_slide_enabled ) &&
 							 predicted.length_2d( ) < simulated.length_2d( ) )
 						{
 							continue;
@@ -570,10 +661,32 @@ namespace features::movement {
 							continue;
 						}
 
-						const auto score = on_landing								 ? wish.dot( heading )
-										   : ( adaptive_yaw || ctx.fixed_antiaim ) ? steering_score( predicted )
-																				   : predicted.length_2d( ) +
-																						 predicted.dot( target ) * 0.001f;
+						float score;
+						if ( on_landing )
+						{
+							score = wish.dot( heading );
+						}
+						else if ( on_ramp && ramp_slide_enabled )
+						{
+							const float wish_into = ( magnitude > 0.0001f && ramp_n_xy > 1e-4f )
+								? -( wish.x * contact->normal.x + wish.y * contact->normal.y ) / ramp_n_xy
+								: -0.5f;
+							const float speed_3d = std::sqrt( predicted.x * predicted.x + predicted.y * predicted.y +
+															  predicted.z * predicted.z );
+							const float surf_score = speed_3d + ( stayed_on_ramp ? 1.5f : -6.0f ) +
+													 std::clamp( wish_into, -1.0f, 1.0f ) * 0.75f +
+													 predicted.dot( target ) * 0.001f;
+							const float normal_score = ( adaptive_yaw || ctx.fixed_antiaim )
+								? steering_score( predicted )
+								: predicted.length_2d( ) + predicted.dot( target ) * 0.001f;
+							score = normal_score * ( 1.0f - ramp_strength ) + surf_score * ramp_strength;
+						}
+						else
+						{
+							score = ( adaptive_yaw || ctx.fixed_antiaim )
+								? steering_score( predicted )
+								: predicted.length_2d( ) + predicted.dot( target ) * 0.001f;
+						}
 
 						if ( score > best_score + ( adaptive_yaw ? 0.001f : 0.0f ) )
 						{
@@ -598,13 +711,28 @@ namespace features::movement {
 				const auto wishspeed = stamina_scaled_wishspeed(ctx.max_speed, prestate.stamina, ctx.duck_amount);
 				const auto preferred = compute_wish_yaw(velocity.x, velocity.y, target_yaw, dt,
 					(m_substep_counter & 1) != 0, wishspeed, sv_airaccelerate, sv_air_max_wishspeed, surface_friction);
-				const float candidates[]{preferred, 2.f * heading - preferred, target_yaw};
-				auto best_score = steering_score(selected.velocities.back());
+				const bool surfing = contact && contact->sliding_uphill && ramp_slide_enabled;
+				const float into_ramp = surfing && ramp_n_xy > 1e-4f
+					? std::atan2( -contact->normal.y, -contact->normal.x ) / radians
+					: preferred;
+				const float ramp_yaw = surfing
+					? ramp_wish_yaw( velocity, contact->normal, preferred, target_yaw, dt, ctx.gravity,
+									 surface_friction, wishspeed, sv_airaccelerate, sv_air_max_wishspeed )
+					: preferred;
+				const auto eval_plan = [ & ]( const fixed_plan& fp ) {
+					if ( !surfing ) return steering_score( fp.velocities.back( ) );
+					const auto& v = fp.velocities.back( );
+					const float speed_3d = std::sqrt( v.x * v.x + v.y * v.y + v.z * v.z );
+					const float surf_s = speed_3d + v.dot( target ) * 0.001f;
+					return steering_score( v ) * ( 1.0f - ramp_strength ) + surf_s * ramp_strength;
+				};
+				const float candidates[]{ preferred, 2.f * heading - preferred, target_yaw, ramp_yaw, into_ramp };
+				auto best_score = eval_plan( selected );
 				for (const auto wish_yaw : candidates)
 				{
 					const auto yaw = command_yaw + std::remainder(wish_yaw - command_yaw, 45.f);
 					const auto candidate = solve(yaw);
-					const auto score = steering_score(candidate.velocities.back());
+					const auto score = eval_plan( candidate );
 					if (score > best_score + .001f)
 					{
 						best_score = score;
@@ -701,7 +829,8 @@ namespace features::movement {
 		{
 			const auto interval_end = interval_ends[ i ];
 			const auto sub_frame = ( interval_end - interval_start ) * ( 1.f / 64.f );
-			if ( contact && contact->sliding_uphill && !ramp_active && interval_end >= contact->fraction )
+			if ( contact && contact->sliding_uphill && !ramp_active &&
+				 interval_end >= std::min( contact->fraction, endpoint ) )
 			{
 				const auto air_gain = math::vector3{ sim_vx - velocity.x, sim_vy - velocity.y, 0.0f };
 				auto projected = contact->velocity + air_gain;
@@ -728,8 +857,8 @@ namespace features::movement {
 			if ( ramp_active && settings::g_movement.airstrafe_ramp_slide.value )
 			{
 				const float ramp_yaw = ramp_wish_yaw( { sim_vx, sim_vy, sim_vz }, contact->normal, wishdir_yaw, target_yaw,
-													  sub_frame, surface_friction, slice_wishspeed, sv_airaccelerate,
-													  sv_air_max_wishspeed );
+													  sub_frame, ctx.gravity, surface_friction, slice_wishspeed,
+													  sv_airaccelerate, sv_air_max_wishspeed );
 				const float r_str = std::clamp( settings::g_movement.airstrafe_ramp_strength.value, 10.0f, 100.0f ) * 0.01f;
 				float r_delta = ramp_yaw - wishdir_yaw;
 				math::helpers::normalize_angle( r_delta );
@@ -883,6 +1012,7 @@ namespace features::movement {
 		if ( !ctx.airstrafe_enabled || ctx.camera_action || ctx.firing ||
 			 ctx.assist_active || ( ctx.pre.flags & 1 ) )
 		{
+			m_has_smoothed_yaw = false;
 			return { };
 		}
 

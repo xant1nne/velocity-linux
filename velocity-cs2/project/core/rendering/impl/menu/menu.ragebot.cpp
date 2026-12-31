@@ -54,12 +54,18 @@ namespace rendering {
 			wg.no_spread.value = ( wg.spread_mode.value == 2 );
 
 			xui::checkbox( "autostop", wg.autostop );
-			if ( xui::begin_popup( "##autostop_popup", 220.0f ) )
+			if ( wg.autostop.value )
 			{
-				xui::checkbox( "smart air stop##as", wg.autostop_air );
-				xui::checkbox( "early stop##as", wg.autostop_early );
-				xui::checkbox( "slide accuracy##as", wg.autostop_slide );
-				xui::end_popup( );
+				static constexpr const char* stop_options[]{ "stop in air", "early", "between shots", "full stop" };
+				bool selected[]{ wg.autostop_in_air.value, wg.autostop_early.value,
+					wg.autostop_between_shots.value, wg.autostop_full_stop.value };
+				if ( xui::multicombo( "autostop options", selected, stop_options, 4 ) )
+				{
+					wg.autostop_in_air.value = selected[0];
+					wg.autostop_early.value = selected[1];
+					wg.autostop_between_shots.value = selected[2];
+					wg.autostop_full_stop.value = selected[3];
+				}
 			}
 			if ( this->m_subtab == 4 )
 			{
@@ -89,9 +95,23 @@ namespace rendering {
 			}
 
 			heading("targeting");
+			static constexpr const char* target_modes[]{ "damage", "crosshair", "distance", "lowest hp" };
+			xui::combo( "target selection", wg.target_selection.value, target_modes, 4 );
 			xui::multicombo( "hitboxes", wg.hitboxes, detail::hitbox_names, 6 );
 			xui::checkbox( "force bodyaim", wg.body_aim );
-			xui::slider_float( "pointscale", wg.pointscale, 0.0f, 100.0f, "%.0f%%" );
+			{
+				static constexpr const char* baim_conds[]{ "lethal", "in air" };
+				bool baim_sel[]{ wg.prefer_baim_lethal.value, wg.prefer_baim_air.value };
+				if ( xui::multicombo( "prefer bodyaim", baim_sel, baim_conds, 2 ) )
+				{
+					wg.prefer_baim_lethal.value = baim_sel[ 0 ];
+					wg.prefer_baim_air.value = baim_sel[ 1 ];
+				}
+			}
+			xui::slider_int( "bodyaim hp", wg.prefer_baim_hp, 0, 99, wg.prefer_baim_hp.value > 0 ? "<= %d hp" : "off" );
+			xui::slider_float( "head scale", wg.head_pointscale, 0.0f, 100.0f, "%.0f%%" );
+			xui::slider_float( "body scale", wg.body_pointscale, 0.0f, 100.0f, "%.0f%%" );
+			wg.pointscale.value = wg.body_pointscale.value;
 			xui::checkbox( "dynamic point scale", wg.dynamic_pointscale );
 			xui::checkbox( "debug multipoints", wg.debug_multipoints );
 
@@ -143,9 +163,15 @@ namespace rendering {
 			if ( aa.yaw == yaw_mode::spin )
 				xui::slider_float( "degrees per second", aa.spin_speed, 30.0f, 1440.0f, "%.0f" );
 
+			constexpr const char* jitter_items[]{ "off", "center", "offset", "random", "3-way" };
+			xui::combo( "jitter", aa.jitter.value, jitter_items, 5 );
+			if ( aa.jitter.value != settings::combat::antiaim::jitter_mode::off )
+				xui::slider_float( "jitter range", aa.jitter_range, -180.0f, 180.0f, "%.0f°" );
+
 			xui::checkbox( "compensate roll", aa.auto_yaw_adjust );
 			xui::checkbox( "force left", aa.manual_left );
 			xui::checkbox( "force right", aa.manual_right );
+			xui::checkbox( "force back", aa.manual_back );
 			xui::checkbox( "hide shots", aa.hide_shots );
 			xui::checkbox( "avoid backstab", aa.avoid_backstab );
 			xui::checkbox( "direction indicator", aa.direction_indicator );

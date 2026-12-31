@@ -1,4 +1,5 @@
 #pragma once
+#include <core/features/combat/hitchance.hpp>
 #include <core/systems/spread_pattern.hpp>
 #include <core/features/combat/accuracy.hpp>
 #include <algorithm>
@@ -14,6 +15,8 @@ namespace features::combat {
 		float expected_damage{}, chance{};
 		int kills{};
 		float effective_damage{}, lethal_chance{};
+		int evaluated_samples{};
+		[[nodiscard]] bool complete() const { return samples > 0 && evaluated_samples == samples; }
 	};
 	// Each seed is one whole trigger pull. Pellet damage accumulates within
 	// that shot; an unreadable sample invalidates the estimate, not a miss.
@@ -25,12 +28,22 @@ namespace features::combat {
 		if ( std::isnan(health) || health <= 0.f ||
 			(successes_needed && (*successes_needed < 0 || *successes_needed > samples)) ) return {};
 		shot_probability result;
+		result.samples = samples;
 		double total = 0., effective_total=0.;
+		const auto finish = [&]() -> std::optional<shot_probability> {
+			// Partial gate results are conservative lower bounds over the full sample set.
+			result.chance = float(result.successes) / samples;
+			result.expected_damage = float(total / samples);
+			result.effective_damage = float(effective_total / samples);
+			result.lethal_chance = float(result.kills) / samples;
+			if (!std::isfinite(result.expected_damage) || !std::isfinite(result.effective_damage)) return {};
+			return result;
+		};
 		for ( int seed = 0; seed < samples; ++seed ) {
 			// Gate-only callers need a proof of passing or failing the complete
 			// set. Ranking callers still consume every sample and its damage.
 			if ( successes_needed && ((stop_on_success && result.successes >= *successes_needed) ||
-				result.successes + samples - seed < *successes_needed) ) return result;
+				!hitchance::can_reach(result.successes,seed,samples,*successes_needed)) ) return finish();
 			const auto pattern = pattern_for(seed);
 			if ( !pattern || pattern->count < 1 || pattern->count > velocity::game::spread_pattern::capacity ) return {};
 			double damage = 0.;
@@ -45,14 +58,9 @@ namespace features::combat {
 			if ( damage >= health ) ++result.kills;
 			total += damage;
 			effective_total += std::min(damage,double(health));
+			++result.evaluated_samples;
 		}
-		result.samples = samples;
-		result.chance = float(result.successes) / samples;
-		result.expected_damage = float(total / samples);
-		result.effective_damage = float(effective_total / samples);
-		result.lethal_chance = float(result.kills) / samples;
-		if ( !std::isfinite(result.expected_damage) || !std::isfinite(result.effective_damage) ) return {};
-		return result;
+		return finish();
 	}
 
 	struct shot_rank {
@@ -61,10 +69,13 @@ namespace features::combat {
 		int tick{};
 		float lethal_chance{};
 		bool extrapolated{};
+		bool prefer_body{};
+		float target_priority{};
 		[[nodiscard]] bool valid() const {
 			return std::isfinite(chance) && chance >= 0.f && chance <= 1.f &&
 				std::isfinite(expected_damage) && expected_damage >= 0.f && std::isfinite(fov) && fov >= 0.f &&
-				std::isfinite(lethal_chance) && lethal_chance >= 0.f && lethal_chance <= 1.f;
+				std::isfinite(lethal_chance) && lethal_chance >= 0.f && lethal_chance <= 1.f &&
+				std::isfinite(target_priority);
 		}
 	};
 	inline bool better_shot( const shot_rank& a, const shot_rank& b )
@@ -72,8 +83,9 @@ namespace features::combat {
 		if ( !a.valid() ) return false;
 		if ( !b.valid() ) return true;
 		// Treat a predicted pose as a fallback behind passing observed records.
-		return std::tuple(a.passes, !a.extrapolated, a.lethal, a.lethal_chance, a.expected_damage, a.chance, a.observed, a.direct, a.center, -a.fov, a.tick) >
-			std::tuple(b.passes, !b.extrapolated, b.lethal, b.lethal_chance, b.expected_damage, b.chance, b.observed, b.direct, b.center, -b.fov, b.tick);
+		// target_priority is 0.f in default damage mode, or negative FOV/distance/HP per target.
+		return std::tuple(a.passes, !a.extrapolated, a.target_priority, a.prefer_body, a.lethal, a.lethal_chance, a.expected_damage, a.chance, a.observed, a.direct, a.center, -a.fov, a.tick) >
+			std::tuple(b.passes, !b.extrapolated, b.target_priority, b.prefer_body, b.lethal, b.lethal_chance, b.expected_damage, b.chance, b.observed, b.direct, b.center, -b.fov, b.tick);
 	}
 	// The caller supplies sorted unobstructed upper bounds. Preserve that
 	// order as each leading candidate receives its traced score.
@@ -89,12 +101,14 @@ namespace features::combat {
 			choice.evaluation=*result;
 			update(choice,*result);
 			if (!choice.rank.valid()) { choices.erase(choices.begin()); continue; }
-			// Fast reaction: if the leading candidate already passes hitchance and
-			// is lethal, fire immediately instead of spending more world traces.
-			if (choice.rank.passes && choice.rank.lethal) return true;
-			// Only the leader changed. Reinsert it before equal ranks, preserving stable-sort ties.
+			// Reinsert the evaluated leader into its true sorted position before deciding
+			// to fire; if it dropped (e.g. a wall-clipped edge multipoint), higher-hitchance
+			// center candidates right behind it will be evaluated next. Once the evaluated
+			// leader still strictly dominates every remaining unevaluated upper bound,
+			// fire immediately (for both lethal and non-lethal passing shots).
 			const auto destination=std::lower_bound(choices.begin()+1,choices.end(),choice,
 				[](const auto& a,const auto& b){ return better_shot(a.rank,b.rank); });
+			if (destination == choices.begin() + 1 && choice.rank.passes) return true;
 			std::rotate(choices.begin(),choices.begin()+1,destination);
 		}
 		// If the budget expired while checking a higher-upper-bound candidate,
