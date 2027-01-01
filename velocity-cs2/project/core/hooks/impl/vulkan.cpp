@@ -34,6 +34,7 @@
 #include <SDL3/SDL_vulkan.h>
 #include <pthread.h>
 #include <thread>
+#include <chrono>
 #include <unistd.h>
 #include <sys/syscall.h>
 #include <utilities/hooking/dispatch.hpp>
@@ -115,8 +116,14 @@ namespace {
 	{
 		return handle ? *reinterpret_cast<void* const*>( handle ) : nullptr;
 	}
-	bool visible = false, cursor_before = true, text_before = false, owned_text_input = false;
-	std::atomic<bool> relative_before{ }, capture_input{ }, filter_capture_input{ }, text_input_focus{ };
+	bool visible = false;
+	std::atomic<bool> capture_input{ }, text_input_focus{ }, input_sync_requested{ };
+	// Accessed only by SDL's main thread; GUI capture never replaces game intent.
+	std::map<SDL_WindowID, bool> requested_relative_modes;
+	struct input_capture_session {
+		SDL_WindowID window{};
+		bool relative_before{}, cursor_before{}, text_before{}, owned_text{};
+	} input_capture;
 	std::atomic<int> menu_toggle_key{ SDL_SCANCODE_INSERT };
 	std::atomic<SDL_Window*> input_window{ };
 	velocity::input_queue pending_input;
@@ -194,54 +201,75 @@ namespace {
 	}
 	void set_visible( bool value, bool publish_input = true )
 	{
+		if ( publish_input ) capture_input.store( value, std::memory_order_release );
+		input_sync_requested.store( true, std::memory_order_release );
+		if ( !value ) text_input_focus.store( false, std::memory_order_release );
 		if ( value == visible )
 		{
 			return;
 		}
-		if ( window )
-		{
-			if ( value )
-			{
-				relative_before = SDL_GetWindowRelativeMouseMode( window );
-				cursor_before = SDL_CursorVisible( );
-				text_before = SDL_TextInputActive( window );
-				if ( auto fn = real_relative( ) )
-				{
-					fn( window, false );
-				}
-				SDL_ShowCursor( );
-			}
-			else
-			{
-				// Discard the relative movement accumulated while the cursor was free.
-				SDL_GetRelativeMouseState( nullptr, nullptr );
-				if ( auto fn = real_relative( ) )
-				{
-					fn( window, relative_before );
-				}
-				SDL_GetRelativeMouseState( nullptr, nullptr );
-				if ( !cursor_before )
-				{
-					SDL_HideCursor( );
-				}
-				if ( owned_text_input && !text_before )
-				{
-					SDL_StopTextInput( window );
-				}
-				owned_text_input = false;
-			}
-		}
 		visible = value;
-		if ( !value )
-		{
-			text_input_focus.store( false, std::memory_order_release );
-		}
-		capture_input.store( value, std::memory_order_release );
-		filter_capture_input.store( value, std::memory_order_release );
-		input_window.store( window, std::memory_order_release );
-		std::fprintf( stderr, "[velocity] menu %s (relative_before=%d)\n", visible ? "opened" : "closed", relative_before.load( std::memory_order_relaxed ) ? 1 : 0 );
+		std::fprintf( stderr, "[velocity] menu %s (input handoff queued)\n", visible ? "opened" : "closed" );
 		velocity::set_menu_open( value );
 		xui::ctx( ).input = { };
+	}
+	void synchronize_game_input( )
+	{
+		if ( !SDL_IsMainThread() || !input_sync_requested.exchange(false, std::memory_order_acq_rel) ) return;
+		const bool capture = capture_input.load(std::memory_order_acquire);
+		auto* target = input_capture.window ? SDL_GetWindowFromID(input_capture.window) : nullptr;
+		if ( input_capture.window && !target ) {
+			requested_relative_modes.erase(input_capture.window);
+			input_capture = {};
+			input_window.store(nullptr,std::memory_order_release);
+		}
+		bool opening = false;
+		if ( capture && !input_capture.window ) {
+			target = SDL_GetKeyboardFocus();
+			if (!target) { input_sync_requested.store(true,std::memory_order_release); return; }
+			const auto id = SDL_GetWindowID(target);
+			if (!id) return;
+			input_capture = {id,SDL_GetWindowRelativeMouseMode(target),SDL_CursorVisible(),SDL_TextInputActive(target),false};
+			input_window.store(target,std::memory_order_release);
+			opening = true;
+		}
+		if (!target || !input_capture.window) return;
+		const auto request = requested_relative_modes.find(input_capture.window);
+		const bool wanted = capture ? false : (request != requested_relative_modes.end() ? request->second : input_capture.relative_before);
+		const bool changed = SDL_GetWindowRelativeMouseMode(target) != wanted;
+		if (!capture) SDL_GetRelativeMouseState(nullptr,nullptr);
+		if (changed) {
+			const auto fn = real_relative();
+			if (!fn || !fn(target,wanted)) {
+				input_sync_requested.store(true,std::memory_order_release);
+				static auto next_report = std::chrono::steady_clock::time_point{};
+				const auto now = std::chrono::steady_clock::now();
+				if (now >= next_report) {
+					next_report = now + std::chrono::seconds(1);
+					std::fprintf(stderr,"[velocity] menu mouse handoff failed: %s\n",SDL_GetError());
+				}
+				return;
+			}
+		}
+		if (capture) {
+			SDL_ShowCursor();
+			const bool text = text_input_focus.load(std::memory_order_acquire);
+			if (text && !SDL_TextInputActive(target)) {
+				input_capture.owned_text = SDL_StartTextInput(target);
+				if (!input_capture.owned_text) input_sync_requested.store(true,std::memory_order_release);
+			}
+			else if (!text && input_capture.owned_text && !input_capture.text_before) {
+				SDL_StopTextInput(target); input_capture.owned_text = false;
+			}
+		}
+		else {
+			SDL_GetRelativeMouseState(nullptr,nullptr);
+			if (!input_capture.cursor_before) SDL_HideCursor();
+			if (input_capture.owned_text && !input_capture.text_before) SDL_StopTextInput(target);
+		}
+		if (opening || changed || !capture)
+			std::fprintf(stderr,"[velocity] menu mouse %s window=%u relative=%d\n",capture?"captured":"released",input_capture.window,int(wanted));
+		if (!capture) { input_capture = {}; input_window.store(nullptr,std::memory_order_release); }
 	}
 
 	void transition_composite( VkCommandBuffer command, VkImage image, VkImageLayout before, VkImageLayout after )
@@ -809,14 +837,8 @@ namespace {
 				features::changer::g_panorama_preview.close( );
 			}
 			const bool wants_text = visible && xui::ctx( ).active_text_input != xui::null_id;
-			text_input_focus.store( wants_text, std::memory_order_release );
-			if ( window && wants_text && !SDL_TextInputActive( window ) )
-				owned_text_input = SDL_StartTextInput( window );
-			else if ( window && !wants_text && owned_text_input )
-			{
-				SDL_StopTextInput( window );
-				owned_text_input = false;
-			}
+			if (text_input_focus.exchange(wants_text,std::memory_order_acq_rel) != wants_text)
+				input_sync_requested.store(true,std::memory_order_release);
 			xdraw::end_frame( );
 			VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
 			begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -953,9 +975,18 @@ EXPORT bool SDL_SetWindowRelativeMouseMode( SDL_Window* w, bool enabled )
 	{
 		return false;
 	}
+	if (SDL_IsMainThread()) {
+		const auto id = SDL_GetWindowID(w);
+		if (id) {
+			const auto previous = requested_relative_modes.find(id);
+			if (previous == requested_relative_modes.end() || previous->second != enabled)
+				std::fprintf(stderr,"[velocity] game mouse request window=%u relative=%d gui_capture=%d\n",id,int(enabled),int(capture_input.load(std::memory_order_acquire)));
+			requested_relative_modes[id] = enabled;
+		}
+		input_sync_requested.store(true,std::memory_order_release);
+	}
 	if ( capture_input.load( std::memory_order_acquire ) && w == input_window.load( std::memory_order_acquire ) )
 	{
-		relative_before.store( enabled, std::memory_order_release );
 		return fn( w, false );
 	}
 	return fn( w, enabled );
@@ -994,13 +1025,7 @@ namespace {
 		}
 		if ( event.type == SDL_EVENT_WINDOW_FOCUS_GAINED && visible && window )
 		{
-			if ( auto fn = real_relative( ) )
-			{
-				fn( window, false );
-			}
-			SDL_ShowCursor( );
-			if ( text_input_focus.load( std::memory_order_acquire ) && !SDL_TextInputActive( window ) )
-				owned_text_input = SDL_StartTextInput( window );
+			input_sync_requested.store(true,std::memory_order_release);
 		}
 		if ( menu_toggle_event( event ) )
 		{
@@ -1055,6 +1080,7 @@ namespace {
 		if ( toggle )
 		{
 			capture_input.store( !capture, std::memory_order_release );
+			input_sync_requested.store( true, std::memory_order_release );
 		}
 		return toggle || ( capture && input );
 	}
@@ -1073,16 +1099,18 @@ namespace {
 	}
 	bool filter_game_event( const SDL_Event& event )
 	{
-
+		if (event.type == SDL_EVENT_WINDOW_DESTROYED && SDL_IsMainThread()) {
+			requested_relative_modes.erase(event.window.windowID);
+			input_sync_requested.store(true,std::memory_order_release);
+		}
 		const bool toggle = menu_toggle_event( event );
 		const bool input = ( event.type >= SDL_EVENT_KEY_DOWN && event.type <= SDL_EVENT_TEXT_INPUT ) ||
 						   ( event.type >= SDL_EVENT_MOUSE_MOTION && event.type <= SDL_EVENT_MOUSE_WHEEL );
 		if ( toggle )
 		{
-			filter_capture_input.store( capture_input.load( std::memory_order_acquire ), std::memory_order_release );
 			return true;
 		}
-		if ( !capture_input.load( std::memory_order_acquire ) && !filter_capture_input.load( std::memory_order_acquire ) )
+		if ( !capture_input.load( std::memory_order_acquire ) )
 		{
 			return false;
 		}
@@ -1125,6 +1153,14 @@ namespace {
 	};
 	void poll_main_thread_features( )
 	{
+		if (SDL_IsMainThread()) {
+			static auto next_input_sync = std::chrono::steady_clock::time_point{};
+			const auto now = std::chrono::steady_clock::now();
+			if (now >= next_input_sync) {
+				next_input_sync = now + std::chrono::milliseconds(16);
+				synchronize_game_input();
+			}
+		}
 		static const pid_t main_pid = getpid( );
 		thread_local const pid_t self_tid = static_cast<pid_t>( syscall( SYS_gettid ) );
 		if ( self_tid != main_pid ) return;

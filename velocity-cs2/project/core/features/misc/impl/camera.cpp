@@ -28,6 +28,7 @@
 #include <SDL3/SDL.h>
 #include <dlfcn.h>
 #include <memory>
+#include <chrono>
 
 namespace velocity::game {
 	namespace {
@@ -96,6 +97,13 @@ namespace velocity::game {
 				const std::optional<velocity::game::local_player> local = latest_local_player( );
 				const math::vector3 correction = local ? features::combat::legit_recoil_camera( local->identity( ) ) : math::vector3{};
 				const math::vector3 angles = *input + correction;
+				static auto next_report = std::chrono::steady_clock::time_point{};
+				const auto now = std::chrono::steady_clock::now();
+				if (now >= next_report && std::isfinite(original->x) && std::isfinite(original->y) && std::isfinite(original->z)) {
+					next_report = now + std::chrono::seconds(1);
+					velocity::debug::log("[camera] recoil_view native=(%.3f,%.3f,%.3f) input=(%.3f,%.3f,%.3f) correction=(%.3f,%.3f,%.3f)",
+						original->x,original->y,original->z,input->x,input->y,input->z,correction.x,correction.y,correction.z);
+				}
 				( void )memory::safe_write( view + camera_native.layout.angles, angles );
 			}
 		}

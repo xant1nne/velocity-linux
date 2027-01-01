@@ -108,12 +108,7 @@ namespace features::combat {
 				// penetrate past 3000u, with zero penetration power, or through impenetrable materials.
 				if ( m_weapon_data.penetration <= 0.f || ( trace->end - start ).length_sqr( ) > 3000.f * 3000.f )
 					return 0.f;
-				if ( !trace->all_solid )
-				{
-					if ( const auto entry = velocity::game::read_ballistic_surface( trace->surface );
-						 entry && entry->penetration < .1f )
-						return 0.f;
-				}
+				// Material overrides (including glass/grates) belong to the native processor.
 				// Extend the native bullet ray to full weapon range along the aimed
 				// direction instead of stopping at the approximated capsule surface,
 				// which otherwise causes short-stop misses through walls.

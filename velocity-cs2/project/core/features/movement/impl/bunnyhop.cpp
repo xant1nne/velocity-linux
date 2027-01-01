@@ -68,10 +68,8 @@ namespace features::movement {
 				return { };
 			}
 			const auto clipped = into < 0.f ? ( vel - r.normal * into ) : vel;
-			// For probe-detected surf ramps (already skimming near the ramp face), report
-			// fraction=0.f so airstrafe steers into the ramp from the first subtick instead
-			// of waiting until tick end.
-			const float contact_frac = is_probe ? 0.f : std::clamp( std::ceil( frac * 64.f ) / 64.f, 0.f, 63.f / 64.f );
+			// Only origin probes have frac=0; future probes must retain their contact time.
+			const float contact_frac = std::clamp( std::ceil( frac * 64.f ) / 64.f, 0.f, 1.f );
 			return movement_contact{ contact_frac, r.normal, clipped, true, is_probe };
 		};
 		// Check if already within the 2.0u ground-snap band at tick start (t = 0).
@@ -192,7 +190,7 @@ namespace features::movement {
 			}
 			// Step 1/64 deeper inside the 2.0u band so minor prediction/slope jitter
 			// never fires IN_JUMP in midair right above 2.0u, while still firing well
-			// before ground friction. Never emit >= 1.f from a ground_probe.
+			// before ground friction. A contact at tick end belongs to the next command.
 			const float base_q = std::ceil( hi * 64.f ) / 64.f;
 			const float quantized = refined_probe && base_q < ( 63.f / 64.f )
 				? std::clamp( base_q + ( 1.f / 64.f ), 1.f / 64.f, 63.f / 64.f )
@@ -277,6 +275,7 @@ namespace features::movement {
 		{
 			return false;
 		}
+		if ( !std::isfinite( physics.spam_penalty ) || physics.spam_penalty < 0.f ) return false;
 		auto& base = *proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
 		auto* buttons = command_button_message( base, layout, functions );
 		if ( !buttons || !repeated_valid( base.m_subtick_moves ) )
@@ -335,22 +334,11 @@ namespace features::movement {
 			constexpr float step_tick = 1.f / 64.f;
 			constexpr float max_when = 63.f / 64.f;
 			std::optional<float> when;
+			const float ready_when = std::max( held ? step_tick : 0.f,
+				std::ceil( physics.spam_penalty * 64.f * 64.f ) / 64.f );
 			if ( prestate.flags & 1 )
 			{
-				if ( !held )
-				{
-					when = 0.f;
-				}
-				else
-				{
-					const auto penalty = std::max( step_tick, std::ceil( physics.spam_penalty * 64.f * 64.f ) / 64.f );
-					// Never press at when >= 1.f (which fails to jump and deadlocks held=true);
-					// if penalty spans past 63/64, only release at 0.f so next tick jumps at 0.f.
-					if ( penalty <= max_when && penalty / 64.f >= physics.spam_penalty )
-					{
-						when = penalty;
-					}
-				}
+				if ( ready_when <= max_when ) when = ready_when;
 			}
 			else
 			{
@@ -358,14 +346,15 @@ namespace features::movement {
 											  physics.gravity, physics.standable_normal, schema );
 				if ( landing && !landing->sliding_uphill && landing->fraction <= max_when )
 				{
-					when = std::clamp( landing->fraction, held ? step_tick : 0.f, max_when );
+					const auto landing_when = std::max( landing->fraction, ready_when );
+					if ( landing_when <= max_when ) when = landing_when;
 				}
 			}
 			if ( held || !when )
 			{
 				add( false, 0.f );
 			}
-			if ( when && *when <= max_when && ( !held || *when / 64.f >= physics.spam_penalty ) )
+			if ( when && *when <= max_when && *when / 64.f >= physics.spam_penalty )
 			{
 				add( true, *when );
 				add( false, std::min( 1.f, *when + step_tick ) );

@@ -18,6 +18,30 @@ namespace features::combat {
 		int evaluated_samples{};
 		[[nodiscard]] bool complete() const { return samples > 0 && evaluated_samples == samples; }
 	};
+	struct shot_distribution_key {
+		math::vector3 aim_angle{};
+		float inaccuracy{ -1.f }, spread{ -1.f }, recoil{ -1.f }, min_damage{ -1.f };
+		int weapon_mode{ -1 }, health{ -1 };
+		[[nodiscard]] bool matches( const shot_distribution_key& other ) const
+		{
+			return aim_angle == other.aim_angle &&
+				inaccuracy == other.inaccuracy &&
+				spread == other.spread &&
+				recoil == other.recoil &&
+				min_damage == other.min_damage &&
+				weapon_mode == other.weapon_mode &&
+				health == other.health &&
+				weapon_mode >= 0 && health > 0;
+		}
+	};
+	inline bool can_reuse_shot_distribution( const std::optional<shot_probability>& evaluation,
+		const shot_distribution_key& evaluated_key, const shot_distribution_key& current_key,
+		int expected_samples, int successes_needed )
+	{
+		if ( !evaluation || evaluation->samples != expected_samples ) return false;
+		if ( !evaluated_key.matches( current_key ) ) return false;
+		return evaluation->successes >= successes_needed || evaluation->complete( );
+	}
 	// Each seed is one whole trigger pull. Pellet damage accumulates within
 	// that shot; an unreadable sample invalidates the estimate, not a miss.
 	template<class Pattern, class Damage>
@@ -90,7 +114,8 @@ namespace features::combat {
 	// The caller supplies sorted unobstructed upper bounds. Preserve that
 	// order as each leading candidate receives its traced score.
 	template<class Candidate, class Continue, class Assess, class Update>
-	bool refine_sorted_shots( std::vector<Candidate>& choices, bool force, Continue&& keep_going, Assess&& assess, Update&& update )
+	bool refine_sorted_shots( std::vector<Candidate>& choices, bool force, Continue&& keep_going, Assess&& assess, Update&& update,
+		bool first_passing = false )
 	{
 		while (!choices.empty() && keep_going()) {
 			auto& choice=choices.front();
@@ -101,6 +126,9 @@ namespace features::combat {
 			choice.evaluation=*result;
 			update(choice,*result);
 			if (!choice.rank.valid()) { choices.erase(choices.begin()); continue; }
+			// Gate-only selection accepts the first validated candidate in geometric order.
+			// Its partial metrics prove the gate; they do not rank the full distribution.
+			if (first_passing && (force || choice.rank.passes)) return true;
 			// Reinsert the evaluated leader into its true sorted position before deciding
 			// to fire; if it dropped (e.g. a wall-clipped edge multipoint), higher-hitchance
 			// center candidates right behind it will be evaluated next. Once the evaluated

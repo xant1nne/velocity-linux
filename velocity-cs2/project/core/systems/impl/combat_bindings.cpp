@@ -1,5 +1,6 @@
 #include <core/systems/combat_bindings.hpp>
 #include <core/systems/schemas.hpp>
+#include <core/systems/player_discovery.hpp>
 #include <core/features/misc/shot_logs.hpp>
 #include <utilities/debug_log.hpp>
 #include <utilities/cstypes.hpp>
@@ -116,6 +117,25 @@ namespace velocity::game {
 		std::uint32_t spread_slot{}, inaccuracy_slot{}, accuracy_slot{};
 		ballistic_surface_binding surface_binding;
 		std::uintptr_t punch_function{}, shot_punch_function{}, spread_function{}, spread_seed_function{};
+		struct spread_local_state {
+			std::uint32_t flags{};
+			math::vector3 velocity{};
+			bool valid{};
+		};
+		spread_local_state capture_spread_local_state( std::uintptr_t pawn )
+		{
+			if ( !pawn || !combat_bindings_ready() ) return {};
+			const auto local = latest_local_player();
+			const auto entities = runtime_entities();
+			const auto owner = local && entities ? entities->by_handle(local->pawn_handle) : std::nullopt;
+			if ( !owner || owner->object != pawn ) return {};
+			const auto flags = memory::safe_read<std::uint32_t>(pawn + combat_offset({"C_BaseEntity","m_fFlags"}));
+			const auto velocity = memory::safe_read<math::vector3>(pawn + combat_offset({"C_BaseEntity","m_vecAbsVelocity"}));
+			if ( !flags || !velocity ) return {};
+			for ( const auto value : {velocity->x,velocity->y,velocity->z} )
+				if ( !std::isfinite(value) || std::abs(value) > 100000.f ) return {};
+			return {*flags,*velocity,true};
+		}
 		struct spread_observation {
 			int command{ -1 }, tick{}, prediction_command{ -1 }, item{};
 			std::uintptr_t pawn{}, weapon{};
@@ -126,6 +146,7 @@ namespace velocity::game {
 			std::uint32_t engine_seed{};
 			int engine_tick{};
 			float inaccuracy{}, spread{}, recoil{};
+			spread_local_state local_state;
 		};
 		thread_local spread_observation spread_observed;
 		void observe_engine_spread( std::int16_t item, int bullets, int mode, unsigned seed,
@@ -144,6 +165,12 @@ namespace velocity::game {
 					features::misc::g_shot_logs.note_prediction_error(expected.command, true);
 					velocity::debug::log("[rage] spread-input command=%d expected=%.6f,%.6f,%.4f actual=%.6f,%.6f,%.4f",
 						expected.command,expected.inaccuracy,expected.spread,expected.recoil,inaccuracy,spread,recoil);
+					const auto actual = capture_spread_local_state(expected.pawn);
+					const auto& before = expected.local_state;
+					velocity::debug::log("[rage] accuracy-state command=%d scoped=%d before_valid=%d before_flags=0x%x before_velocity=(%.3f,%.3f,%.3f) actual_valid=%d actual_flags=0x%x actual_velocity=(%.3f,%.3f,%.3f)",
+						expected.command,int(expected.command == expected.prediction_command),int(before.valid),before.flags,
+						before.velocity.x,before.velocity.y,before.velocity.z,int(actual.valid),actual.flags,
+						actual.velocity.x,actual.velocity.y,actual.velocity.z);
 				}
 			}
 		}
@@ -437,6 +464,7 @@ namespace velocity::game {
 		spread_observed.corrected = corrected; spread_observed.punch = punch; spread_observed.item = item;
 		spread_observed.eye = eye; spread_observed.target = target; spread_observed.engine_seed_time = {};
 		spread_observed.inaccuracy = inaccuracy; spread_observed.spread = spread; spread_observed.recoil = recoil;
+		spread_observed.local_state = capture_spread_local_state(pawn);
 	}
 	int enter_spread_prediction( int command )
 	{

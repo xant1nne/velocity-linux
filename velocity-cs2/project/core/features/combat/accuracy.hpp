@@ -1,12 +1,25 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utilities/math/math.hpp>
 
 namespace features::combat {
 	inline bool finite_vector( const math::vector3& v )
 	{
 		return std::isfinite( v.x ) && std::isfinite( v.y ) && std::isfinite( v.z );
+	}
+	// PrimaryAttack can read pre-decay weapon inaccuracy before ItemPostFrame
+	// runs UpdateAccuracyPenalty, while transitions can raise refreshed
+	// inaccuracy. Taking the conservative maximum avoids decaying a tick early.
+	inline float effective_shot_inaccuracy( float unrefreshed, float refreshed )
+	{
+		const bool u_ok = std::isfinite( unrefreshed ) && unrefreshed >= 0.f;
+		const bool r_ok = std::isfinite( refreshed ) && refreshed >= 0.f;
+		if ( u_ok && r_ok ) return std::max( unrefreshed, refreshed );
+		if ( r_ok ) return refreshed;
+		if ( u_ok ) return unrefreshed;
+		return std::numeric_limits<float>::infinity( );
 	}
 	inline bool valid_capsule_ray( const math::vector3& origin, const math::vector3& direction,
 		const math::vector3& a, const math::vector3& b, float radius )

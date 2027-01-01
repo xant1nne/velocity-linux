@@ -301,14 +301,16 @@ namespace velocity::game {
 				{
 					return false;
 				}
-				const bool prev_tick_press = !physics.auto_bunnyhopping &&
+				const auto since_press = std::int64_t( command.number ) - last_jump_press_seq;
+				const bool known_press = !physics.auto_bunnyhopping && last_jump_press_seq >= 0 &&
 					last_jump_pawn == pawn.object && last_jump_handle == pawn.handle &&
-					command.number == last_jump_press_seq + 1;
-				const bool prev_unreleased = prev_tick_press && last_jump_unreleased && ( snapshot->flags & 1u ) != 0;
+					since_press > 0;
+				const bool prev_unreleased = known_press && since_press == 1 && last_jump_unreleased && ( snapshot->flags & 1u ) != 0;
 				float remaining_penalty = 0.f;
-				if ( prev_tick_press )
+				if ( known_press )
 				{
-					remaining_penalty = std::max( 0.f, physics.spam_penalty - ( 1.f - last_jump_press_when ) * ( 1.f / 64.f ) );
+					remaining_penalty = std::max( 0.f, physics.spam_penalty -
+						( float( since_press ) - last_jump_press_when ) * ( 1.f / 64.f ) );
 				}
 				else if ( *old_jump != 0 )
 				{
@@ -328,11 +330,10 @@ namespace velocity::game {
 				return false;
 			}
 			auto& base = *proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
+			std::optional<float> pressed_when;
+			bool final_pressed = false;
 			if ( !physics.auto_bunnyhopping && repeated_valid( base.m_subtick_moves ) )
 			{
-				bool has_down = false;
-				float down_when = 0.f;
-				bool final_pressed = false;
 				for ( int i = 0; i < base.m_subtick_moves.m_current_size; ++i )
 				{
 					const auto* step =
@@ -341,25 +342,10 @@ namespace velocity::game {
 					{
 						if ( step->m_pressed )
 						{
-							has_down = true;
-							down_when = step->m_when;
+							pressed_when = step->m_when;
 						}
 						final_pressed = step->m_pressed;
 					}
-				}
-				if ( has_down )
-				{
-					last_jump_pawn = pawn.object;
-					last_jump_handle = pawn.handle;
-					last_jump_press_seq = command.number;
-					last_jump_press_when = down_when;
-					last_jump_unreleased = final_pressed;
-					strafe_chain_invalidate.store( true, std::memory_order_release );
-				}
-				else if ( command.number >= last_jump_press_seq )
-				{
-					last_jump_press_seq = -1;
-					last_jump_unreleased = false;
 				}
 			}
 			auto outgoing = frame;
@@ -372,6 +358,25 @@ namespace velocity::game {
 			}
 			reinterpret_cast<std::size_t ( * )( std::uintptr_t )>( command_binding.command_size )(
 				reinterpret_cast<std::uintptr_t>( &command ) + proto::message_impl_offset );
+			if ( pressed_when && ( last_jump_pawn != pawn.object || last_jump_handle != pawn.handle ||
+				command.number >= last_jump_press_seq ) )
+			{
+				last_jump_pawn = pawn.object;
+				last_jump_handle = pawn.handle;
+				last_jump_press_seq = command.number;
+				last_jump_press_when = *pressed_when;
+				last_jump_unreleased = final_pressed;
+				strafe_chain_invalidate.store( true, std::memory_order_release );
+			}
+			static auto next_bhop_report = std::chrono::steady_clock::time_point{};
+			const auto now = std::chrono::steady_clock::now();
+			if ( now >= next_bhop_report )
+			{
+				next_bhop_report = now + std::chrono::seconds(1);
+				velocity::debug::log("[movement] bhop_plan command=%d ground=%d held=%d remaining=%.6f press=%.6f auto=%d",
+					command.number, int((pre->flags & 1u) != 0), int(state.held), state.spam_penalty,
+					pressed_when.value_or(-1.f), int(physics.auto_bunnyhopping));
+			}
 						return true;
 		}
 
@@ -643,6 +648,7 @@ namespace velocity::game {
 			bool fixed_aa = cached ? saved.fixed_antiaim : false;
 			float aa_yaw = cached ? saved.aa_yaw : 0.f;
 			bool chained = false;
+			bool contacted = false;
 			systems::prediction::state raw_pre{ };
 			systems::prediction::state effective_pre{ };
 			if ( cached )
@@ -757,6 +763,16 @@ namespace velocity::game {
 				const features::movement::bhop_schema bhop_fields{movement_services,collision,collision_mins,collision_maxs,duck_amount,gravity_scale};
 				ctx.contact = features::movement::bhop::contact(
 					pawn.object, movement, effective_pre, ( physical_buttons & 4 ) != 0, physics[ 4 ], physics[ 5 ], &bhop_fields );
+				if ( ctx.contact && chained )
+				{
+					// Free-flight chaining cannot carry velocity through a newly detected plane.
+					ctx.pre = raw_pre;
+					effective_pre = raw_pre;
+					chained = false;
+					pending = {};
+					ctx.contact = features::movement::bhop::contact(
+						pawn.object, movement, raw_pre, ( physical_buttons & 4 ) != 0, physics[ 4 ], physics[ 5 ], &bhop_fields );
+				}
 				if ( jumpbug_release )
 				{
 					const float jb_frac = std::clamp( *jumpbug_release, 0.f, 1.f );
@@ -774,6 +790,7 @@ namespace velocity::game {
 						ctx.contact->fraction = std::min( ctx.contact->fraction, jb_frac );
 					}
 				}
+				contacted = ctx.contact.has_value();
 				const auto weapons = memory::safe_read<std::uintptr_t>( pawn.object + weapon_services ).value_or( 0 );
 				const auto weapon =
 					weapons ? entities.by_handle(
@@ -861,7 +878,7 @@ namespace velocity::game {
 				strafer = next_strafer;
 				owner = pawn.object;
 				owner_handle = pawn.handle;
-				if ( plan && plan->handled && plan->has_end_velocity )
+				if ( plan && plan->handled && plan->has_end_velocity && !contacted )
 				{
 					pending = { pawn.object, pawn.handle, command.number, chained ? pending.chain_depth + 1 : 1,
 								chained ? pending.raw_flags : raw_pre.flags,

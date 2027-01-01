@@ -36,6 +36,11 @@ Baseline and evidence are in [HANDOFF.md](HANDOFF.md), [RAGE_REWORK.md](docs/RAG
 
 ## Movement follow-up
 
+- [ ] **Camera/input QA.** Reverted the unsuccessful native-restore experiment. Preserve the game's relative-mouse request across menu capture and perform SDL mode changes on its main thread. Isolated reproduction passes; free-look and firing after restart still require game verification: [SDL_MOUSE_CAPTURE_20261231.md](docs/SDL_MOUSE_CAPTURE_20261231.md).
+
+- [ ] **2026-12-31 scan/movement validation.** Bounded ranking probes, native material handling, gate-only reaction path, observed inaccuracy inputs, bhop cooldown continuity and exact ramp contact intervals are delivered with isolated checks. Run the target/ramp routes on the actual game build before marking complete. Evidence, artifact and commands: [SCAN_MOVEMENT_FOLLOWUP.md](docs/SCAN_MOVEMENT_FOLLOWUP.md).
+- [ ] **Autowall regression / native accuracy agreement.** The preceding deferred-LoS and center-first change starved live edge points behind equivalent history centers. Restore early classification/stable ranking and refreshed inaccuracy, with an actual-function pipeline reproducer. Live behavior of the replacement release remains open: [AUTOWALL_REGRESSION_20261231.md](docs/AUTOWALL_REGRESSION_20261231.md).
+
 - [ ] **Landing and airborne transitions.** Implemented early-safe 30% `jumpbug_release_fraction`, live `m_flDuckSpeed < 3.5f` fallback to `bhop`, `prepare_crouch` `i == 1` guard, `bhop` `1/64` contact bisection + `t = 0` probe + duck-hull fix + subtick `IN_JUMP` release, elapsed `spam_penalty` remainder, and `jumpbug_release` handoff to `airstrafe` (2026-12-30, see `docs/MOVEMENT_STAMINA.md`). Still need live QA on flat ground/slopes and `m_ModernJump` bhop audit.
 - [ ] **Ramp and brake tuning.** Validate slide-on-ramp, fast stop, and movement handoff to Rage's Auto Stop in short route replays. Use Route Lab for repeatable cases and compare velocity, ground state, and command timing.
 

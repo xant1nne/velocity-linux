@@ -9,6 +9,23 @@
 namespace features::movement {
 	namespace {
 		constexpr int k_max_subticks = 16;
+		struct strafe_intervals {
+			std::array<float, k_max_subticks + 1> ends{};
+			int count{};
+		};
+		[[nodiscard]] strafe_intervals intervals_for_contact( std::optional<float> contact, float endpoint = 1.f )
+		{
+			strafe_intervals result;
+			float previous = 0.f;
+			for ( int i = 0; i < k_max_subticks; ++i )
+			{
+				const float end = i == k_max_subticks - 1 ? endpoint : float(i + 1) / k_max_subticks;
+				if ( contact && *contact > previous && *contact < end ) result.ends[result.count++] = *contact;
+				result.ends[result.count++] = end;
+				previous = end;
+			}
+			return result;
+		}
 
 		[[nodiscard]] float stamina_scaled_wishspeed( float base_max_speed, float stamina, float duck_amount )
 		{
@@ -327,7 +344,6 @@ namespace features::movement {
 		const auto air_accel = ctx.air_acceleration;
 		const auto air_cap = ctx.air_max_wishspeed;
 		constexpr auto radians = std::numbers::pi_v<float> / 180.0f;
-		constexpr auto dt = ( 1.f / 64.f ) / static_cast<float>( k_max_subticks );
 		auto desired_yaw = ctx.physical_angles.y + std::atan2( intent.y, intent.x ) / radians;
 		math::helpers::normalize_angle( desired_yaw );
 		const float smooth_pct = std::clamp( settings::g_movement.airstrafe_smoothness.value, 1.0f, 100.0f );
@@ -371,10 +387,14 @@ namespace features::movement {
 		auto setup_prev = pre.has_setup_impulses ? pre.setup_impulses : validate_prev;
 		auto injected = 0;
 
-		for ( auto i = 0; i < k_max_subticks; ++i )
+		const auto intervals = intervals_for_contact(contact ? std::optional{contact->fraction} : std::nullopt);
+		for ( auto i = 0; i < intervals.count; ++i )
 		{
+			const float interval_start = i ? intervals.ends[i - 1] : 0.f;
+			const float interval_end = intervals.ends[i];
+			const float dt = (interval_end - interval_start) / 64.f;
 			if ( contact && contact->sliding_uphill && !ramp_active &&
-				 static_cast<float>( i + 1 ) / k_max_subticks >= contact->fraction )
+				 interval_start >= contact->fraction )
 			{
 				const auto air_gain =
 					math::vector3{ velocity.x - pre.networked_velocity.x, velocity.y - pre.networked_velocity.y, 0.0f };
@@ -402,7 +422,7 @@ namespace features::movement {
 					{
 						break;
 					}
-					step->set_when( static_cast<float>( i ) / static_cast<float>( k_max_subticks ) );
+					step->set_when( interval_start );
 					emit_bounded_impulse_delta( *step, setup_prev, validate_prev, { 0.0f, 0.0f } );
 					++injected;
 					continue;
@@ -422,7 +442,7 @@ namespace features::movement {
 				wish_yaw = velocity_yaw + side * theta;
 			}
 
-			if ( !ctx.wants_stop && landing && static_cast<float>( i + 1 ) / k_max_subticks >= *landing &&
+			if ( !ctx.wants_stop && landing && interval_end >= *landing &&
 				 speed > 0.001f )
 			{
 				wish_yaw = std::atan2( velocity.y, velocity.x ) / radians;
@@ -447,7 +467,7 @@ namespace features::movement {
 			{
 				break;
 			}
-			step->set_when( static_cast<float>( i ) / static_cast<float>( k_max_subticks ) );
+			step->set_when( interval_start );
 			const auto actual = emit_bounded_impulse_delta( *step, setup_prev, validate_prev, { move.x, move.y } );
 			const auto actual_wish = forward * actual.x + left * actual.y;
 			const auto actual_len = actual_wish.length_2d( );
@@ -457,12 +477,13 @@ namespace features::movement {
 				const auto step_wishspeed = max_speed * std::fmin( actual_len, 1.0f );
 				const auto step_cap = std::fmin( step_wishspeed, air_cap );
 				const auto air_time=landing && !ctx.auto_bunnyhopping
-					? std::clamp((*landing-float(i)/k_max_subticks)*(1.f/64.f),0.f,dt) : dt;
+					? std::clamp((*landing-interval_start)*(1.f/64.f),0.f,dt) : dt;
 				const auto step_accel = std::fmax( 0.0f, air_accel * step_wishspeed * pre.surface_friction * air_time );
 				const auto gain = std::fmin( step_accel, std::fmax( 0.0f, step_cap - velocity.dot( wish_dir ) ) );
 				velocity += wish_dir * gain;
 			}
-			if (landing && !ctx.auto_bunnyhopping && float(i+1)/k_max_subticks>=*landing) velocity.z=contact->velocity.z;
+			if (landing && !ctx.auto_bunnyhopping && interval_end>=*landing) velocity.z=contact->velocity.z;
+			if ( ramp_active && settings::g_movement.airstrafe_ramp_slide.value ) velocity.z -= ctx.gravity * dt;
 			if ( ramp_active && velocity.dot( contact->normal ) < 0.0f )
 			{
 				velocity -= contact->normal * velocity.dot( contact->normal );
@@ -564,9 +585,10 @@ namespace features::movement {
 									  std::isfinite( command_yaw ) && std::isfinite( pitch_scale ) &&
 									  !( current_buttons & cstypes::command_buttons::in_use );
 			struct fixed_plan {
-				std::array<math::vector2, k_max_subticks> moves{ };
-				std::array<math::vector3, k_max_subticks> velocities{ };
+				std::array<math::vector2, k_max_subticks + 1> moves{ };
+				std::array<math::vector3, k_max_subticks + 1> velocities{ };
 			};
+			const auto intervals = intervals_for_contact(contact ? std::optional{contact->fraction} : std::nullopt);
 			const auto steering_score = [ & ]( const math::vector3& predicted ) {
 				const auto progress = predicted.dot( target );
 				const auto sideways = predicted.x * -target.y + predicted.y * target.x;
@@ -594,10 +616,12 @@ namespace features::movement {
 				auto simulated = velocity;
 				auto stamina = prestate.stamina;
 				bool on_ramp = false;
-				for ( auto i = 0; i < k_max_subticks; ++i )
+				for ( auto i = 0; i < intervals.count; ++i )
 				{
-					const auto interval_end = static_cast<float>( i + 1 ) / k_max_subticks;
-					if ( contact && contact->sliding_uphill && !on_ramp && interval_end >= contact->fraction )
+					const float interval_start = i ? intervals.ends[i - 1] : 0.f;
+					const float interval_end = intervals.ends[i];
+					const float slice_time = (interval_end - interval_start) / 64.f;
+					if ( contact && contact->sliding_uphill && !on_ramp && interval_start >= contact->fraction )
 					{
 						const auto gain = math::vector3{ simulated.x - velocity.x, simulated.y - velocity.y, 0.0f };
 						simulated = contact->velocity + gain;
@@ -608,7 +632,7 @@ namespace features::movement {
 						on_ramp = true;
 					}
 					const auto slice_wishspeed = stamina_scaled_wishspeed( ctx.max_speed, stamina, ctx.duck_amount );
-					stamina = std::fmax( 0.0f, stamina - dt * ctx.stamina_recovery );
+					stamina = std::fmax( 0.0f, stamina - slice_time * ctx.stamina_recovery );
 
 					const auto on_landing = landing && interval_end >= *landing;
 					const auto heading = simulated.length_2d( ) > 0.001f
@@ -634,14 +658,14 @@ namespace features::movement {
 						if ( magnitude > 0.0001f )
 						{
 							simulate_air_accelerate( predicted.x, predicted.y, std::atan2( wish.y, wish.x ) / radians,
-													 landing && ordinary_landing ? std::clamp((*landing-float(i)/k_max_subticks)*(1.f/64.f),0.f,dt) : dt, surface_friction,
+													 landing && ordinary_landing ? std::clamp((*landing-interval_start)*(1.f/64.f),0.f,slice_time) : slice_time, surface_friction,
 													 slice_wishspeed * std::fmin( magnitude, 1.0f ), sv_airaccelerate,
 													 sv_air_max_wishspeed );
 						}
 						bool stayed_on_ramp = false;
 						if ( on_ramp )
 						{
-							if ( ramp_slide_enabled ) predicted.z -= ctx.gravity * dt;
+							if ( ramp_slide_enabled ) predicted.z -= ctx.gravity * slice_time;
 							const auto into_plane = predicted.dot( contact->normal );
 							if ( into_plane < 0.0f )
 							{
@@ -720,8 +744,8 @@ namespace features::movement {
 									 surface_friction, wishspeed, sv_airaccelerate, sv_air_max_wishspeed )
 					: preferred;
 				const auto eval_plan = [ & ]( const fixed_plan& fp ) {
-					if ( !surfing ) return steering_score( fp.velocities.back( ) );
-					const auto& v = fp.velocities.back( );
+					if ( !surfing ) return steering_score( fp.velocities[intervals.count - 1] );
+					const auto& v = fp.velocities[intervals.count - 1];
 					const float speed_3d = std::sqrt( v.x * v.x + v.y * v.y + v.z * v.z );
 					const float surf_s = speed_3d + v.dot( target ) * 0.001f;
 					return steering_score( v ) * ( 1.0f - ramp_strength ) + surf_s * ramp_strength;
@@ -747,7 +771,7 @@ namespace features::movement {
 			auto simulated = velocity;
 
 			auto injected = 0;
-			for ( auto i = 0; i < k_max_subticks; ++i )
+			for ( auto i = 0; i < intervals.count; ++i )
 			{
 				const auto& best_move = selected.moves[ i ];
 				const auto step = plan.acquire( );
@@ -755,7 +779,7 @@ namespace features::movement {
 				{
 					break;
 				}
-				step->set_when( static_cast<float>( i ) / k_max_subticks );
+				step->set_when( i ? intervals.ends[i - 1] : 0.f );
 				step->set_button( 0 );
 				step->set_pressed( false );
 				emit_bounded_impulse_delta( *step, setup_prev, validate_prev, best_move );
@@ -811,26 +835,14 @@ namespace features::movement {
 		auto lateral_input = 1.0f;
 		auto terminal_when = endpoint;
 
-		float interval_ends[ k_max_subticks + 1 ]{ };
-		auto interval_count = 0;
-		auto previous_end = 0.0f;
-		for ( auto i = 0; i < k_max_subticks; ++i )
+		const auto intervals = intervals_for_contact(contact && (ordinary_landing || contact->sliding_uphill)
+			? std::optional{contact->fraction} : std::nullopt, endpoint);
+		for ( auto i = 0; i < intervals.count; ++i )
 		{
-			const auto end =
-				i == k_max_subticks - 1 ? endpoint : static_cast<float>( i + 1 ) / static_cast<float>( k_max_subticks );
-			if ( ordinary_landing && landing && *landing > previous_end && *landing < end )
-			{
-				interval_ends[ interval_count++ ] = *landing;
-			}
-			interval_ends[ interval_count++ ] = end;
-			previous_end = end;
-		}
-		for ( auto i = 0; i < interval_count; ++i )
-		{
-			const auto interval_end = interval_ends[ i ];
+			const auto interval_end = intervals.ends[ i ];
 			const auto sub_frame = ( interval_end - interval_start ) * ( 1.f / 64.f );
 			if ( contact && contact->sliding_uphill && !ramp_active &&
-				 interval_end >= std::min( contact->fraction, endpoint ) )
+				 interval_start >= contact->fraction )
 			{
 				const auto air_gain = math::vector3{ sim_vx - velocity.x, sim_vy - velocity.y, 0.0f };
 				auto projected = contact->velocity + air_gain;
@@ -899,6 +911,7 @@ namespace features::movement {
 			if ( ramp_active )
 			{
 				auto projected = math::vector3{ sim_vx, sim_vy, sim_vz };
+				if ( settings::g_movement.airstrafe_ramp_slide.value ) projected.z -= ctx.gravity * sub_frame;
 				if ( projected.dot( contact->normal ) < 0.0f )
 				{
 					projected -= contact->normal * projected.dot( contact->normal );
@@ -920,7 +933,8 @@ namespace features::movement {
 			terminal->set_when( terminal_when );
 			terminal->set_button( 0 );
 			terminal->set_pressed( false );
-			const math::vector2 end_move = landing ? math::vector2{ 0.0f, lateral_input } : math::vector2{ 0.0f, 0.0f };
+			const math::vector2 end_move = landing || ramp_active
+				? math::vector2{ 0.0f, lateral_input } : math::vector2{ 0.0f, 0.0f };
 			emit_bounded_impulse_delta( *terminal, setup_prev, validate_prev, end_move );
 			terminal->set_pitch_delta( 0.0f );
 			terminal->set_yaw_delta( 0.0f );

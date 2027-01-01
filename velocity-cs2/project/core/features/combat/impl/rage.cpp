@@ -80,6 +80,7 @@ namespace features::combat {
 		m_diag_seed_rejects = 0;
 		m_diag_geometry_evals = 0;
 		m_diag_pilot_rejects = 0;
+		m_diag_line_probes = 0;
 		// Settle shot diagnostics from the command path as well as the HUD render
 		// path, so miss reasons remain available when the overlay is disabled.
 		features::misc::g_shot_logs.tick( );
@@ -261,7 +262,8 @@ namespace features::combat {
 		out.weapon_max_speed = ctx.weapon_max_speed;
 		out.accurate_threshold = ctx.weapon_max_speed * 0.34f;
 
-		out.predicted_inaccuracy = g_shared.get_inaccuracy( true );
+		out.predicted_inaccuracy = effective_shot_inaccuracy(
+			g_shared.get_inaccuracy( false ), g_shared.get_inaccuracy( true ) );
 
 		// When running on ground before autostop finishes (or unscoped sniper before
 		// auto-scope opens), evaluate multipoints using stationary inaccuracy so
@@ -473,8 +475,7 @@ namespace features::combat {
 		if ( !settings::g_combat.m_ragebot.enabled.value ) { m_fire_delay.reset(); return; }
 		using clock = std::chrono::steady_clock;
 		const auto started = clock::now();
-		// Keep native traces on the engine thread. With 1 eye and <= 3 records per
-		// target plus cached spread patterns, normal scans finish well under 1 ms.
+		// Cooperative limits cannot interrupt an individual native trace.
 		m_scan_deadline = started + std::chrono::microseconds(5000);
 		m_geometry_deadline = started + std::chrono::microseconds(3000);
 		m_scan_offset = m_scan_deferred ? m_scan_offset + 1 : 0;
@@ -496,8 +497,9 @@ namespace features::combat {
 				const auto now = clock::now();
 				if ( now < next_report ) return;
 				next_report = now + std::chrono::seconds(1);
-				velocity::debug::log("[rage] scan_perf command=%d elapsed_us=%lld deferred=%d", command,
-					static_cast<long long>(elapsed.count()), int(owner.m_scan_deferred));
+				velocity::debug::log("[rage] scan_perf command=%d elapsed_us=%lld deferred=%d lines=%d geometry=%d world=%d pilot_rej=%d", command,
+					static_cast<long long>(elapsed.count()), int(owner.m_scan_deferred), owner.m_diag_line_probes,
+					owner.m_diag_geometry_evals, owner.m_diag_world_evals, owner.m_diag_pilot_rejects);
 			}
 		} timer{*this, started, cmd ? cmd->number : -1};
 		const auto weapon = g_shared.ctx();
@@ -616,6 +618,7 @@ namespace features::combat {
 		};
 		if ( want_scope )
 		{
+			std::stable_partition(hits.begin(),hits.end(),[](const scan_hit& hit) { return hit.is_center; });
 			for ( const auto& hit : hits )
 			{
 				if ( hit.pre_traced_direct )
@@ -664,7 +667,7 @@ namespace features::combat {
 		};
 		bool point_refined=false;
 		while ( !ranked.empty() && scan_time_remaining() ) {
-			auto best=refine_best(ranked,ctx.predicted_inaccuracy,ctx.spread,force);
+			auto best=refine_best(ranked,ctx.predicted_inaccuracy,ctx.spread,force,true);
 			if ( duckpeek && m_duckpeek_reduck ) break;
 			if (!best.valid && !point_refined && !m_scan_deferred && !ranked.empty() && allow_fire && cmd && config.dynamic_pointscale.value &&
 				std::max(config.head_pointscale.value, config.body_pointscale.value) > 0.f && !config.nospread_enabled() &&
@@ -1269,7 +1272,7 @@ namespace features::combat {
 
 		std::vector<scan_hit> results;
 		results.reserve( static_cast<std::size_t>( scan_count ) * 2 );
-		const float weapon_penetration = g_shared.pen( ).get_weapon_data( ).penetration;
+		const float weapon_penetration = g_shared.pen().get_weapon_data().penetration;
 
 		for ( const auto& tp : points )
 		{
@@ -1294,13 +1297,12 @@ namespace features::combat {
 			if ( !bound || bound->damage <= 0.f || bound->damage * shared_ctx.num_bullets < cand.min_damage ) continue;
 			const auto& pen = *bound;
 
-			// Fast line-of-sight triage before expensive geometry hitchance and
-			// observe_native_bullet wallbangs: immediately separates visible direct hits
-			// and rejects occluded backtrack/extrapolated poses or impenetrable walls.
+			// Classify visibility before history aliases or per-hitbox rank quotas can consume it.
 			bool is_penetrated = pen.penetrated;
 			bool pre_direct = false;
 			if ( m_scan_line_batch )
 			{
+				++m_diag_line_probes;
 				if ( const auto tr = velocity::game::execute_trace_line_batch( *m_scan_line_batch, eye, tp.position ) )
 				{
 					const bool obstructed = tr->all_solid || ( tr->hit && tr->hit_entity != cand.pawn );
@@ -1313,11 +1315,6 @@ namespace features::combat {
 					{
 						if ( !record->current_pose ) continue;
 						if ( weapon_penetration <= 0.f || ( tr->end - eye ).length_sqr( ) > 3000.f * 3000.f ) continue;
-						if ( !tr->all_solid )
-						{
-							if ( const auto surf = velocity::game::read_ballistic_surface( tr->surface );
-								 surf && surf->penetration < .1f ) continue;
-						}
 						is_penetrated = true;
 						pre_direct = false;
 					}
@@ -1483,20 +1480,20 @@ namespace features::combat {
 
 		// Leave time for traced validation instead of filling the frame with geometric candidates.
 		const auto rank_deadline = std::min(m_geometry_deadline,
-			std::chrono::steady_clock::now() + std::chrono::microseconds(750));
+			std::chrono::steady_clock::now() + std::chrono::microseconds(1000));
 		using hitbox_key = std::pair<std::uintptr_t,int>;
-		std::array<std::pair<hitbox_key,int>,12> probes{};
+		std::array<std::pair<hitbox_key,int>,24> probes{};
 		std::size_t probe_count=0;
 		int evaluated=0, passing_direct=0;
 		for ( std::size_t idx = 0; idx < order.size() && scan_time_remaining(true); ++idx ) {
-			if (evaluated >= 12 || (evaluated > 0 && std::chrono::steady_clock::now() >= rank_deadline)) break;
+			if (evaluated >= 24 || (evaluated > 0 && std::chrono::steady_clock::now() >= rank_deadline)) break;
 			const auto& hit = hits[ order[ idx ] ];
 			// Once we already have a passing direct lethal hit, skip lower-priority wallbang probes.
 			if ( have_direct_lethal && hit.penetrated ) continue;
 			if ( hit.penetrated )
 			{
 				auto& pawn_walls = wall_evals_for( hit.pawn );
-				if ( pawn_walls >= 12 ) continue;
+				if ( pawn_walls >= 16 ) continue;
 				++pawn_walls;
 			}
 			if (hit.record != checked_record) {
@@ -1506,10 +1503,12 @@ namespace features::combat {
 			}
 			if (!record_valid) continue;
 			const hitbox_key key{hit.pawn,hit.hitbox_index};
+			const int max_hb_probes = !hit.penetrated ? 2 : (hit.hitbox_index == 0 ? 4 : 3);
 			auto probe=std::find_if(probes.begin(),probes.begin()+probe_count,
 				[&](const auto& entry){ return entry.first==key; });
-			if (probe != probes.begin()+probe_count && probe->second >= 2) continue;
+			if (probe != probes.begin()+probe_count && probe->second >= max_hb_probes) continue;
 			if (probe == probes.begin()+probe_count) {
+				if (probe_count >= probes.size()) continue;
 				probes[probe_count++]={key,0};
 				probe=probes.begin()+probe_count-1;
 			}
@@ -1572,16 +1571,44 @@ namespace features::combat {
 	{
 		if ( !hit.penetration_context ) return false;
 		const auto bullets = std::clamp(g_shared.ctx().num_bullets,1,32);
-		// Skip duplicate line trace when scan_player already confirmed unobstructed LoS from this eye.
+		// Point collection already confirmed this center ray from the same eye.
 		if ( !hit.penetrated && hit.pre_traced_direct && hit.damage * bullets >= hit.minimum_damage ) return true;
-		shared::penetration::result pilot{};
-		if ( !g_shared.pen().run(hit.source_eye.position,hit.position,*hit.penetration_context,m_scan_shooter,m_scan_team,
-			pilot,0x1c3003,4,hit.minimum_damage/bullets,-1,m_scan_line_batch) ||
-			pilot.damage*bullets < hit.minimum_damage ) return false;
-		hit.damage = pilot.damage;
-		hit.penetrated = pilot.penetrated;
-		hit.pre_traced_direct = !pilot.penetrated;
-		if ( pilot.hitgroup > 0 ) hit.hitgroup = pilot.hitgroup;
+		// For points already classified as obstructed in point collection, invoke
+		// native bullet penetration directly without repeating capsule + line-batch work.
+		const auto& pen_ctx = *hit.penetration_context;
+		const auto& wd = g_shared.pen().get_weapon_data();
+		if ( hit.penetrated && hit.record && hit.record->current_pose && hit.record->pawn_handle &&
+			 pen_ctx.native_trace && pen_ctx.damage_known && wd.valid && wd.penetration > 0.f && wd.range > 1.f )
+		{
+			const auto delta = hit.position - hit.source_eye.position;
+			const float dist = delta.length();
+			if ( !std::isfinite(dist) || dist <= 0.001f || dist > wd.range ) return false;
+			const auto probe_end = hit.source_eye.position + delta * ((wd.range - 1.f) / dist);
+			const auto native = velocity::game::observe_native_bullet(-1, hit.source_eye.position, probe_end,
+				m_scan_shooter, hit.record->pawn_handle, m_scan_team,
+				wd.damage, wd.penetration, wd.range_modifier, wd.range, &*pen_ctx.native_trace);
+			if ( !native ) { ++m_unavailable_samples; return false; }
+			if ( native->status == 1 ) return false;
+			if ( native->status != 0 || native->hitgroup <= 0 ) {
+				if ( native->status != 0 ) ++m_unavailable_samples;
+				return false;
+			}
+			const float scaled = g_shared.pen().scale_native_damage(native->damage, native->hitgroup, pen_ctx);
+			if ( scaled <= 0.f || scaled * bullets < hit.minimum_damage ) return false;
+			hit.damage = scaled;
+			hit.penetrated = native->penetrated;
+			hit.pre_traced_direct = !native->penetrated;
+			hit.hitgroup = native->hitgroup;
+			return true;
+		}
+		const auto pilot = g_shared.pen().evaluate(hit.source_eye.position,hit.position,*hit.penetration_context,m_scan_shooter,m_scan_team,
+			0x1c3003,4,hit.minimum_damage/bullets,-1,m_scan_line_batch);
+		if ( !pilot ) { ++m_unavailable_samples; return false; }
+		if ( pilot->damage <= 0.f || pilot->damage*bullets < hit.minimum_damage ) return false;
+		hit.damage = pilot->damage;
+		hit.penetrated = pilot->penetrated;
+		hit.pre_traced_direct = !pilot->penetrated;
+		if ( pilot->hitgroup > 0 ) hit.hitgroup = pilot->hitgroup;
 		return true;
 	}
 
@@ -1627,7 +1654,8 @@ namespace features::combat {
 			[&](target& choice) -> std::optional<shot_probability> {
 				if ( choice.hit.penetrated ) {
 					if ( failed_for( choice.hit.pawn ) >= 12 ) return {};
-					if ( hb_counter( failed_wall_by_hb, failed_wall_hb_count, choice.hit.pawn, choice.hit.hitbox_index ) >= 3 ) return {};
+					const int max_hb_wall_fails = choice.hit.hitbox_index == 0 ? 4 : 3;
+					if ( hb_counter( failed_wall_by_hb, failed_wall_hb_count, choice.hit.pawn, choice.hit.hitbox_index ) >= max_hb_wall_fails ) return {};
 				}
 				if ( hb_counter( failed_hc_by_hb, failed_hc_hb_count, choice.hit.pawn, choice.hit.hitbox_index ) >= 2 ) return {};
 				if ( !trace_scan_point(choice.hit) ) {
@@ -1656,6 +1684,8 @@ namespace features::combat {
 			[&](target& choice,const shot_probability& result) {
 				choice.hitchance=result.chance;
 				choice.eval_inaccuracy=inaccuracy;
+				choice.eval_key={choice.hit.aim_angle,inaccuracy,spread,g_shared.ctx().recoil_index,
+					choice.hit.minimum_damage,m_scan_weapon_mode.value_or(-1),choice.hit.health};
 				choice.rank.chance=result.chance;
 				choice.rank.passes=result.chance>=required;
 				choice.rank.lethal=result.lethal_chance>0.f && result.lethal_chance>=required;
@@ -1668,7 +1698,7 @@ namespace features::combat {
 					( config.prefer_baim_air.value && choice.hit.record && !( choice.hit.record->flags & 1u ) ) ||
 					( config.prefer_baim_hp.value > 0 && choice.hit.health <= config.prefer_baim_hp.value )
 				);
-			});
+			},gate_only);
 		return found ? ranked.front() : target{};
 	}
 
@@ -1760,6 +1790,8 @@ namespace features::combat {
 			candidate.evaluation = *estimate;
 			candidate.hitchance = estimate->chance;
 			candidate.eval_inaccuracy = inaccuracy;
+			candidate.eval_key = { aim, inaccuracy, spread, weapon.recoil_index,
+				candidate.hit.minimum_damage, m_scan_weapon_mode.value_or(-1), candidate.hit.health };
 			candidate.hit.damage = central->damage;
 			candidate.hit.penetrated = central->penetrated;
 			candidate.hit.pre_traced_direct = !central->penetrated;
@@ -2104,8 +2136,9 @@ namespace features::combat {
 			 shoot_eye.length_sqr( ) < .01f || ( shoot_eye - current_eye ).length_sqr( ) > 128.f * 128.f ||
 			 ( !tgt.hit.record->extrapolated && !tgt.hit.record->is_valid( ) ) ) return false;
 		auto& weapon_state = g_shared.ctx( );
-		// Query native accuracy in the current state; stop forecasts must not replace firing inputs.
-		weapon_state.inaccuracy = g_shared.get_inaccuracy( true );
+		const float unrefreshed_inaccuracy = g_shared.get_inaccuracy( false );
+		const float refreshed_inaccuracy = g_shared.get_inaccuracy( true );
+		weapon_state.inaccuracy = effective_shot_inaccuracy( unrefreshed_inaccuracy, refreshed_inaccuracy );
 		weapon_state.spread = g_shared.get_spread( );
 		const auto live_recoil=memory::safe_read<float>(weapon_state.weapon+combat_offset({"C_CSWeaponBase","m_flRecoilIndex"}));
 		if (!live_recoil || !std::isfinite(*live_recoil) || *live_recoil<0.f) return false;
@@ -2221,10 +2254,19 @@ namespace features::combat {
 		if ( !engine_no_spread && !nospread_mode )
 		{
 			const int successes_needed = hitchance::required_hits(required_percent);
-			// Final native state may differ from scanning; lower inaccuracy alone is not a proof of monotonic hit chance.
-			m_scan_weapon_mode = memory::safe_read<int>(weapon_state.weapon+combat_offset({"C_CSWeaponBase","m_weaponMode"}));
-			const auto distribution = assess_shot(tgt.hit,aim_angle,distribution_inaccuracy,
-				weapon_state.spread,true,{},false,successes_needed);
+			// Final native state may differ from scanning; reuse the world-traced
+			// distribution from this tick only when every input matches bit-for-bit.
+			const auto live_mode = memory::safe_read<int>(weapon_state.weapon+combat_offset({"C_CSWeaponBase","m_weaponMode"}));
+			m_scan_weapon_mode = live_mode;
+			const shot_distribution_key current_key{
+				aim_angle, distribution_inaccuracy, weapon_state.spread, weapon_state.recoil_index,
+				tgt.hit.minimum_damage, live_mode.value_or(-1), tgt.hit.health
+			};
+			const auto distribution = can_reuse_shot_distribution(
+				tgt.evaluation, tgt.eval_key, current_key, hitchance::samples, successes_needed )
+				? tgt.evaluation
+				: assess_shot(tgt.hit,aim_angle,distribution_inaccuracy,
+					weapon_state.spread,true,{},false,successes_needed);
 			if ( !distribution ) { m_decision=shot_decision::unavailable; return false; }
 			was_forced = distribution->successes < successes_needed;
 			if ( was_forced && !force_available ) return false;
@@ -2304,10 +2346,10 @@ namespace features::combat {
 				rewind ? "backtrack" : geometry.extrapolated ? "extrapolated" : "current",
 				tgt.hit.record->simulation_time, tgt.hit.hitbox_index, int(tgt.hit.is_center), tgt.hit.health, tgt.hit.minimum_damage,
 				tgt.hit.damage, emitted_shot->expected_damage, int(was_forced));
-			velocity::debug::log("[rage] ray command=%d eye=(%.3f,%.3f,%.3f) live_eye=(%.3f,%.3f,%.3f) target=(%.3f,%.3f,%.3f) angle=(%.4f,%.4f,%.4f) seed=%u inaccuracy=%.6f spread=%.6f",
+			velocity::debug::log("[rage] ray command=%d eye=(%.3f,%.3f,%.3f) live_eye=(%.3f,%.3f,%.3f) target=(%.3f,%.3f,%.3f) angle=(%.4f,%.4f,%.4f) seed=%u inaccuracy=%.6f spread=%.6f scan_inaccuracy=%.6f unrefreshed_inaccuracy=%.6f refreshed_inaccuracy=%.6f",
 				cmd->number,shoot_eye.x,shoot_eye.y,shoot_eye.z,current_eye.x,current_eye.y,current_eye.z,
 				tgt.hit.position.x,tgt.hit.position.y,tgt.hit.position.z,aim_angle.x,aim_angle.y,aim_angle.z,
-				static_cast<unsigned>(fixed_seed.value_or(0)),weapon_state.inaccuracy,weapon_state.spread);
+				static_cast<unsigned>(fixed_seed.value_or(0)),weapon_state.inaccuracy,weapon_state.spread,planned.eval_inaccuracy,unrefreshed_inaccuracy,refreshed_inaccuracy);
 			if ( !nospread_mode && shared_ctx.inaccuracy >= 0.f && shared_ctx.spread >= 0.f )
 				geometry.spread_tangent = shared_ctx.inaccuracy + shared_ctx.spread;
 			geometry.hitboxes=velocity::game::query_hitboxes( tgt.hit.record->game_scene_node );

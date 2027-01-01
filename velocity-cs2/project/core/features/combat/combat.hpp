@@ -385,6 +385,7 @@ namespace features::combat {
 			std::uintptr_t weapon{};
 			float hitchance{ 0.0f };
 			float eval_inaccuracy{ -1.0f };
+			shot_distribution_key eval_key{};
 			float score{ 0.0f };
 			shot_rank rank{};
 			std::optional<shot_probability> evaluation;
@@ -458,6 +459,7 @@ namespace features::combat {
 		mutable int m_diag_seed_rejects{};
 		mutable int m_diag_geometry_evals{};
 		mutable int m_diag_pilot_rejects{};
+		mutable int m_diag_line_probes{};
 		velocity::game::trace_line_batch* m_scan_line_batch{};
 		std::optional<velocity::game::native_bullet_context> m_scan_native_trace;
 		std::uintptr_t m_scan_shooter{};
