@@ -1837,16 +1837,47 @@ namespace settings {
 		xui::setting edgejump{ false, { SDL_SCANCODE_E, xui::bind_mode::hold_on }, "edgejump", "movement" };
 		xui::setting edgestop{ false, { SDL_SCANCODE_N, xui::bind_mode::hold_on }, "edgestop", "movement" };
 		xui::setting edgebug{ false, { }, "edgebug", "movement" };
-
+		xui::setting edgebug_steer{ true, { }, "auto steer", "movement - edgebug" };
+		config::val<float> edgebug_fov{ 180.0f, "movement", "edgebug fov" };
+		config::val<int> edgebug_ticks{ 48, "movement", "edgebug ticks" };
+		config::val<int> edgebug_lock_ticks{ 16, "movement", "edgebug lock ticks" };
+		xui::setting edgebug_yaw_assist{ false, { }, "yaw assist", "movement - edgebug" };
 		config::val<int> edgebug_mode{ 1, "movement", "edgebug mode" };
-
 		config::val<int> edgebug_passes{ 1, "movement", "edgebug passes" };
-
 		xui::setting edgebug_include_jump_steps{ false, { }, "edgebug jump steps", "movement" };
 		xui::setting slowwalk{ false, { SDL_SCANCODE_P, xui::bind_mode::hold_on }, "slowwalk", "movement" };
 		config::val<float> slowwalk_speed{ 33.0f, "movement", "slowwalk speed" };
 		xui::setting pixel_surf{ false, { SDL_SCANCODE_C, xui::bind_mode::hold_on }, "pixel surf", "movement" };
+		xui::setting pixel_surf_visual{ true, { }, "3d edge line", "movement - pixel surf" };
+		xui::setting texturebug{ false, { }, "texturebug", "movement" };
+		xui::setting risebug{ false, { }, "risebug", "movement" };
+		xui::setting head_surf{ false, { }, "head surf", "movement" };
 		xui::setting slidewalk{ false, { }, "slidewalk", "movement" };
+
+		struct feedback_cfg {
+			xui::setting chat_log{ true, { }, "chat logs", "movement - feedback" };
+			xui::setting sound{ true, { }, "hit sounds", "movement - feedback" };
+			config::val<int> sound_type{ 1, "movement", "feedback sound type" };
+			config::val<float> sound_volume{ 0.75f, "movement", "feedback sound volume" };
+			xui::setting screen_effect{ true, { }, "screen effects", "movement - feedback" };
+			config::col effect_color{ xdraw::color{ 225, 240, 255, 115 }, "movement", "feedback effect color" };
+			config::val<float> effect_duration{ 0.45f, "movement", "feedback effect duration" };
+			xui::setting track_edgebug{ true, { }, "edgebug##fb", "movement - feedback" };
+			xui::setting track_pixelsurf{ true, { }, "pixel surf##fb", "movement - feedback" };
+			xui::setting track_bhop{ true, { }, "bhop & jumpbug##fb", "movement - feedback" };
+			xui::setting track_wall_tech{ true, { }, "texture/rise/head##fb", "movement - feedback" };
+		} m_feedback{ };
+
+		struct helper_cfg {
+			xui::setting enabled{ false, { }, "movement helper", "movement" };
+			xui::setting show_pixelsurf{ true, { }, "pixel surf lines", "movement - helper" };
+			xui::setting show_edgebug{ true, { }, "edgebug lines", "movement - helper" };
+			xui::setting show_headsurf{ true, { }, "head surf lines", "movement - helper" };
+			xui::setting show_walltech{ false, { }, "texture/rise lines", "movement - helper" };
+			xui::setting show_labels{ true, { }, "spot tags", "movement - helper" };
+			config::val<float> range{ 320.0f, "movement", "helper range" };
+			config::val<float> line_width{ 1.2f, "movement", "helper line width" };
+		} m_helper{ };
 
 		struct player_trail {
 			xui::setting enabled{ false, { }, "player trail", "movement" };

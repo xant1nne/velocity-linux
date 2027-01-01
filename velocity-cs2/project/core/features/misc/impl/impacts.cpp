@@ -78,23 +78,24 @@ namespace features::misc {
 			if(!secondary) return {};
 			cached=chat_binding{storage,find,primary,secondary,print}; return cached;
 		}
-		bool chat_print_velocity( const hit_data& data, std::uintptr_t client )
+		bool chat_print_raw( std::string_view text )
 		{
-			const auto binding=resolve_chat();
-			if(!binding || !memory::safe_read<std::uintptr_t>(binding->storage).value_or(0)) return false;
-			const auto element=reinterpret_cast<std::uintptr_t (*)(const char*)>(binding->find)("CCSGO_HudVoiceStatus");
-			if(element<linux_event_data::hud_base_offset || memory::safe_read<std::uintptr_t>(element)!=binding->secondary) return false;
-			const auto voice=element-linux_event_data::hud_base_offset;
-			if(memory::safe_read<std::uintptr_t>(voice)!=binding->primary) return false;
-			const auto text = data.chat_message( );
-			if ( text.empty( ) || text.size( ) >= 2048 || text.find( '\0' ) != std::string::npos )
-			{
-				return false;
-			}
+			if ( text.empty( ) || text.size( ) >= 2048 || text.find( '\0' ) != std::string_view::npos ) return false;
+			const auto binding = resolve_chat( );
+			if ( !binding || !memory::safe_read<std::uintptr_t>( binding->storage ).value_or( 0 ) ) return false;
+			const auto element = reinterpret_cast<std::uintptr_t ( * )( const char* )>( binding->find )( "CCSGO_HudVoiceStatus" );
+			if ( element < linux_event_data::hud_base_offset || memory::safe_read<std::uintptr_t>( element ) != binding->secondary ) return false;
+			const auto voice = element - linux_event_data::hud_base_offset;
+			if ( memory::safe_read<std::uintptr_t>( voice ) != binding->primary ) return false;
+			std::string copy( text );
 			const std::uint8_t flags[]{ 1, 0 };
 			reinterpret_cast<void ( * )( std::uintptr_t, const char*, std::uint32_t, const std::uint8_t* )>(
-				binding->print )( voice, text.c_str( ), 0xffffffffu, flags );
+				binding->print )( voice, copy.c_str( ), 0xffffffffu, flags );
 			return true;
+		}
+		bool chat_print_velocity( const hit_data& data, std::uintptr_t /*client*/ )
+		{
+			return chat_print_raw( data.chat_message( ) );
 		}
 
 		const char* parse_report_hit( std::uintptr_t message, const char* bytes, void* context )
@@ -415,6 +416,10 @@ namespace features::misc {
 	unsigned impacts::chat_test_messages( )
 	{
 		return chat_messages.load( std::memory_order_acquire );
+	}
+	bool impacts::print_chat_html( std::string_view html )
+	{
+		return chat_print_raw( html );
 	}
 	std::string hit_data::chat_message( ) const
 	{

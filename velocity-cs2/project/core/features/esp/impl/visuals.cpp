@@ -31,6 +31,8 @@
 #include <utilities/logging/logging.hpp>
 #include <core/features/misc/other.hpp>
 #include <core/features/misc/impacts.hpp>
+#include <core/features/movement/movement_feedback.hpp>
+#include <core/features/movement/movement_helper.hpp>
 #include <core/features/misc/viewmodel.hpp>
 #include <core/features/changer/skinchanger.hpp>
 #include <core/systems/tracing.hpp>
@@ -707,6 +709,8 @@ namespace velocity::game {
 			 !settings::g_combat.m_penetration_crosshair.enabled.value &&
 			 !settings::g_world.m_weather.enabled.value &&
 			 !settings::g_movement.m_player_trail.enabled.value &&
+			 !features::movement::feedback::has_active_visuals( ) &&
+			 !features::movement::helper::has_active_segments( ) &&
 			 !settings::g_misc.m_post_process.motion_blur.enabled.value &&
 			 !settings::g_misc.m_post_process.m_chromatic_aberration.enabled.value )
 		{
@@ -755,8 +759,9 @@ namespace velocity::game {
 	}
 	bool visuals_active( )
 	{
-		return features::misc::g_impacts.active( ) || bomb.has_value( ) || !spectators.empty( ) ||
-			   trajectory_active( ) ||
+		return features::misc::g_impacts.active( ) || features::movement::feedback::has_active_visuals( ) ||
+			   features::movement::helper::has_active_segments( ) ||
+			   bomb.has_value( ) || !spectators.empty( ) || trajectory_active( ) ||
 			   ( visual_camera.valid && ( settings::g_world.m_weather.enabled.value ||
 										  settings::g_combat.m_quickpeek.enabled.value || settings::g_esp.m_player.m_overlay[ 0 ].enabled.value ||
 										  settings::g_esp.m_player.m_overlay[ 1 ].enabled.value ||
@@ -1063,6 +1068,94 @@ namespace velocity::game {
 				}
 			}
 		}
+		// PixelSurf 3D white-line ledge edge & surfed segment visualization
+		if ( settings::g_movement.pixel_surf_visual.value && visual_camera.valid )
+		{
+			const auto ps = features::movement::feedback::snapshot_ps_visuals( );
+			auto& glow = xdraw::get_glow( );
+			if ( ps.has_ledge )
+			{
+				const auto p0 = visual_camera.project( ps.ledge_a );
+				const auto p1 = visual_camera.project( ps.ledge_b );
+				if ( camera_frame::projection_valid( p0 ) && camera_frame::projection_valid( p1 ) )
+				{
+					const float seg[ 4 ]{ p0.x, p0.y, p1.x, p1.y };
+					const std::uint8_t a = ps.surfing ? 255 : 210;
+					glow.polyline( { seg, 4 }, xdraw::color{ 255, 255, 255, static_cast<std::uint8_t>( a * 0.45f ) }, false, 5.0f );
+					list.polyline( { seg, 4 }, xdraw::color{ 255, 255, 255, a }, false, ps.surfing ? 2.4f : 1.8f );
+				}
+			}
+			if ( ps.surf_trail.size( ) >= 2 )
+			{
+				const auto now = std::chrono::steady_clock::now( );
+				const float rem = ps.surfing
+					? 1.f
+					: std::clamp( std::chrono::duration<float>( ps.trail_until - now ).count( ) / 3.5f, 0.f, 1.f );
+				const auto base_a = static_cast<std::uint8_t>( 245.f * rem );
+				if ( base_a > 4 )
+				{
+					for ( std::size_t i = 1; i < ps.surf_trail.size( ); ++i )
+					{
+						const auto p0 = visual_camera.project( ps.surf_trail[ i - 1 ] );
+						const auto p1 = visual_camera.project( ps.surf_trail[ i ] );
+						if ( !camera_frame::projection_valid( p0 ) || !camera_frame::projection_valid( p1 ) ) continue;
+						const float seg[ 4 ]{ p0.x, p0.y, p1.x, p1.y };
+						glow.polyline( { seg, 4 }, xdraw::color{ 255, 255, 255, static_cast<std::uint8_t>( base_a * 0.5f ) }, false, 5.5f );
+						list.polyline( { seg, 4 }, xdraw::color{ 255, 255, 255, base_a }, false, 2.2f );
+					}
+				}
+			}
+		}
+		// Real-time 3D Movement Helper (thin color-coded lines for PS / EB / HeadSurf / WallTech)
+		if ( settings::g_movement.m_helper.enabled.value && visual_camera.valid )
+		{
+			const auto& hcfg = settings::g_movement.m_helper;
+			const auto segs = features::movement::helper::snapshot_segments( );
+			auto& glow = xdraw::get_glow( );
+			auto* font = hcfg.show_labels.value ? xdraw::primary_font( ) : nullptr;
+			const float width = std::clamp( hcfg.line_width.value, 0.8f, 3.0f );
+			const float max_dist = std::clamp( hcfg.range.value, 140.f, 520.f ) + 100.f;
+			for ( const auto& seg : segs )
+			{
+				const float dist = ( seg.center - visual_camera.local_origin ).length( );
+				if ( dist > max_dist ) continue;
+				const auto p0 = visual_camera.project( seg.a );
+				const auto p1 = visual_camera.project( seg.b );
+				if ( !camera_frame::projection_valid( p0 ) || !camera_frame::projection_valid( p1 ) ) continue;
+
+				const float fade = std::clamp( 1.f - std::max( 0.f, dist - max_dist * 0.55f ) / ( max_dist * 0.45f ), 0.f, 1.f );
+				const auto alpha = static_cast<std::uint8_t>( 215.f * fade );
+				if ( alpha < 8 ) continue;
+
+				xdraw::color col{ 255, 255, 255, alpha };
+				const char* tag = "PS";
+				switch ( seg.kind )
+				{
+				case features::movement::helper::spot_kind::pixelsurf:
+					col = { 255, 255, 255, alpha }; tag = "PS"; break;
+				case features::movement::helper::spot_kind::edgebug:
+					col = { 120, 225, 255, alpha }; tag = "EB"; break;
+				case features::movement::helper::spot_kind::headsurf:
+					col = { 140, 245, 205, alpha }; tag = "HS"; break;
+				case features::movement::helper::spot_kind::walltech:
+					col = { 198, 164, 255, alpha }; tag = "WB"; break;
+				}
+				const float line[ 4 ]{ p0.x, p0.y, p1.x, p1.y };
+				glow.polyline( { line, 4 }, xdraw::color{ col.r, col.g, col.b, static_cast<std::uint8_t>( alpha * 0.35f ) }, false, width * 2.4f );
+				list.polyline( { line, 4 }, col, false, width );
+
+				if ( font && dist < 190.f )
+				{
+					const auto pm = visual_camera.project( seg.center );
+					if ( camera_frame::projection_valid( pm ) )
+					{
+						const auto [ tw, th ] = xdraw::measure_text( tag, font );
+						list.text( pm.x - tw * 0.5f, pm.y - th - 2.f, tag, col, xdraw::text_style::shadowed, font );
+					}
+				}
+			}
+		}
+		features::movement::feedback::draw_screen_effects( );
 		features::world::g_weather.on_render( list );
 		features::misc::g_impacts.on_render( list );
 		features::misc::g_impacts.on_render_notifications( list );

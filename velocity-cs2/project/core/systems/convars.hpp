@@ -31,6 +31,7 @@ namespace velocity::game {
 	};
 	void apply_render_convar_removals( bool remove_skybox );
 	void apply_fps_boost_convars( bool enabled );
+	void apply_world_material_texture_convars( bool enabled );
 	[[nodiscard]] std::vector<convar_ref> find_convars( std::uintptr_t registry,
 														std::span<const std::string_view> names );
 	[[nodiscard]] convar_ref find_convar( std::string_view name );

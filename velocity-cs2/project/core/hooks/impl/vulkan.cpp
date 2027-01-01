@@ -27,6 +27,7 @@
 #include <core/systems/particles.hpp>
 #include <core/features/misc/hud.hpp>
 #include <core/features/misc/fps_boost.hpp>
+#include <core/features/movement/movement_feedback.hpp>
 #include <core/features/misc/impacts.hpp>
 #include <core/settings.hpp>
 #include <utilities/addresses/runtime_data.hpp>
@@ -1228,6 +1229,7 @@ namespace {
 		next_fast = now + std::chrono::milliseconds( 16 );
 		velocity::game::update_scoreboard_weapons();
 		features::changer::g_lobby.update( );
+		features::movement::feedback::poll_main_thread( );
 		static auto next = std::chrono::steady_clock::time_point{};
 		if ( now < next ) return;
 		next = now + std::chrono::milliseconds( 100 );

@@ -15,6 +15,8 @@
 #include <core/systems/tracing.hpp>
 #include <core/systems/tracing_protocol.hpp>
 #include <core/features/movement/movement.hpp>
+#include <core/features/movement/movement_feedback.hpp>
+#include <core/features/movement/movement_helper.hpp>
 #include <core/features/combat/combat.hpp>
 #include <core/features/combat/legit.hpp>
 #include <core/features/combat/antiaim_logic.hpp>
@@ -540,17 +542,36 @@ namespace velocity::game {
 					command, native_layout( client ), functions, surf_path, physical_buttons, trace_player_bbox,
 					pawn.object, state.setup_impulses, state.last_movement_impulses );
 			}
+			else if ( edge == 0xfffffffeu )
+			{
+				applied = features::movement::texturebug::on_create_move(
+					command, native_layout( client ), functions, state.path, physical_buttons, trace_player_bbox,
+					pawn.object, state.setup_impulses, state.last_movement_impulses );
+			}
+			else if ( edge == 0xfffffffdu )
+			{
+				applied = features::movement::risebug::on_create_move(
+					command, native_layout( client ), functions, state.path, physical_buttons, trace_player_bbox,
+					pawn.object, state.setup_impulses, state.last_movement_impulses );
+			}
+			else if ( edge == 0xfffffffcu )
+			{
+				applied = features::movement::head_surf::on_create_move(
+					command, native_layout( client ), functions, state.path, physical_buttons, trace_player_bbox,
+					pawn.object, state.setup_impulses, state.last_movement_impulses );
+			}
 			else if ( edge )
 			{
 				auto path = state.path;
-				if ( ( physical_buttons & 4 ) && state.duck > 0 )
+				if ( !settings::g_movement.edgebug_steer.value && ( physical_buttons & 4 ) && state.duck > 0 )
 				{
 					path.origin.z -= ( hulls->standing.maxs.z - path.maxs.z ) * .5f;
 					path.maxs = hulls->standing.maxs;
 				}
 				applied = features::movement::edgebug::on_create_move(
 					command, native_layout( client ), functions, path, ( edge >> 1 ) & 7, ( edge >> 4 ) & 7,
-					( edge & 0x80 ) != 0, physical_buttons, trace_player_bbox, pawn.object );
+					( edge & 0x80 ) != 0, physical_buttons, trace_player_bbox, pawn.object,
+					state.setup_impulses, state.last_movement_impulses );
 			}
 			else
 			{
@@ -628,14 +649,16 @@ namespace velocity::game {
 			}
 			auto& base = *proto::impl_ptr<proto::base_usercmd_pb>( command.message.m_base );
 			auto outgoing = frame;
-			if ( edge == 0xffffffffu )
+			const bool steered_tech = ( edge >= 0xfffffffcu ) || ( edge != 0 && settings::g_movement.edgebug_steer.value );
+			if ( steered_tech )
 			{
 				outgoing.forward = base.m_forwardmove;
 				outgoing.left = base.m_leftmove;
 				if ( const auto* va = base.viewangles( ); va && std::isfinite( va->y( ) ) )
 				{
 					outgoing.angles.y = va->y( );
-					if ( std::abs( va->y( ) - frame.angles.y ) > 1e-4f )
+					const bool allow_yaw_turn = ( edge != 0 && edge < 0xfffffffcu && settings::g_movement.edgebug_yaw_assist.value );
+					if ( !allow_yaw_turn && std::abs( va->y( ) - frame.angles.y ) > 1e-4f )
 					{
 						preserve_input_angles = true;
 					}
@@ -652,7 +675,7 @@ namespace velocity::game {
 			checkpoint.commit();
 			if (preparing_jumpbug) *preparing_jumpbug = prepared_jumpbug;
 			if (jumpbug_release_when) *jumpbug_release_when = release_when;
-			if (release_when || edge == 0xffffffffu) strafe_chain_invalidate.store(true, std::memory_order_release);
+			if (release_when || steered_tech) strafe_chain_invalidate.store(true, std::memory_order_release);
 			reinterpret_cast<std::size_t ( * )( std::uintptr_t )>( command_binding.command_size )(
 				reinterpret_cast<std::uintptr_t>( &command ) + proto::message_impl_offset );
 
@@ -2693,25 +2716,61 @@ namespace velocity::game {
 			const bool mode_changed = modes.update( pawn->object, pawn->handle, frame->sequence, *type );
 
 			const bool pixelsurf = settings::g_movement.pixel_surf.value;
+			const bool texturebug_on = settings::g_movement.texturebug.value;
+			const bool risebug_on = settings::g_movement.risebug.value;
+			const bool headsurf_on = settings::g_movement.head_surf.value;
 			const bool pixelsurf_active = pixelsurf && !mode_changed && expected &&
 										  apply_fall_assist( base, *pawn, *reinterpret_cast<native_command*>( expected ),
 															 *frame, fall_buttons, 0xffffffffu );
-			const bool edgebug_active = edgebug && !pixelsurf_active && !mode_changed && expected &&
+			const bool texturebug_active = texturebug_on && !pixelsurf_active && !mode_changed && expected &&
+										   apply_fall_assist( base, *pawn, *reinterpret_cast<native_command*>( expected ),
+															  *frame, fall_buttons, 0xfffffffeu );
+			const bool risebug_active = risebug_on && !pixelsurf_active && !texturebug_active && !mode_changed && expected &&
+										apply_fall_assist( base, *pawn, *reinterpret_cast<native_command*>( expected ),
+														   *frame, fall_buttons, 0xfffffffdu );
+			const bool headsurf_active = headsurf_on && !pixelsurf_active && !texturebug_active && !risebug_active && !mode_changed && expected &&
+										 apply_fall_assist( base, *pawn, *reinterpret_cast<native_command*>( expected ),
+															*frame, fall_buttons, 0xfffffffcu );
+			const bool wall_tech_active = pixelsurf_active || texturebug_active || risebug_active || headsurf_active;
+			const bool edgebug_active = edgebug && !wall_tech_active && !mode_changed && expected &&
 										apply_fall_assist( base, *pawn, *reinterpret_cast<native_command*>( expected ),
 														   *frame, fall_buttons, edgebug );
-			const bool edge_active = ( edgejump || edgestop ) && !pixelsurf_active && !edgebug_active && expected &&
+			const bool edge_active = ( edgejump || edgestop ) && !wall_tech_active && !edgebug_active && expected &&
 				apply_edges( base, *pawn, *reinterpret_cast<native_command*>( expected ), *frame, edgejump, edgestop );
 			bool jumpbug_preparing = false;
 			std::optional<float> jumpbug_release;
-			const bool jumpbug_active = jumpbug && !pixelsurf_active && !edge_active && !edgebug_active && expected &&
+			const bool jumpbug_active = jumpbug && !wall_tech_active && !edge_active && !edgebug_active && expected &&
 										apply_fall_assist( base, *pawn, *reinterpret_cast<native_command*>( expected ),
 														   *frame, physical_buttons, 0, &jumpbug_preparing, &jumpbug_release );
 
 			bool bhop_active = false;
-			if ( bunnyhop && expected && !pixelsurf_active && !edge_active && !edgebug_active && !jumpbug_active )
+			if ( bunnyhop && expected && !wall_tech_active && !edge_active && !edgebug_active && !jumpbug_active )
 			{
 				bhop_active = apply_bhop( base, *pawn, *reinterpret_cast<native_command*>( expected ), *frame,
 										  physical_buttons );
+			}
+			if ( expected )
+			{
+				const auto mov_svc = memory::safe_read<std::uintptr_t>( pawn->object + movement_services ).value_or( 0 );
+				if ( mov_svc )
+				{
+					if ( const auto snap = systems::prediction::capture_prestate( pawn->object, mov_svc ) )
+					{
+						const float g_val = bhop_gravity.load( std::memory_order_relaxed );
+						features::movement::feedback::observe_tick(
+							frame->sequence, ( snap->flags & 1u ) != 0, snap->networked_origin,
+							snap->networked_velocity, g_val > 0.f ? g_val : 800.f,
+							features::movement::edgebug::holds_lock( ),
+							features::movement::pixel_surf::is_surfing( ),
+							jumpbug_active, bhop_active );
+						if ( settings::g_movement.m_helper.enabled.value )
+						{
+							const float norm = bhop_standable_normal.load( std::memory_order_relaxed );
+							features::movement::helper::poll_scan( snap->networked_origin,
+								norm > 0.1f ? norm : 0.7f, trace_player_bbox, pawn->object );
+						}
+					}
+				}
 			}
 			if ( fastladder && expected )
 			{

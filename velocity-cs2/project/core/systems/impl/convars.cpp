@@ -284,6 +284,88 @@ namespace velocity::game {
 		static boolean_override skybox;
 		( void )skybox.apply( references[ 6 ], !remove_skybox );
 	}
+	void apply_world_material_texture_convars( bool enabled )
+	{
+		struct tex_bool_cvar {
+			std::string_view name;
+			bool target;
+		};
+		static constexpr tex_bool_cvar k_bools[] = {
+			{ "r_texture_nonstreaming_load", true },
+			{ "r_texture_eager_eviction", false },
+			{ "r_texture_budget_dynamic", false },
+		};
+		constexpr std::size_t k_bool_count = sizeof( k_bools ) / sizeof( k_bools[ 0 ] );
+		static std::array<convar_ref, k_bool_count> bool_refs{ };
+		static std::array<boolean_override, k_bool_count> bool_overrides{ };
+		static convar_ref mip_bias_ref{ };
+		static std::optional<float> orig_mip_real{ };
+		static std::optional<int> orig_mip_int{ };
+		static bool resolved = false;
+		static bool last_state = false;
+
+		const auto reg = g_cvar_registry.load( std::memory_order_acquire );
+		if ( !reg ) return;
+
+		if ( !resolved )
+		{
+			std::array<std::string_view, k_bool_count + 1> names{ };
+			for ( std::size_t i = 0; i < k_bool_count; ++i ) names[ i ] = k_bools[ i ].name;
+			names[ k_bool_count ] = "r_texture_stream_mip_bias";
+			auto found = find_convars( reg, names );
+			if ( found.size( ) == names.size( ) )
+			{
+				for ( std::size_t i = 0; i < k_bool_count; ++i ) bool_refs[ i ] = found[ i ];
+				mip_bias_ref = found[ k_bool_count ];
+				resolved = true;
+			}
+			else
+			{
+				return;
+			}
+		}
+
+		if ( enabled == last_state && !enabled ) return;
+		last_state = enabled;
+
+		for ( std::size_t i = 0; i < k_bool_count; ++i )
+		{
+			if ( !bool_refs[ i ].record ) continue;
+			( void )bool_overrides[ i ].apply(
+				bool_refs[ i ],
+				enabled ? std::optional<bool>( k_bools[ i ].target ) : std::nullopt );
+		}
+
+		if ( mip_bias_ref.record )
+		{
+			if ( enabled )
+			{
+				if ( const auto fv = mip_bias_ref.real( ); fv )
+				{
+					if ( !orig_mip_real ) orig_mip_real = *fv;
+					if ( *fv != 0.f ) ( void )mip_bias_ref.set_real( 0.f );
+				}
+				else if ( const auto iv = mip_bias_ref.integer( ); iv )
+				{
+					if ( !orig_mip_int ) orig_mip_int = *iv;
+					if ( *iv != 0 ) ( void )mip_bias_ref.set_integer( 0 );
+				}
+			}
+			else
+			{
+				if ( orig_mip_real )
+				{
+					( void )mip_bias_ref.set_real( *orig_mip_real );
+					orig_mip_real.reset( );
+				}
+				if ( orig_mip_int )
+				{
+					( void )mip_bias_ref.set_integer( *orig_mip_int );
+					orig_mip_int.reset( );
+				}
+			}
+		}
+	}
 	void apply_fps_boost_convars( bool enabled )
 	{
 		struct boost_cvar {

@@ -268,6 +268,24 @@ namespace features::movement {
 		player.friction = air_friction_of( player );
 	}
 
+	inline void air_free_tick( const air_rules& world, air_player& player, float wish_x, float wish_y, float strength,
+		float time = 1.f / 64.f ) noexcept
+	{
+		const math::vector3 late = air_accelerate_split( world, player, wish_x, wish_y, strength, time );
+		const float half = world.gravity * 0.5f * time;
+		player.velocity.z -= half;
+		player.origin.x += player.velocity.x * time;
+		player.origin.y += player.velocity.y * time;
+		player.origin.z += player.velocity.z * time + player.remainder;
+		player.remainder = 0.f;
+		player.velocity.x += late.x;
+		player.velocity.y += late.y;
+		player.velocity.z -= half;
+		player.on_ground = false;
+		player.touched = false;
+		player.friction = air_friction_of( player );
+	}
+
 	inline void air_tick( air_rules& world, air_player& player, float wish_x, float wish_y, float strength,
 		contact_trace query, std::uintptr_t context, float time = 1.f / 64.f )
 	{

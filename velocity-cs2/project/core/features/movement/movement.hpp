@@ -90,10 +90,27 @@ namespace features::movement {
 
 	class edgebug {
 	public:
-		[[nodiscard]] static bool on_create_move( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, int mode, int passes, bool include_jump, std::uint64_t physical_buttons, contact_trace query, std::uintptr_t context );
+		[[nodiscard]] static bool holds_lock( ) noexcept;
+		[[nodiscard]] static bool on_create_move( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, int mode, int passes, bool include_jump, std::uint64_t physical_buttons, contact_trace query, std::uintptr_t context, const math::vector3& setup_base = { }, const math::vector3& validate_base = { } );
 	};
 
 	class pixel_surf {
+	public:
+		[[nodiscard]] static bool is_surfing( ) noexcept;
+		[[nodiscard]] static bool on_create_move( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, std::uint64_t physical_buttons, contact_trace query, std::uintptr_t context, const math::vector3& setup_base = { }, const math::vector3& validate_base = { } );
+	};
+
+	class texturebug {
+	public:
+		[[nodiscard]] static bool on_create_move( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, std::uint64_t physical_buttons, contact_trace query, std::uintptr_t context, const math::vector3& setup_base = { }, const math::vector3& validate_base = { } );
+	};
+
+	class risebug {
+	public:
+		[[nodiscard]] static bool on_create_move( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, std::uint64_t physical_buttons, contact_trace query, std::uintptr_t context, const math::vector3& setup_base = { }, const math::vector3& validate_base = { } );
+	};
+
+	class head_surf {
 	public:
 		[[nodiscard]] static bool on_create_move( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, std::uint64_t physical_buttons, contact_trace query, std::uintptr_t context, const math::vector3& setup_base = { }, const math::vector3& validate_base = { } );
 	};

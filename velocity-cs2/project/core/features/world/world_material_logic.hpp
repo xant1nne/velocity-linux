@@ -61,14 +61,14 @@ namespace features::world::detail {
 	inline constexpr std::array<texture_preset, 15> k_presets{{
 		{ "original", nullptr, nullptr, false, false },
 		{ "snowy brick", "materials/brick/brickwall_snow01_color_psd_6d5d418a.vtex", "materials/brick/brickwall_snow01_normal_psd_d24c9717.vtex", false, false },
-		{ "red brick", "materials/brick/brick_ext_04_color_psd_549131f3.vtex", "materials/brick/brick_ext_04_normal_psd_abcd0d45.vtex", false, false },
-		{ "italy brick", "materials/cs_italy/brickwall01_color_tga_f5983248.vtex", "materials/cs_italy/brickwall01_normal_tga_31f0268c.vtex", false, false },
-		{ "plaster", "materials/anubis/hr_plaster_wall02_color_psd_9c1e69d4.vtex", "materials/anubis/hr_plaster_wall02_normal_psd_bda004d5.vtex", false, false },
+		{ "red brick", "materials/shared_base/brick/brick_red_worn_003_color_psd_f57d3808.vtex", "materials/shared_base/brick/brick_red_worn_003_normal_psd_5f339f65.vtex", false, false },
+		{ "italy brick", "materials/cbble/brick_wall_12/brick_wall_12a_color_psd_663d61fb.vtex", "materials/cbble/brick_wall_12/brick_wall_12a_normal_psd_19eaa5aa.vtex", false, false },
+		{ "plaster", "materials/de_mirage/plaster/interior_plaster_worn_hs01a_color_tga_717eeb21.vtex", "materials/de_mirage/plaster/interior_plaster_worn_hs01a_normal_tga_8b062beb.vtex", false, false },
 		{ "tiles", "materials/cbble/tile_floor_6/tile_floor_6_color_psd_2689cab1.vtex", "materials/cbble/tile_floor_6/tile_floor_6_normal_psd_1411d8ec.vtex", false, false },
 		{ "cobblestone", "materials/cbble/cobblestone_floor_1/cobblestone_floor_1a_color_psd_cf9d1cd1.vtex", "materials/cbble/cobblestone_floor_1/cobblestone_floor_1a_normal_psd_7f25b4b6.vtex", false, false },
 		{ "grass", "materials/de_ancient/hr_ancient_ground_grass_01_color_tga_696ef19.vtex", "materials/de_ancient/hr_ancient_ground_grass_01_normal_tga_16e1657a.vtex", false, false },
 		{ "moss", "materials/de_ancient/hr_ancient_ground_moss_01_color_tga_a908415d.vtex", "materials/de_ancient/hr_ancient_ground_moss_01_normal_tga_b1495218.vtex", false, false },
-		{ "snow", "materials/ground/snow01_color_psd_b89c8090.vtex", "materials/ground/snow01_normal_psd_1dd48397.vtex", false, false },
+		{ "snow", "materials/cbble/snow/snow_fresh_1_color_psd_c35c81b9.vtex", "materials/cbble/snow/snow_fresh_1_normal_psd_df3fb9f6.vtex", false, false },
 		{ "wood planks", "materials/cbble/wood/wood_floor_1_color_psd_5ddfcec3.vtex", "materials/cbble/wood/wood_floor_1_normal_psd_b096d002.vtex", false, false },
 		{ "concrete", "materials/ar_baggage/baggage_concrete_floor_01_color_psd_ee6e11c6.vtex", "materials/ar_baggage/baggage_concrete_floor_01_normal_psd_43ee1701.vtex", false, false },
 		{ "sand", "materials/de_dust/hr_dust/hr_dust_sand_02_color_psd_755e7eb9.vtex", "materials/de_dust/hr_dust/hr_dust_sand_02_normal_psd_ad4a73ca.vtex", false, false },
@@ -318,11 +318,26 @@ namespace features::world::detail {
 	{
 		if ( name.empty( ) || name == "shader" || name == "Shader" ) return true;
 		if ( name.starts_with( "g_m" ) ) return true;
-		if ( name.find( "Xform" ) != std::string_view::npos || name.find( "ScaleByModel" ) != std::string_view::npos ) return true;
-		constexpr std::array<std::string_view, 8> skip_exact{{
+		if ( name.find( "Xform" ) != std::string_view::npos ||
+			 name.find( "ScaleByModel" ) != std::string_view::npos ||
+			 name.find( "TexCoordOffset" ) != std::string_view::npos ||
+			 name.find( "TexCoordRotation" ) != std::string_view::npos ||
+			 name.find( "Detail" ) != std::string_view::npos ||
+			 name.find( "TintMask" ) != std::string_view::npos ||
+			 name.find( "Height" ) != std::string_view::npos ||
+			 name.find( "Parallax" ) != std::string_view::npos ||
+			 name.find( "MipBias" ) != std::string_view::npos )
+		{
+			return true;
+		}
+		constexpr std::array<std::string_view, 21> skip_exact{{
 			"g_nVisualization", "g_bVertexColorEnabled", "g_bRenderBackfaceNormals",
 			"g_flMetalness", "g_tAmbientOcclusion", "g_tAmbientOcclusionTexture",
-			"g_flMetalness1", "g_flMetalness2"
+			"g_flMetalness1", "g_flMetalness2", "g_flMetalness3",
+			"g_tMetalness", "g_tMetalness1", "g_tMetalness2", "g_tMetalness3",
+			"g_tRoughness", "g_tRoughness1", "g_tRoughness2", "g_tRoughness3",
+			"g_tLayer1Roughness", "g_tLayer2Roughness", "g_tNormal",
+			"F_DETAIL_TEXTURE"
 		}};
 		for ( const auto s : skip_exact )
 		{
@@ -487,6 +502,7 @@ namespace features::world::detail {
 			emit_tex( "g_tNormal", ov.normal_vtex );
 			emit_vec3( "g_vColorTint", r, g, b );
 			emit_vec2( "g_vTexCoordScale", scale, scale );
+			emit_int( "F_TEXTURETRANSFORMS", 1 );
 			emit_tex( "g_tAmbientOcclusion", k_default_ao );
 			if ( ov.metallic_surface )
 			{

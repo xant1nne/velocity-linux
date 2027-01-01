@@ -95,6 +95,7 @@ namespace features::misc {
 		[[nodiscard]] static bool prepare_custom_sound( std::string_view name );
 		static void prepare_sound( int type, std::string_view custom_file );
 		[[nodiscard]] static bool play_sound( int type, float volume, std::string_view custom_file );
+		[[nodiscard]] static bool print_chat_html( std::string_view html );
 		static void refresh_custom_sounds( );
 
 	private:

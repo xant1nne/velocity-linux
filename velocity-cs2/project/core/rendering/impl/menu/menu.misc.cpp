@@ -263,17 +263,36 @@ namespace rendering {
 				xui::checkbox( "edge jump", mov.edgejump );
 				xui::checkbox( "edge stop", mov.edgestop );
 				xui::checkbox( "edge bug", mov.edgebug );
-				if ( xui::begin_popup( "##edgebug_popup", 240.0f ) )
+				if ( xui::begin_popup( "##edgebug_popup", 250.0f ) )
 				{
-					static const char* edgebug_modes[] = { "0: loose", "1: edge trace (default)", "2: no jump held",
-														   "3: min speed", "4: strict vz" };
-					xui::combo( "mode##eb", mov.edgebug_mode.value, edgebug_modes, 5 );
-					xui::slider_int( "passes##eb", mov.edgebug_passes, 1, 5, "%d" );
-					xui::checkbox( "jump steps##eb", mov.edgebug_include_jump_steps );
+					xui::checkbox( "auto steer##eb", mov.edgebug_steer );
+					if ( mov.edgebug_steer.value )
+					{
+						xui::slider_float( "steer fov##eb", mov.edgebug_fov, 15.0f, 180.0f, "%.0f deg" );
+						xui::slider_int( "search ticks##eb", mov.edgebug_ticks, 8, 64, "%d" );
+						xui::slider_int( "lock ticks##eb", mov.edgebug_lock_ticks, 1, 32, "%d" );
+						xui::checkbox( "yaw assist##eb", mov.edgebug_yaw_assist );
+					}
+					else
+					{
+						static const char* edgebug_modes[] = { "0: loose", "1: edge trace (default)", "2: no jump held",
+															   "3: min speed", "4: strict vz" };
+						xui::combo( "mode##eb", mov.edgebug_mode.value, edgebug_modes, 5 );
+						xui::slider_int( "passes##eb", mov.edgebug_passes, 1, 5, "%d" );
+						xui::checkbox( "jump steps##eb", mov.edgebug_include_jump_steps );
+					}
 					xui::end_popup( );
 				}
 				xui::checkbox( "jump bug", mov.jumpbug );
 				xui::checkbox( "pixel surf", mov.pixel_surf );
+				if ( xui::begin_popup( "##pixelsurf_popup", 220.0f ) )
+				{
+					xui::checkbox( "3d edge line##ps", mov.pixel_surf_visual );
+					xui::end_popup( );
+				}
+				xui::checkbox( "texture bug", mov.texturebug );
+				xui::checkbox( "rise bug", mov.risebug );
+				xui::checkbox( "head surf", mov.head_surf );
 				xui::checkbox( "fast ladder", mov.fastladder );
 				xui::checkbox( "fireman", mov.fireman );
 				xui::checkbox( "slide walk", mov.slidewalk );
@@ -284,6 +303,42 @@ namespace rendering {
 					xui::color_picker( "color##trail", mov.m_player_trail.color );
 					xui::slider_float( "duration##trail", mov.m_player_trail.duration, 0.3f, 4.0f, "%.2fs" );
 					xui::slider_float( "width##trail", mov.m_player_trail.width, 0.8f, 6.0f, "%.1fpx" );
+					xui::end_popup( );
+				}
+				xui::checkbox( "movement feedback", mov.m_feedback.chat_log );
+				if ( xui::begin_popup( "##mov_fb_popup", 250.0f ) )
+				{
+					xui::checkbox( "chat logs##mfb", mov.m_feedback.chat_log );
+					xui::checkbox( "hit sounds##mfb", mov.m_feedback.sound );
+					if ( mov.m_feedback.sound.value )
+					{
+						static const char* mfb_sounds[] = { "none", "bell", "cod", "skeet", "flick", "click", "bubble", "thunder" };
+						xui::combo( "sound##mfb", mov.m_feedback.sound_type.value, mfb_sounds, 8 );
+						xui::slider_float( "volume##mfb", mov.m_feedback.sound_volume, 0.05f, 1.0f, "%.0f%%" );
+					}
+					xui::checkbox( "screen effects##mfb", mov.m_feedback.screen_effect );
+					if ( mov.m_feedback.screen_effect.value )
+					{
+						xui::color_picker( "effect color##mfb", mov.m_feedback.effect_color );
+						xui::slider_float( "duration##mfb", mov.m_feedback.effect_duration, 0.15f, 1.5f, "%.2fs" );
+					}
+					xui::layout::separator( );
+					xui::checkbox( "edgebug##mfb", mov.m_feedback.track_edgebug );
+					xui::checkbox( "pixel surf##mfb", mov.m_feedback.track_pixelsurf );
+					xui::checkbox( "bhop & jumpbug##mfb", mov.m_feedback.track_bhop );
+					xui::checkbox( "texture/rise/head##mfb", mov.m_feedback.track_wall_tech );
+					xui::end_popup( );
+				}
+				xui::checkbox( "movement helper", mov.m_helper.enabled );
+				if ( xui::begin_popup( "##mov_helper_popup", 240.0f ) )
+				{
+					xui::checkbox( "pixel surf lines##mh", mov.m_helper.show_pixelsurf );
+					xui::checkbox( "edgebug lines##mh", mov.m_helper.show_edgebug );
+					xui::checkbox( "head surf lines##mh", mov.m_helper.show_headsurf );
+					xui::checkbox( "texture/rise lines##mh", mov.m_helper.show_walltech );
+					xui::checkbox( "spot tags##mh", mov.m_helper.show_labels );
+					xui::slider_float( "scan range##mh", mov.m_helper.range, 150.0f, 500.0f, "%.0f u" );
+					xui::slider_float( "line width##mh", mov.m_helper.line_width, 0.8f, 3.0f, "%.1fpx" );
 					xui::end_popup( );
 				}
 				xui::end_child( );

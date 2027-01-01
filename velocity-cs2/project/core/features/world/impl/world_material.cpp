@@ -1,6 +1,7 @@
 #include <core/features/world/world_material.hpp>
 #include <core/features/world/world_material_logic.hpp>
 #include <core/settings.hpp>
+#include <core/systems/convars.hpp>
 #include <core/systems/materials.hpp>
 #include <utilities/debug_log.hpp>
 #include <utilities/hooking/dispatch.hpp>
@@ -410,6 +411,7 @@ namespace features::world {
 	{
 		const auto cfg = read_world_config( );
 		auto& st = state( );
+		velocity::game::apply_world_material_texture_convars( cfg.enabled );
 
 		if ( !cfg.enabled )
 		{
@@ -532,30 +534,54 @@ namespace features::world {
 				}
 			}
 		}
-		// In remap mode, if wall or floor preset is "plastic" or "metallic", build a dedicated csgo_complex.vfx material.
+		// In remap mode, if wall or floor preset is "plastic" or "metallic", build/reuse a dedicated csgo_complex.vfx material.
 		if ( cfg.mode == detail::world_material_mode::remap && cfg.wall.enabled &&
 			 ( cfg.wall.metallic_surface || cfg.wall.flat_surface ) &&
 			 st.wall_metallic_hash != st.active_config_hash )
 		{
 			st.wall_metallic_hash = st.active_config_hash;
-			const auto m = cfg.wall.metallic_surface ? detail::world_material_mode::metallic : detail::world_material_mode::flat;
-			const auto kv3 = detail::build_global_override_kv3( m, cfg.wall.tint[ 0 ], cfg.wall.tint[ 1 ], cfg.wall.tint[ 2 ] );
-			char name_buf[ 128 ]{ };
-			std::snprintf( name_buf, sizeof( name_buf ), "materials/velocity/wm_wspec_s%llu_g%u.vmat",
-				static_cast<unsigned long long>( st.session_id ), st.config_gen );
-			st.wall_metallic_mat = systems::materials::create_runtime_material( name_buf, kv3.c_str( ) );
+			const auto cache_key = hash_bytes( st.active_config_hash, "wspec", 5 );
+			if ( auto cit = st.built_cache.find( cache_key ); cit != st.built_cache.end( ) )
+			{
+				st.wall_metallic_mat = cit->second;
+			}
+			else
+			{
+				const auto m = cfg.wall.metallic_surface ? detail::world_material_mode::metallic : detail::world_material_mode::flat;
+				const auto kv3 = detail::build_global_override_kv3( m, cfg.wall.tint[ 0 ], cfg.wall.tint[ 1 ], cfg.wall.tint[ 2 ] );
+				char name_buf[ 128 ]{ };
+				std::snprintf( name_buf, sizeof( name_buf ), "materials/velocity/wm_wspec_s%llu_g%u.vmat",
+					static_cast<unsigned long long>( st.session_id ), st.config_gen );
+				st.wall_metallic_mat = systems::materials::create_runtime_material( name_buf, kv3.c_str( ) );
+				if ( st.wall_metallic_mat && st.built_cache.size( ) < 2048 )
+				{
+					st.built_cache.emplace( cache_key, st.wall_metallic_mat );
+				}
+			}
 		}
 		if ( cfg.mode == detail::world_material_mode::remap && cfg.floor.enabled &&
 			 ( cfg.floor.metallic_surface || cfg.floor.flat_surface ) &&
 			 st.floor_metallic_hash != st.active_config_hash )
 		{
 			st.floor_metallic_hash = st.active_config_hash;
-			const auto m = cfg.floor.metallic_surface ? detail::world_material_mode::metallic : detail::world_material_mode::flat;
-			const auto kv3 = detail::build_global_override_kv3( m, cfg.floor.tint[ 0 ], cfg.floor.tint[ 1 ], cfg.floor.tint[ 2 ] );
-			char name_buf[ 128 ]{ };
-			std::snprintf( name_buf, sizeof( name_buf ), "materials/velocity/wm_fspec_s%llu_g%u.vmat",
-				static_cast<unsigned long long>( st.session_id ), st.config_gen );
-			st.floor_metallic_mat = systems::materials::create_runtime_material( name_buf, kv3.c_str( ) );
+			const auto cache_key = hash_bytes( st.active_config_hash, "fspec", 5 );
+			if ( auto cit = st.built_cache.find( cache_key ); cit != st.built_cache.end( ) )
+			{
+				st.floor_metallic_mat = cit->second;
+			}
+			else
+			{
+				const auto m = cfg.floor.metallic_surface ? detail::world_material_mode::metallic : detail::world_material_mode::flat;
+				const auto kv3 = detail::build_global_override_kv3( m, cfg.floor.tint[ 0 ], cfg.floor.tint[ 1 ], cfg.floor.tint[ 2 ] );
+				char name_buf[ 128 ]{ };
+				std::snprintf( name_buf, sizeof( name_buf ), "materials/velocity/wm_fspec_s%llu_g%u.vmat",
+					static_cast<unsigned long long>( st.session_id ), st.config_gen );
+				st.floor_metallic_mat = systems::materials::create_runtime_material( name_buf, kv3.c_str( ) );
+				if ( st.floor_metallic_mat && st.built_cache.size( ) < 2048 )
+				{
+					st.built_cache.emplace( cache_key, st.floor_metallic_mat );
+				}
+			}
 		}
 
 		if ( st.pending_build_queue.empty( ) ) return;

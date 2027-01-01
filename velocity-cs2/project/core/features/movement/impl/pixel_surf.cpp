@@ -1,10 +1,12 @@
 #include <core/features/movement/air_model.hpp>
+#include <core/features/movement/movement_feedback.hpp>
 #include <core/systems/convars.hpp>
 #include <core/systems/schemas.hpp>
 #include <utilities/debug_log.hpp>
 #include <utilities/memory/memory.hpp>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <numbers>
@@ -944,7 +946,38 @@ namespace features::movement {
 			why = "timeout";
 			return false;
 		}
+		std::atomic<bool> g_ps_surfing{ false };
+
+		void publish_ps_visuals( search_ctx& sc, bool riding )
+		{
+			const float rad = sc.wall_yaw * ( std::numbers::pi_v<float> / 180.f );
+			const float ax = std::cos( rad ), ay = std::sin( rad );
+			const float nx = sc.ledge.normal_x, ny = sc.ledge.normal_y;
+			const math::vector3 base{ sc.ledge.point.x, sc.ledge.point.y, sc.ledge.ledge_z };
+			auto extent_along = [ & ]( float sign ) -> float {
+				float dist = 16.f;
+				for ( float d = 16.f; d <= 96.f; d += 16.f )
+				{
+					const math::vector3 top{ base.x + ax * sign * d - nx * 1.5f, base.y + ay * sign * d - ny * 1.5f, base.z + 3.f };
+					const math::vector3 bot{ top.x, top.y, base.z - 3.f };
+					const auto tr = sc.query( top, bot, { -0.125f, -0.125f, 0.f }, { 0.125f, 0.125f, 0.125f }, sc.context );
+					if ( !tr || tr->all_solid || tr->fraction >= 1.f || tr->normal.z < sc.path.standable_normal ) break;
+					dist = d;
+				}
+				return dist;
+			};
+			const float pos_ext = extent_along( 1.f );
+			const float neg_ext = extent_along( -1.f );
+			const math::vector3 a{ base.x - ax * neg_ext, base.y - ay * neg_ext, base.z + 0.25f };
+			const math::vector3 b{ base.x + ax * pos_ext, base.y + ay * pos_ext, base.z + 0.25f };
+			feedback::publish_ps_ledge( a, b, riding, sc.path.origin );
+		}
 	} // namespace
+
+	bool pixel_surf::is_surfing( ) noexcept
+	{
+		return g_ps_surfing.load( std::memory_order_relaxed );
+	}
 
 	bool pixel_surf::on_create_move( velocity::game::native_command& command,
 									  const velocity::game::command_layout& layout,
@@ -964,6 +997,8 @@ namespace features::movement {
 			st.bracket = false;
 			st.slips = 0;
 			st.last_vz = 0.f;
+			g_ps_surfing.store( false, std::memory_order_relaxed );
+			feedback::clear_ps_ledge( );
 			return false;
 		};
 
@@ -1144,6 +1179,12 @@ namespace features::movement {
 		st.point = sc.ledge.point;
 		st.ledge_z = sc.ledge.ledge_z;
 		st.locked = true;
+
+		const bool riding = ( st.slips > 0 ) || sc.slipping ||
+			( std::strcmp( mode_tag, "hold" ) == 0 ) || ( std::strcmp( mode_tag, "back" ) == 0 ) ||
+			( std::strcmp( mode_tag, "catch" ) == 0 );
+		g_ps_surfing.store( riding, std::memory_order_relaxed );
+		publish_ps_visuals( sc, riding );
 
 		const bool use_subtick_angles = cv.subtick_movement_angles.value_or( true );
 		static auto next_log = std::chrono::steady_clock::time_point{ };
