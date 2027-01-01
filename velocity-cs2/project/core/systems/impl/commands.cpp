@@ -316,8 +316,34 @@ namespace velocity::game {
 				{
 					remaining_penalty = physics.spam_penalty;
 				}
+				auto effective_pre = *snapshot;
+				if ( command.number > 0 && !( effective_pre.flags & 1u ) )
+				{
+					const auto& previous = states[ std::size_t( command.number - 1 ) % states.size( ) ];
+					if ( previous.sequence == command.number - 1 && previous.pawn == pawn.object &&
+						 previous.handle == pawn.handle && !( previous.pre.flags & 1u ) )
+					{
+						const float g_scale = memory::safe_read<float>( pawn.object + gravity_scale ).value_or( 1.f );
+						const float eff_g = ( std::isfinite( g_scale ) && g_scale > 0.f ) ? ( physics.gravity * g_scale ) : physics.gravity;
+						constexpr float tick = cstypes::tick_interval;
+						const float projected_z = previous.pre.networked_origin.z + previous.pre.networked_velocity.z * tick -
+							.5f * eff_g * tick * tick;
+						const float ahead = effective_pre.networked_origin.z - projected_z;
+						const float velocity_change = previous.pre.networked_velocity.z - effective_pre.networked_velocity.z;
+						if ( std::abs( velocity_change - eff_g * tick ) < .05f && ahead > 0.f && ahead < 6.f )
+						{
+							effective_pre.networked_origin.z = projected_z;
+						}
+						else if ( velocity_change == 0.f && std::abs( previous.pre.networked_origin.z - effective_pre.networked_origin.z ) < 6.f )
+						{
+							effective_pre.networked_origin = previous.pre.networked_origin + effective_pre.networked_velocity * tick;
+							effective_pre.networked_origin.z = projected_z;
+							effective_pre.networked_velocity.z -= eff_g * tick;
+						}
+					}
+				}
 				state = { pawn.object, pawn.handle, command.number,
-						  ( held->value & 2 ) != 0 || *old_jump != 0 || prev_unreleased, remaining_penalty, *snapshot };
+						  ( held->value & 2 ) != 0 || *old_jump != 0 || prev_unreleased, remaining_penalty, effective_pre };
 			}
 			const auto* pre = &state.pre;
 			auto effective_physics = physics;
@@ -421,6 +447,8 @@ namespace velocity::game {
 				float duck{ }, stamina{ };
 				std::optional<float> duck_speed;
 				bool crouched{ };
+				math::vector3 setup_impulses{ };
+				math::vector3 last_movement_impulses{ };
 				features::movement::contact_path path{ };
 			};
 			static thread_local auto states_ptr = std::make_unique<std::array<cached_fall_state, max_command_ring_size>>( );
@@ -445,6 +473,18 @@ namespace velocity::game {
 				if ( !pre || ( pre->flags & 1 ) || !mins || !maxs || !scale || !held || !duck ||
 					 !std::isfinite( *duck ) || *duck < 0 || *duck > 1 )
 				{
+					if ( edge == 0xffffffffu )
+					{
+						static auto next_ps_gate_log = std::chrono::steady_clock::time_point{ };
+						const auto now = std::chrono::steady_clock::now( );
+						if ( now >= next_ps_gate_log )
+						{
+							next_ps_gate_log = now + std::chrono::seconds( 1 );
+							velocity::debug::log( "[pixelsurf] cmd=%d gate_skip pre=%d ground=%d mins=%d scale=%d held=%d duck=%d",
+								command.number, int( bool( pre ) ), pre ? int( ( pre->flags & 1 ) != 0 ) : -1,
+								int( bool( mins ) ), int( bool( scale ) ), int( bool( held ) ), int( bool( duck ) ) );
+						}
+					}
 					return false;
 				}
 				std::optional<float> duck_speed;
@@ -452,11 +492,14 @@ namespace velocity::game {
 					const auto offset = systems::schemas::try_lookup("CCSPlayer_MovementServices", fnv1a::runtime_hash("m_flDuckSpeed"));
 					if (offset) duck_speed = memory::safe_read<float>(movement + *offset);
 				}
+				const math::vector3 validate_imp = pre->last_movement_impulses;
+				const math::vector3 setup_imp = pre->has_setup_impulses ? pre->setup_impulses : validate_imp;
 				state = { pawn.object,
 						  pawn.handle,
 						  command.number,
 						  held->value,
 						  *duck, pre->stamina, duck_speed, *crouched != 0,
+						  setup_imp, validate_imp,
 						  { pre->networked_origin, pre->networked_velocity, *mins, *maxs, gravity * *scale, normal } };
 			}
 
@@ -466,8 +509,36 @@ namespace velocity::game {
 			bool applied = false;
 			if ( edge == 0xffffffffu )
 			{
+				auto surf_path = state.path;
+				if ( command.number > 0 )
+				{
+					const auto& previous = states[ std::size_t( command.number - 1 ) % states.size( ) ];
+					if ( previous.sequence == command.number - 1 && previous.pawn == pawn.object &&
+						 previous.handle == pawn.handle && previous.duck == state.duck )
+					{
+						constexpr float tick = cstypes::tick_interval;
+						const auto projected_z = previous.path.origin.z + previous.path.velocity.z * tick -
+							.5f * surf_path.gravity * tick * tick;
+						const auto ahead = surf_path.origin.z - projected_z;
+						const auto velocity_change = previous.path.velocity.z - surf_path.velocity.z;
+						if ( std::abs( velocity_change - surf_path.gravity * tick ) < .05f && ahead > 0.f && ahead < 6.f )
+						{
+							surf_path.origin.z = projected_z;
+						}
+						else if ( velocity_change == 0.f && previous.path.velocity.z < -30.f &&
+								  std::abs( previous.path.origin.z - surf_path.origin.z ) < 6.f )
+						{
+							// Only project stale free-fall frames; while riding a pixel ledge
+							// vz is legitimately constant (~-6.25) and must never be pushed down.
+							surf_path.origin = previous.path.origin + surf_path.velocity * tick;
+							surf_path.origin.z = projected_z;
+							surf_path.velocity.z -= surf_path.gravity * tick;
+						}
+					}
+				}
 				applied = features::movement::pixel_surf::on_create_move(
-					command, native_layout( client ), functions, state.path, physical_buttons, trace_player_bbox, pawn.object );
+					command, native_layout( client ), functions, surf_path, physical_buttons, trace_player_bbox,
+					pawn.object, state.setup_impulses, state.last_movement_impulses );
 			}
 			else if ( edge )
 			{
@@ -561,6 +632,14 @@ namespace velocity::game {
 			{
 				outgoing.forward = base.m_forwardmove;
 				outgoing.left = base.m_leftmove;
+				if ( const auto* va = base.viewangles( ); va && std::isfinite( va->y( ) ) )
+				{
+					outgoing.angles.y = va->y( );
+					if ( std::abs( va->y( ) - frame.angles.y ) > 1e-4f )
+					{
+						preserve_input_angles = true;
+					}
+				}
 			}
 			outgoing.protobuf_buttons = command.buttons.value;
 			outgoing.protobuf_changed = command.buttons.changed;
@@ -573,7 +652,7 @@ namespace velocity::game {
 			checkpoint.commit();
 			if (preparing_jumpbug) *preparing_jumpbug = prepared_jumpbug;
 			if (jumpbug_release_when) *jumpbug_release_when = release_when;
-			if (release_when) strafe_chain_invalidate.store(true, std::memory_order_release);
+			if (release_when || edge == 0xffffffffu) strafe_chain_invalidate.store(true, std::memory_order_release);
 			reinterpret_cast<std::size_t ( * )( std::uintptr_t )>( command_binding.command_size )(
 				reinterpret_cast<std::uintptr_t>( &command ) + proto::message_impl_offset );
 
@@ -3008,23 +3087,50 @@ namespace velocity::game {
 				saved_input_angles.reset( );
 				velocity::debug::log( "[commands] discarded stale silent camera state" );
 			}
-			auto angles = requested && command_bound.load( std::memory_order_acquire )
-				? read_input_angles_object( input, command_binding.input.layout ) : std::nullopt;
-			if ( angles ) { if ( silent_hold && saved_input_angles ) *angles = *saved_input_angles; angles->z = 0.f; }
-			const auto restore_target = angles;
-			const bool fallback_only = requested && silent_hold;
+			const bool bound = requested && command_bound.load( std::memory_order_acquire ) &&
+				input && memory::safe_read<std::uintptr_t>( input ) == command_binding.input.layout.vtable;
+			const auto fallback_addr = bound ? input + command_binding.input.layout.fallback : 0;
+			auto fallback_before = fallback_addr ? memory::safe_read<math::vector3>( fallback_addr ) : std::nullopt;
+			if ( fallback_before && ( !std::isfinite( fallback_before->x ) || !std::isfinite( fallback_before->y ) ||
+				 !std::isfinite( fallback_before->z ) || fallback_before->length_sqr( ) > 1e12f ) )
+			{
+				fallback_before.reset( );
+			}
+			if ( bound && silent_hold && saved_input_angles )
+			{
+				fallback_before = *saved_input_angles;
+			}
+			if ( fallback_before )
+			{
+				fallback_before->z = 0.f;
+			}
 			if ( slot == 0 ) preserve_input_angles = false;
 			next( input, slot );
 			if ( requested && silent_hold ) { silent_hold = false; saved_input_angles.reset( ); }
-			const auto after = requested ? read_input_angles_object( input, command_binding.input.layout ) : std::nullopt;
-			if ( fallback_only && memory::safe_read<int>(input + command_binding.input.layout.count) != 0 )
-				return; // Slot zero would still write into the active shot record.
-			if ( restore_target && command_binding.input.setter && after &&
-				( std::abs( after->x - restore_target->x ) > .0001f ||
-				  std::abs( after->y - restore_target->y ) > .0001f ||
-				  std::abs( after->z - restore_target->z ) > .0001f ) )
+			// Native RestoreInput (0x18db770) copies cmd->m_base->m_viewangles only
+			// into CCSGOInput::fallback (+0x688) and never edits active records.
+			// Restore fallback directly when it was overwritten by a silent angle so
+			// live mouse records stay untouched and camera.cpp never reads a silent pose.
+			if ( fallback_before && fallback_addr )
 			{
-				reinterpret_cast<void ( * )( std::uintptr_t, int, const math::vector3* )>( command_binding.input.setter )( input, 0, &*restore_target );
+				const auto fallback_after = memory::safe_read<math::vector3>( fallback_addr );
+				if ( fallback_after &&
+					( std::abs( fallback_after->x - fallback_before->x ) > .0001f ||
+					  std::abs( fallback_after->y - fallback_before->y ) > .0001f ||
+					  std::abs( fallback_after->z - fallback_before->z ) > .0001f ) )
+				{
+					static auto next_restore_log = std::chrono::steady_clock::time_point{ };
+					const auto now = std::chrono::steady_clock::now( );
+					if ( now >= next_restore_log )
+					{
+						next_restore_log = now + std::chrono::milliseconds( 500 );
+						const auto count_now = memory::safe_read<int>( input + command_binding.input.layout.count ).value_or( -1 );
+						velocity::debug::log( "[commands] restore_input_fallback count=%d before=(%.2f,%.2f,%.2f) after=(%.2f,%.2f,%.2f)",
+							count_now, fallback_before->x, fallback_before->y, fallback_before->z,
+							fallback_after->x, fallback_after->y, fallback_after->z );
+					}
+					( void )memory::safe_write( fallback_addr, *fallback_before );
+				}
 			}
 		}
 

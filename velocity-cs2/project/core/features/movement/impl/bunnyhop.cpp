@@ -82,9 +82,9 @@ namespace features::movement {
 				math::vector3 clipped{ };
 				if ( valid_standable( *start_probe, 0.f, true, clipped ) )
 				{
-					// Only fire at 0.f if comfortably inside the 2.0u band (<= 1.5u),
-					// otherwise step 1/64 in so tiny origin jitter never misses FL_ONGROUND.
-					const float start_frac = start_probe->fraction <= 0.75f ? 0.f : ( 1.f / 64.f );
+					// Fire immediately at t=0 when already inside the 2.0u ground-snap band;
+					// only defer 1/64 at the extreme outer edge (> 1.9u) against origin jitter.
+					const float start_frac = start_probe->fraction <= 0.95f ? 0.f : ( 1.f / 64.f );
 					return movement_contact{ start_frac, start_probe->normal, clipped,
 											 start_probe->normal.z < .999f && clipped.z > upward_ground_limit, true };
 				}
@@ -188,13 +188,10 @@ namespace features::movement {
 					lo = mid;
 				}
 			}
-			// Step 1/64 deeper inside the 2.0u band so minor prediction/slope jitter
-			// never fires IN_JUMP in midair right above 2.0u, while still firing well
-			// before ground friction. A contact at tick end belongs to the next command.
+			// Quantize the refined 2.0u ground-snap entry directly to the 1/64 ceiling
+			// without adding an extra 1/64 lag slice that loses speed to ground friction.
 			const float base_q = std::ceil( hi * 64.f ) / 64.f;
-			const float quantized = refined_probe && base_q < ( 63.f / 64.f )
-				? std::clamp( base_q + ( 1.f / 64.f ), 1.f / 64.f, 63.f / 64.f )
-				: std::clamp( base_q, 0.f, 1.f );
+			const float quantized = std::clamp( base_q, 0.f, 1.f );
 			const movement_contact contact{ quantized, best_normal, best_clipped,
 											best_normal.z < .999f && best_clipped.z > upward_ground_limit,
 											refined_probe };

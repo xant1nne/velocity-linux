@@ -292,7 +292,6 @@ namespace velocity::game {
 		};
 		static constexpr boost_cvar k_list[] = {
 			{ "engine_low_latency_sleep_after_client_tick", false },
-			{ "engine_update_resource_system_during_low_latency_sleep", false },
 			{ "cl_parallel_readpacketentities", true },
 			{ "r_texture_hookup_uses_threadpool", true },
 			{ "r_ui_update_parallel_with_server", true },

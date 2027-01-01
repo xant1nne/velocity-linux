@@ -1918,6 +1918,16 @@ namespace settings {
 			xui::setting world_setting{ true, { }, "world color", "scene" };
 			config::col world_color{ { 115, 125, 160, 255 }, "scene", "world color value" };
 
+			xui::setting world_material_enabled{ false, { }, "world material", "scene" };
+			config::val<int> world_material_mode{ 0, "scene", "world material mode" };
+			config::val<int> world_wall_preset{ 1, "scene", "world wall preset" };
+			config::col world_wall_tint{ { 255, 255, 255, 255 }, "scene", "world wall tint" };
+			config::val<float> world_wall_scale{ 1.0f, "scene", "world wall scale" };
+			config::val<int> world_floor_preset{ 7, "scene", "world floor preset" };
+			config::col world_floor_tint{ { 255, 255, 255, 255 }, "scene", "world floor tint" };
+			config::val<float> world_floor_scale{ 1.0f, "scene", "world floor scale" };
+			config::col world_override_color{ { 185, 195, 220, 255 }, "scene", "world override color" };
+
 			xui::setting bloom{ true, { }, "bloom", "scene" };
 			config::val<float> bloom_value{ 2.0f, "scene", "bloom value" };
 

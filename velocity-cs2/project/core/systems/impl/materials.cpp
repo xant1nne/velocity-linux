@@ -317,6 +317,60 @@ namespace systems::materials {
 			reinterpret_cast<material_creator::destroy_fn>(destroy_address),
 			reinterpret_cast<material_creator::create_fn>(create_address)};
 	}
+
+	std::optional<material_creator>& shared_creator( )
+	{
+		static std::optional<material_creator> instance;
+		static auto retry = std::chrono::steady_clock::time_point{ };
+		if ( !instance )
+		{
+			const auto now = std::chrono::steady_clock::now( );
+			if ( now >= retry )
+			{
+				retry = now + std::chrono::seconds( 1 );
+				instance = discover_creator( );
+			}
+		}
+		return instance;
+	}
+
+	std::optional<texture_loader>& shared_texture_loader( )
+	{
+		static std::optional<texture_loader> instance;
+		static auto retry = std::chrono::steady_clock::time_point{ };
+		if ( !instance )
+		{
+			const auto now = std::chrono::steady_clock::now( );
+			if ( now >= retry )
+			{
+				retry = now + std::chrono::seconds( 1 );
+				instance = discover_texture_loader( );
+			}
+		}
+		return instance;
+	}
+	}
+
+	bool precache_texture( const char* path )
+	{
+		if ( !path || !*path ) return false;
+		auto& loader = shared_texture_loader( );
+		return loader && loader->load( path );
+	}
+
+	std::uintptr_t create_runtime_material( const char* name, const char* kv3_source )
+	{
+		if ( !name || !*name || !kv3_source || !*kv3_source ) return 0;
+		auto& creator = shared_creator( );
+		if ( !creator ) return 0;
+		const auto binding = creator->load( kv3_source, name );
+		return binding ? memory::safe_read<std::uintptr_t>( binding ).value_or( 0 ) : 0;
+	}
+
+	std::uintptr_t material_vtable( )
+	{
+		auto& creator = shared_creator( );
+		return creator ? creator->table : 0;
 	}
 
 	void poll()
@@ -330,16 +384,8 @@ namespace systems::materials {
 		const bool load_sky = sky > 0 && sky < int(sky_bindings.size()) && !sky_bindings[sky].load(std::memory_order_relaxed) &&
 			std::chrono::steady_clock::now() >= next_sky_attempt;
 		if ( !chams && !pending_colored && !pending_custom && !load_sky ) return;
-		static std::optional<material_creator> creator;
-		static auto retry = std::chrono::steady_clock::time_point{};
-		if ( !creator )
-		{
-			const auto now = std::chrono::steady_clock::now();
-			if ( now < retry ) return;
-			retry = now + std::chrono::seconds(1);
-			creator = discover_creator();
-			if ( !creator ) return;
-		}
+		auto& creator = shared_creator( );
+		if ( !creator ) return;
 		if ( chams )
 		{
 			chams_attempted = true;

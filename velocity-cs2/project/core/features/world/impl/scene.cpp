@@ -1,5 +1,6 @@
 #include <utilities/debug_log.hpp>
 #include <core/features/world/scene.hpp>
+#include <core/features/world/world_material.hpp>
 #include <core/settings.hpp>
 #include <core/systems/entities.hpp>
 #include <core/features/esp/primitive_buffer.hpp>
@@ -298,7 +299,7 @@ namespace features::world {
 		atomic_snapshot<scene_object_colors> wanted_scene_objects;
 		using draw_mesh_array_fn = void ( * )( std::uintptr_t, std::uintptr_t,
 			const features::esp::detail::mesh_primitive*, int, std::uintptr_t, std::uintptr_t, std::uintptr_t );
-		std::array<std::atomic<draw_mesh_array_fn>, 2> native_scene_objects{};
+		std::array<std::atomic<draw_mesh_array_fn>, 3> native_scene_objects{};
 		std::atomic<std::uintptr_t> scene_material_table{};
 		using material_name_fn = const char* ( * )( std::uintptr_t );
 		std::atomic<material_name_fn> scene_material_name{};
@@ -327,6 +328,20 @@ namespace features::world {
 			if ( std::ranges::find(clouds,path) != std::end(clouds) ) return scene_material::cloud;
 			if ( (path.starts_with("materials/effects/glows/sun_disc_glow_") && path.ends_with(".vmat")) ||
 				 std::ranges::find(sun,path) != std::end(sun) ) return scene_material::sun;
+			if ( path.starts_with("materials/velocity/") ||
+				 path.find("characters/") != std::string_view::npos ||
+				 path.find("weapons/") != std::string_view::npos ||
+				 path.find("viewmodels/") != std::string_view::npos ||
+				 path.find("player/") != std::string_view::npos ||
+				 path.find("arms/") != std::string_view::npos ||
+				 path.find("glove") != std::string_view::npos ||
+				 path.find("sleeve") != std::string_view::npos ||
+				 path.find("sticker") != std::string_view::npos ||
+				 path.find("chicken") != std::string_view::npos ||
+				 path.find("hostage") != std::string_view::npos )
+			{
+				return scene_material::unknown;
+			}
 			return scene_material::world;
 		}
 
@@ -338,33 +353,44 @@ namespace features::world {
 			using features::esp::detail::mesh_primitive;
 			const auto next = native_scene_objects[Index].load(std::memory_order_acquire);
 			const auto colors = wanted_scene_objects.read();
-			if ( !colors || (!colors->sky_enabled && !colors->world_enabled) ||
-				 !primitives || count <= 0 || count > (1 << 16) )
+			const bool remap_base = world_materials_active( );
+			const bool tint_active = colors && ( colors->sky_enabled || colors->world_enabled );
+			if ( ( !tint_active && !remap_base ) || !primitives || count <= 0 || count > ( 1 << 16 ) )
 			{
 				next(descriptor,context,primitives,count,view,layer,statistics);
 				return;
 			}
 			std::vector<mesh_primitive> copy;
-			std::uintptr_t previous{};
-			scene_material part{};
-			for ( int i = 0; i < count; ++i )
+			if ( tint_active )
 			{
-				const auto material = primitives[i].material;
-				if ( material != previous )
+				std::uintptr_t previous{};
+				scene_material part{};
+				for ( int i = 0; i < count; ++i )
 				{
-					previous = material;
-					part = classify_scene_material(material);
+					const auto material = primitives[i].material;
+					if ( material != previous )
+					{
+						previous = material;
+						part = classify_scene_material(material);
+					}
+					if ( part == scene_material::unknown ) continue;
+					const bool is_world = part == scene_material::world;
+					if ( is_world ? !colors->world_enabled : !colors->sky_enabled ) continue;
+					const auto color = is_world ? colors->world :
+						(part == scene_material::cloud ? colors->cloud : colors->sun);
+					if ( primitives[i].color == color ) continue;
+					if ( copy.empty() ) copy.assign(primitives,primitives+count);
+					copy[i].color = color;
 				}
-				if ( part == scene_material::unknown ) continue;
-				const bool is_world = part == scene_material::world;
-				if ( is_world ? !colors->world_enabled : !colors->sky_enabled ) continue;
-				const auto color = is_world ? colors->world :
-					(part == scene_material::cloud ? colors->cloud : colors->sun);
-				if ( primitives[i].color == color ) continue;
-				if ( copy.empty() ) copy.assign(primitives,primitives+count);
-				copy[i].color = color;
 			}
-			next(descriptor,context,copy.empty() ? primitives : copy.data(),count,view,layer,statistics);
+			auto* target = copy.empty() ? const_cast<mesh_primitive*>(primitives) : copy.data();
+			if ( remap_base )
+			{
+				world_material_swap_guard guard( target, count );
+				next(descriptor,context,target,count,view,layer,statistics);
+				return;
+			}
+			next(descriptor,context,target,count,view,layer,statistics);
 		}
 
 		bool attach_scene_objects()
@@ -409,6 +435,29 @@ namespace features::world {
 				for ( auto& installed : *hooks ) if ( installed.active() ) (void)installed.reset();
 				return false;
 			}
+			// Optional 3rd hook: CInstancedMeshSceneObjectDesc::DrawArray (slot 1, stride 0x70: 4d 6b f6 70)
+			// so instanced static props & 3D skybox meshes receive both world_color and world_material.
+			static auto* inst_hook = new hooking::dispatch;
+			if ( !inst_hook->active() )
+			{
+				if ( const auto inst_table = memory::find_vtable_by_rtti(scene->base,"CInstancedMeshSceneObjectDesc") )
+				{
+					const auto inst_slot = inst_table + sizeof(std::uintptr_t);
+					const auto inst_target = memory::safe_read<std::uintptr_t>(inst_slot).value_or(0);
+					std::array<std::byte, 0x220> inst_code{};
+					if ( inst_target && memory::copy_read(inst_target,inst_code.data(),inst_code.size()) &&
+						 memory::resolve_in_bytes(inst_code,"4d 6b f6 70",inst_target) )
+					{
+						native_scene_objects[2].store(reinterpret_cast<draw_mesh_array_fn>(inst_target),std::memory_order_release);
+						if ( inst_hook->install_readonly(*scene,inst_slot-scene->base,inst_target,
+								 reinterpret_cast<std::uintptr_t>(&draw_scene_objects<2>)) )
+						{
+							velocity::debug::log("[worldmat] attached CInstancedMeshSceneObjectDesc::DrawArray slot=1 target=%#zx",
+								inst_target - scene->base);
+						}
+					}
+				}
+			}
 			return true;
 		}
 
@@ -421,7 +470,7 @@ namespace features::world {
 			static bool attached{};
 			static auto retry = std::chrono::steady_clock::time_point{};
 			const auto now = std::chrono::steady_clock::now();
-			if ( !attached && (sky.custom_color.value || cfg.world_setting.value) && now >= retry )
+			if ( !attached && (sky.custom_color.value || cfg.world_setting.value || cfg.world_material_enabled.value) && now >= retry )
 			{
 				retry = now + std::chrono::seconds(1);
 				attached = attach_scene_objects();

@@ -56,6 +56,7 @@ set(VELOCITY_GAME_SOURCES
     "${PROJECT_ROOT}/core/systems/impl/materials.cpp"
     "${PROJECT_ROOT}/core/features/esp/player/player.chams.cpp"
     "${PROJECT_ROOT}/core/features/world/impl/weather.cpp"
+    "${PROJECT_ROOT}/core/features/world/impl/world_material.cpp"
     "${PROJECT_ROOT}/core/features/world/impl/surface_effects.cpp"
     "${PROJECT_ROOT}/core/features/world/impl/exposure.cpp"
     "${PROJECT_ROOT}/core/features/world/impl/fog.cpp"

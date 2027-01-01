@@ -236,17 +236,28 @@ namespace {
 		if (!target || !input_capture.window) return;
 		const auto request = requested_relative_modes.find(input_capture.window);
 		const bool wanted = capture ? false : (request != requested_relative_modes.end() ? request->second : input_capture.relative_before);
-		const bool changed = SDL_GetWindowRelativeMouseMode(target) != wanted;
+		const bool current_rel = SDL_GetWindowRelativeMouseMode(target);
+		const bool changed = current_rel != wanted;
 		if (!capture) SDL_GetRelativeMouseState(nullptr,nullptr);
-		if (changed) {
+		// On release with relative mode wanted, always re-apply to ensure Wayland/XWayland
+		// compositor pointer lock is cleanly re-acquired even if SDL cached true.
+		if (changed || (!capture && wanted)) {
 			const auto fn = real_relative();
-			if (!fn || !fn(target,wanted)) {
+			if (!fn) {
+				input_sync_requested.store(true,std::memory_order_release);
+				return;
+			}
+			if (!capture && wanted && current_rel) {
+				(void)fn(target, false);
+			}
+			if (!fn(target,wanted)) {
 				input_sync_requested.store(true,std::memory_order_release);
 				static auto next_report = std::chrono::steady_clock::time_point{};
 				const auto now = std::chrono::steady_clock::now();
 				if (now >= next_report) {
 					next_report = now + std::chrono::seconds(1);
 					std::fprintf(stderr,"[velocity] menu mouse handoff failed: %s\n",SDL_GetError());
+					velocity::debug::log("[sdl] menu_handoff_failed capture=%d wanted=%d err=%s",int(capture),int(wanted),SDL_GetError());
 				}
 				return;
 			}
@@ -264,11 +275,18 @@ namespace {
 		}
 		else {
 			SDL_GetRelativeMouseState(nullptr,nullptr);
-			if (!input_capture.cursor_before) SDL_HideCursor();
+			// SDL_SetWindowRelativeMouseMode(true) already manages cursor hiding;
+			// only toggle cursor visibility manually when staying in non-relative mode.
+			if (!wanted && !input_capture.cursor_before) SDL_HideCursor();
 			if (input_capture.owned_text && !input_capture.text_before) SDL_StopTextInput(target);
 		}
-		if (opening || changed || !capture)
+		if (opening || changed || !capture) {
 			std::fprintf(stderr,"[velocity] menu mouse %s window=%u relative=%d\n",capture?"captured":"released",input_capture.window,int(wanted));
+			velocity::debug::log("[sdl] menu_%s window=%u wanted=%d actual=%d driver=%s",
+				capture?"captured":"released", input_capture.window, int(wanted),
+				int(SDL_GetWindowRelativeMouseMode(target)),
+				SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "unknown");
+		}
 		if (!capture) { input_capture = {}; input_window.store(nullptr,std::memory_order_release); }
 	}
 
@@ -979,8 +997,10 @@ EXPORT bool SDL_SetWindowRelativeMouseMode( SDL_Window* w, bool enabled )
 		const auto id = SDL_GetWindowID(w);
 		if (id) {
 			const auto previous = requested_relative_modes.find(id);
-			if (previous == requested_relative_modes.end() || previous->second != enabled)
+			if (previous == requested_relative_modes.end() || previous->second != enabled) {
 				std::fprintf(stderr,"[velocity] game mouse request window=%u relative=%d gui_capture=%d\n",id,int(enabled),int(capture_input.load(std::memory_order_acquire)));
+				velocity::debug::log("[sdl] game_rel_req window=%u rel=%d gui_capture=%d",id,int(enabled),int(capture_input.load(std::memory_order_acquire)));
+			}
 			requested_relative_modes[id] = enabled;
 		}
 		input_sync_requested.store(true,std::memory_order_release);
@@ -989,7 +1009,13 @@ EXPORT bool SDL_SetWindowRelativeMouseMode( SDL_Window* w, bool enabled )
 	{
 		return fn( w, false );
 	}
-	return fn( w, enabled );
+	const bool ok = fn( w, enabled );
+	if ( !ok )
+	{
+		std::fprintf( stderr, "[velocity] game mouse request failed: relative=%d err=%s\n", int( enabled ), SDL_GetError( ) );
+		velocity::debug::log( "[sdl] game_rel_fail rel=%d err=%s", int( enabled ), SDL_GetError( ) );
+	}
+	return ok;
 }
 namespace {
 	void update_game( )
@@ -1088,7 +1114,7 @@ namespace {
 	{
 		if ( event )
 		{
-			if ( !capture_input.load( std::memory_order_acquire ) )
+			if ( event->type == SDL_EVENT_KEY_DOWN && !capture_input.load( std::memory_order_acquire ) )
 			{
 				auto* focused = SDL_GetKeyboardFocus( );
 				xui::game_text_input_active.store( focused && SDL_TextInputActive( focused ), std::memory_order_relaxed );
@@ -1102,6 +1128,38 @@ namespace {
 		if (event.type == SDL_EVENT_WINDOW_DESTROYED && SDL_IsMainThread()) {
 			requested_relative_modes.erase(event.window.windowID);
 			input_sync_requested.store(true,std::memory_order_release);
+		}
+		if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED && SDL_IsMainThread() && !capture_input.load(std::memory_order_acquire)) {
+			const auto id = event.window.windowID;
+			const auto req = requested_relative_modes.find(id);
+			if (req != requested_relative_modes.end() && req->second) {
+				if (auto* w = SDL_GetWindowFromID(id); w && !SDL_GetWindowRelativeMouseMode(w)) {
+					if (auto fn = real_relative()) {
+						const bool ok = fn(w, true);
+						velocity::debug::log("[sdl] focus_rearm window=%u ok=%d", id, int(ok));
+					}
+				}
+			}
+		}
+		if (event.type == SDL_EVENT_MOUSE_MOTION && !capture_input.load(std::memory_order_acquire)) {
+			static auto next_motion_log = std::chrono::steady_clock::time_point{};
+			static int motion_count = 0;
+			static float sum_xrel = 0.f, sum_yrel = 0.f, max_abs_x = 0.f, max_abs_y = 0.f;
+			++motion_count;
+			sum_xrel += event.motion.xrel;
+			sum_yrel += event.motion.yrel;
+			max_abs_x = std::max(max_abs_x, std::abs(event.motion.xrel));
+			max_abs_y = std::max(max_abs_y, std::abs(event.motion.yrel));
+			const auto now = std::chrono::steady_clock::now();
+			if (now >= next_motion_log) {
+				next_motion_log = now + std::chrono::seconds(2);
+				auto* w = SDL_GetWindowFromID(event.motion.windowID);
+				velocity::debug::log("[sdl] motion n=%d sum=(%.1f,%.1f) max=(%.1f,%.1f) rel_mode=%d driver=%s",
+					motion_count, sum_xrel, sum_yrel, max_abs_x, max_abs_y,
+					w ? int(SDL_GetWindowRelativeMouseMode(w)) : -1,
+					SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "unknown");
+				motion_count = 0; sum_xrel = sum_yrel = max_abs_x = max_abs_y = 0.f;
+			}
 		}
 		const bool toggle = menu_toggle_event( event );
 		const bool input = ( event.type >= SDL_EVENT_KEY_DOWN && event.type <= SDL_EVENT_TEXT_INPUT ) ||

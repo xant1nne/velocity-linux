@@ -1,3 +1,31 @@
+# World Material Remapper, SDL3 Camera Recovery & Movement Polish — 2027-01-01
+
+## Summary of Delivered Work
+1. **Live World Material & Texture Remapper (`world_material_logic.hpp`, `world_material.hpp`, `world_material.cpp`, `materials.hpp/cpp`, `scene.cpp`, `settings.hpp`, `menu.world.cpp`, `CMakeLists.txt`)**:
+   - Verified on installed Linux CS2 binaries (`libscenesystem.so` Build ID `5dff83e5664b1103ede30dbbd39cd28201b2f09c`, `libmaterialsystem2.so` Build ID `a335ba539c12955a7eb8637667db359dee46f3e3`, `pak01_dir.vpk`).
+   - Lock-free 16k-slot open-addressing lookup table + 4096-slot discovery ring + `world_material_swap_guard` hooked across `CAggregateSceneObjectDesc::DrawArray` (slot 1, `0x3c6180`), `CBaseSceneObjectDesc::DrawArray`, `CAnimatableSceneObjectDesc::DrawArray`, and `CInstancedMeshSceneObjectDesc::DrawArray` (slot 1, `0x3ee8f0`, stride `0x70`).
+   - Supports **Texture Remap** (15 verified `.vtex` presets with independent wall/floor tint & scale, `F_TEXTURETRANSFORMS = 1`), **Plastic** (`csgo_complex.vfx` glossy dielectric sheen: `F_SPECULAR = 1`, `F_SPECULAR_CUBE_MAP = 1`, `g_flMetalness = 0.06`, `g_flSpecularScale = 0.70`), and **Metallic** (`csgo_complex.vfx` glossy chrome: `g_flMetalness = 0.85`, `g_flSpecularScale = 1.5`, `default_rough_tga_30b0ca31.vtex`).
+   - 180ms slider debounce + `built_cache` reuse (up to 2048 entries) + removed `engine_update_resource_system_during_low_latency_sleep = false` from `fps_boost` (`convars.cpp`) to avoid texture streaming starvation.
+   - Unified `world_color` and `world_material` across `Animatable`/`Base`/`InstancedMesh` in `scene.cpp` while excluding `materials/velocity/` (chams), characters, weapons, viewmodels, gloves, arms, sleeves, stickers, chickens, and hostages.
+2. **SDL3 Wayland/XWayland Camera & Input Recovery (`vulkan.cpp`, `commands.cpp`, `debug_log.cpp`)**:
+   - Fixed `restore_input` in `commands.cpp` to save/restore `CCSGOInput::fallback` directly without touching active input records.
+   - Fixed `synchronize_game_input` in `vulkan.cpp` to cleanly re-acquire `SDL_SetWindowRelativeMouseMode(target, true)` on menu release and `SDL_EVENT_WINDOW_FOCUS_GAINED`, removed redundant `SDL_HideCursor()` after relative mode, moved `SDL_TextInputActive` check out of 1000Hz `SDL_EVENT_MOUSE_MOTION`, and added `[sdl]` diagnostics to Release `velocity-debug.log`.
+   - Verified in live CS2 on Mirage: free-look camera works smoothly before/after menu toggles.
+3. **Bhop & PixelSurf (`air_model.hpp`, `bunnyhop.cpp`, `pixel_surf.cpp`, `commands.cpp`, `movement.hpp`)**:
+   - Ported CS2 `AirModel` (`TryPlayerMove`, split `AirAccelerate`, `Categorize`, `AirPlanner`) for Bhop and PixelSurf.
+   - Fixed `base.m_viewangles->m_y` protobuf header offset bug in `pixel_surf.cpp` / `commands.cpp`, fixed `velocity_change == 0.f` free-fall projection firing while riding a pixel ledge (`previous.path.velocity.z < -30.f`), and increased `measure_rim` trace headroom (`k_own_traces = 240`, reserved 16 traces, `standable_normal` check).
+   - Verified in live CS2 on Mirage: user confirmed both Bhop and PixelSurf work smoothly ("бхоп пушка", "сюрф просто идеальный").
+
+## Build & Verification
+- Exact Release build: `cmake --build build/release -j8` — **exit 0** (Clang 23.1.5, MinSizeRel, 0 warnings in modified files).
+- Delivered SHA-256 (`bin/release/libvelocity.so` == `/home/nexz0r/.local/lib/velocity/libvelocity.so`): `c5cc2403255dae12011914d4e36a63e38b7c90b8fcedbf89f7996b0a63aa2db3` (`libluajit-5.1.so.2`: `06637f4dbe1c7a4dec13eea1682f4b490fd399dcea4d1ad2b17a7abc5ae170f0`).
+- Isolated ASan/UBSan checks (`worldmat_v2..v5`, `restore_check`, `ps-angle-check`) and Sniper `_v2-entry-point` preload probe into `/usr/bin/true` all exited `0`.
+
+## Next Planned Track
+- Rework Edgebug with FOV-based yaw/subtick auto-steer, port remaining movement modules (`texturebug`, `risebug`, `head_surf`), add PS 3D white-line ledge & surfed-segment visualizer, and add movement chat logs, sounds, and screen effects.
+
+---
+
 # Launcher release delivery
 
 After every successful native build intended for delivery, publish the verified release to `bin/release/libvelocity.so` before reporting completion. Check its bundled LuaJIT and verify that the release and the launcher's preload link resolve to the delivered binary by SHA-256. A dated artifact directory alone does not update the launcher. Build and verify the release first so a failed build leaves the last working release available.

@@ -141,6 +141,9 @@ namespace velocity::debug {
 		const std::string_view message{ format };
 		if ( !message.starts_with( "stage:" ) && !message.starts_with( "[error]" ) &&
 			 !message.starts_with( "[legit]" ) && !message.starts_with( "[rage]" ) && !message.starts_with( "[shot-pose]" ) &&
+			 !message.starts_with( "[pixelsurf]" ) && !message.starts_with( "[movement]" ) &&
+			 !message.starts_with( "[camera]" ) && !message.starts_with( "[commands]" ) && !message.starts_with( "[worldmat]" ) &&
+			 !message.starts_with( "[sdl]" ) &&
 			 !message.contains( "_schema_missing" ) && !message.contains( "error=" ) ) return;
 #endif
 		std::lock_guard lock{ log_mutex };

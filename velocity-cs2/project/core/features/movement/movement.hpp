@@ -95,7 +95,7 @@ namespace features::movement {
 
 	class pixel_surf {
 	public:
-		[[nodiscard]] static bool on_create_move( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, std::uint64_t physical_buttons, contact_trace query, std::uintptr_t context );
+		[[nodiscard]] static bool on_create_move( velocity::game::native_command& command, const velocity::game::command_layout& layout, const velocity::game::command_functions& functions, const contact_path& path, std::uint64_t physical_buttons, contact_trace query, std::uintptr_t context, const math::vector3& setup_base = { }, const math::vector3& validate_base = { } );
 	};
 
 	class jumpbug {

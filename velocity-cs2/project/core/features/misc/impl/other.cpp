@@ -4,6 +4,7 @@
 #include <core/features/misc/other.hpp>
 #include <core/features/misc/clantag_state.hpp>
 #include <core/features/world/world.hpp>
+#include <core/features/world/world_material.hpp>
 #include <core/systems/events.hpp>
 #include <core/systems/sound.hpp>
 #include <core/systems/particles.hpp>
@@ -426,6 +427,7 @@ namespace features::misc {
 		features::esp::poll_glow( );
 		poll_killfeed( );
 		systems::materials::poll( );
+		features::world::poll_world_materials( );
 		systems::sound::poll( );
 		systems::particles::poll( );
 		features::world::g_weather.on_frame_stage_notify( );

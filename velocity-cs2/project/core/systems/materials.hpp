@@ -18,4 +18,9 @@ namespace systems::materials {
 	void request_custom( std::string name, std::string kv3_source );
 	[[nodiscard]] std::uintptr_t find_custom( std::string_view name );
 	[[nodiscard]] std::vector<std::pair<std::string, std::uintptr_t>> snapshot_all( );
+
+	// Direct main-thread helpers for runtime world material remapping (call only from game main thread).
+	[[nodiscard]] bool precache_texture( const char* path );
+	[[nodiscard]] std::uintptr_t create_runtime_material( const char* name, const char* kv3_source );
+	[[nodiscard]] std::uintptr_t material_vtable( );
 }

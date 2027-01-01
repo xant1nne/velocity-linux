@@ -1,6 +1,7 @@
 #include <pch/platform.hpp>
 #include <core/settings.hpp>
 #include <core/systems/materials.hpp>
+#include <core/features/world/world_material.hpp>
 #include <core/rendering/rendering.hpp>
 namespace rendering {
 
@@ -221,6 +222,34 @@ namespace rendering {
 				if ( xui::begin_popup( "##worldcolor_popup", 220.0f ) )
 				{
 					xui::color_picker( "color##world", scene.world_color );
+					xui::end_popup( );
+				}
+
+				xui::checkbox( "world material", scene.world_material_enabled );
+				if ( xui::begin_popup( "##worldmat_popup", 240.0f ) )
+				{
+					constexpr const char* mat_modes[]{ "texture remap", "plastic", "metallic" };
+					xui::combo( "mode##worldmat", scene.world_material_mode.value, mat_modes, 3 );
+					if ( scene.world_material_mode.value == 0 )
+					{
+						const auto presets = features::world::world_material_preset_names( );
+						xui::combo( "walls##worldmat", scene.world_wall_preset.value, presets.data( ), int( presets.size( ) ) );
+						if ( scene.world_wall_preset.value > 0 )
+						{
+							xui::color_picker( "wall tint##worldmat", scene.world_wall_tint, 0.0f, false );
+							xui::slider_float( "wall scale##worldmat", scene.world_wall_scale, 0.25f, 4.0f, "%.2fx" );
+						}
+						xui::combo( "floors##worldmat", scene.world_floor_preset.value, presets.data( ), int( presets.size( ) ) );
+						if ( scene.world_floor_preset.value > 0 )
+						{
+							xui::color_picker( "floor tint##worldmat", scene.world_floor_tint, 0.0f, false );
+							xui::slider_float( "floor scale##worldmat", scene.world_floor_scale, 0.25f, 4.0f, "%.2fx" );
+						}
+					}
+					else
+					{
+						xui::color_picker( "material color##worldmat", scene.world_override_color, 0.0f, false );
+					}
 					xui::end_popup( );
 				}
 
