@@ -238,18 +238,17 @@ namespace {
 		const auto request = requested_relative_modes.find(input_capture.window);
 		const bool wanted = capture ? false : (request != requested_relative_modes.end() ? request->second : input_capture.relative_before);
 		const bool current_rel = SDL_GetWindowRelativeMouseMode(target);
+		const bool current_grab = SDL_GetWindowMouseGrab(target);
 		const bool changed = current_rel != wanted;
 		if (!capture) SDL_GetRelativeMouseState(nullptr,nullptr);
-		// On release with relative mode wanted, always re-apply to ensure Wayland/XWayland
-		// compositor pointer lock is cleanly re-acquired even if SDL cached true.
-		if (changed || (!capture && wanted)) {
+		if (capture && current_grab) {
+			(void)SDL_SetWindowMouseGrab(target, false);
+		}
+		if (changed) {
 			const auto fn = real_relative();
 			if (!fn) {
 				input_sync_requested.store(true,std::memory_order_release);
 				return;
-			}
-			if (!capture && wanted && current_rel) {
-				(void)fn(target, false);
 			}
 			if (!fn(target,wanted)) {
 				input_sync_requested.store(true,std::memory_order_release);
@@ -262,6 +261,9 @@ namespace {
 				}
 				return;
 			}
+		}
+		if (!capture && wanted && !SDL_GetWindowMouseGrab(target)) {
+			(void)SDL_SetWindowMouseGrab(target, true);
 		}
 		if (capture) {
 			SDL_ShowCursor();
@@ -1134,32 +1136,56 @@ namespace {
 			const auto id = event.window.windowID;
 			const auto req = requested_relative_modes.find(id);
 			if (req != requested_relative_modes.end() && req->second) {
-				if (auto* w = SDL_GetWindowFromID(id); w && !SDL_GetWindowRelativeMouseMode(w)) {
-					if (auto fn = real_relative()) {
-						const bool ok = fn(w, true);
-						velocity::debug::log("[sdl] focus_rearm window=%u ok=%d", id, int(ok));
+				if (auto* w = SDL_GetWindowFromID(id)) {
+					if (!SDL_GetWindowMouseGrab(w)) (void)SDL_SetWindowMouseGrab(w, true);
+					if (!SDL_GetWindowRelativeMouseMode(w)) {
+						if (auto fn = real_relative()) {
+							const bool ok = fn(w, true);
+							velocity::debug::log("[sdl] focus_rearm window=%u ok=%d grab=%d", id, int(ok), int(SDL_GetWindowMouseGrab(w)));
+						}
 					}
 				}
 			}
 		}
 		if (event.type == SDL_EVENT_MOUSE_MOTION && !capture_input.load(std::memory_order_acquire)) {
 			static auto next_motion_log = std::chrono::steady_clock::time_point{};
+			static auto next_warp_rearm = std::chrono::steady_clock::time_point{};
 			static int motion_count = 0;
-			static float sum_xrel = 0.f, sum_yrel = 0.f, max_abs_x = 0.f, max_abs_y = 0.f;
+			static float sum_xrel = 0.f, sum_yrel = 0.f, sum_abs_x = 0.f, sum_abs_y = 0.f, max_abs_x = 0.f, max_abs_y = 0.f;
 			++motion_count;
 			sum_xrel += event.motion.xrel;
 			sum_yrel += event.motion.yrel;
+			sum_abs_x += std::abs(event.motion.xrel);
+			sum_abs_y += std::abs(event.motion.yrel);
 			max_abs_x = std::max(max_abs_x, std::abs(event.motion.xrel));
 			max_abs_y = std::max(max_abs_y, std::abs(event.motion.yrel));
 			const auto now = std::chrono::steady_clock::now();
 			if (now >= next_motion_log) {
 				next_motion_log = now + std::chrono::seconds(2);
 				auto* w = SDL_GetWindowFromID(event.motion.windowID);
-				velocity::debug::log("[sdl] motion n=%d sum=(%.1f,%.1f) max=(%.1f,%.1f) rel_mode=%d driver=%s",
-					motion_count, sum_xrel, sum_yrel, max_abs_x, max_abs_y,
-					w ? int(SDL_GetWindowRelativeMouseMode(w)) : -1,
-					SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "unknown");
-				motion_count = 0; sum_xrel = sum_yrel = max_abs_x = max_abs_y = 0.f;
+				const int rel_m = w ? int(SDL_GetWindowRelativeMouseMode(w)) : -1;
+				const int grab_m = w ? int(SDL_GetWindowMouseGrab(w)) : -1;
+				const int foc_m = (w && SDL_GetKeyboardFocus() == w) ? 1 : 0;
+				const char* drv = SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "unknown";
+				velocity::debug::log("[sdl] motion n=%d sum=(%.1f,%.1f) abs=(%.1f,%.1f) max=(%.1f,%.1f) pos=(%.0f,%.0f) rel=%d grab=%d foc=%d driver=%s",
+					motion_count, sum_xrel, sum_yrel, sum_abs_x, sum_abs_y, max_abs_x, max_abs_y,
+					event.motion.x, event.motion.y, rel_m, grab_m, foc_m, drv);
+				// Detect XWayland warp-cancel loop (large cumulative motion cancelling to ~0 net delta).
+				if (w && rel_m == 1 && foc_m == 1 && SDL_IsMainThread() && now >= next_warp_rearm &&
+					motion_count >= 40 && (sum_abs_x + sum_abs_y) >= 40.f &&
+					std::abs(sum_xrel) <= 12.f && std::abs(sum_yrel) <= 12.f)
+				{
+					next_warp_rearm = now + std::chrono::seconds(3);
+					if (auto fn = real_relative()) {
+						(void)SDL_SetWindowMouseGrab(w, false);
+						(void)fn(w, false);
+						(void)SDL_SetWindowMouseGrab(w, true);
+						const bool ok = fn(w, true);
+						velocity::debug::log("[sdl] warp_loop_rearm ok=%d grab=%d rel=%d",
+							int(ok), int(SDL_GetWindowMouseGrab(w)), int(SDL_GetWindowRelativeMouseMode(w)));
+					}
+				}
+				motion_count = 0; sum_xrel = sum_yrel = sum_abs_x = sum_abs_y = max_abs_x = max_abs_y = 0.f;
 			}
 		}
 		const bool toggle = menu_toggle_event( event );
